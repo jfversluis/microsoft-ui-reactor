@@ -2110,6 +2110,20 @@ finds a bug gets a fix with its own test and mutation, recorded in §4.13; a fix
 (as the flyout's did) is designed in §4.7's style before it is built. A ✅ row whose fix can't land in
 4c-3b goes back to 🟡 with the gap named.
 
+**What the census can't see: unset values** (PR #39, phase 5's parity probe). The matrix rows read text properties through
+`TextOf`, which maps `null` to `""`, so a direct view whose undeclared value was `""` where MAUI's control has `null`
+passed them: the direct `Entry`'s placeholder (an Android hint `""` in the accessibility tree, an empty Apple placeholder
+once one was removed) and every direct view's `AutomationId` (an empty Apple `accessibilityIdentifier`). Both are `null`
+now. `DirectDefaultsParityTests` closes the blind spot for the direct registry: for each direct view type (label, button,
+entry, check box, switch, slider, progress bar, activity indicator, image, both stacks, grid), the view mounted from an
+element that declares only its factory's arguments is compared, through every MAUI interface property it implements (33
+to 50 per type; the handler, tree and layout results excepted), with a fresh MAUI control by value; a difference is fixed
+or listed as intended with its reason (one is: `ISafeAreaView.IgnoreSafeArea`, true on the direct stacks and grid, false
+on MAUI's, because direct layouts leave safe-area insets to the page, as nested Controls layouts do through the internal
+`ISafeAreaView2`). `EntryPlaceholderParityTests` checks the placeholders that stay Controls
+views (`Editor`, `SearchBar`) the same way, on both registries. Device fixtures `Entry_NoPlaceholder_IsMauisPlatformPlaceholder`
+and `View_NoAutomationId_IsMauisPlatformIdentifier` compare the platform's own reading with a plain MAUI control's.
+
 ### 4.9 Both registries
 
 | Element | Controls | Direct registry |

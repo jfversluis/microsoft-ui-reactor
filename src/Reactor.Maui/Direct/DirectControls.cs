@@ -120,7 +120,9 @@ public sealed class DirectButton : DirectControl, ITextButton
 public sealed class DirectEntry : DirectControl, IEntry
 {
     private string _text = "";
-    private string _placeholder = "";
+    // Null unless declared, as a Controls entry's: an empty placeholder is a platform hint ("" on Android, an empty
+    // attributed placeholder on Apple) that MAUI's own entry never sets.
+    private string? _placeholder;
     private Color _placeholderColor = null!;
     private Font _font = DirectFonts.Default;
     private Color _textColor = null!;
@@ -157,7 +159,7 @@ public sealed class DirectEntry : DirectControl, IEntry
         }
     }
 
-    public string Placeholder => _placeholder;
+    public string Placeholder => _placeholder!;
     public Color PlaceholderColor { get => _placeholderColor; set => _placeholderColor = value; }
     public Font Font => _font;
     public Color TextColor => _textColor;
@@ -226,7 +228,7 @@ public sealed class DirectEntry : DirectControl, IEntry
 
     internal void Apply(EntryElement element)
     {
-        Update(ref _placeholder, element.Placeholder ?? "", nameof(IPlaceholder.Placeholder));
+        Update(ref _placeholder, element.Placeholder, nameof(IPlaceholder.Placeholder));
         Update(ref _placeholderColor, element.PlaceholderColor!, nameof(IPlaceholder.PlaceholderColor));
         Update(ref _font, DirectFonts.From(element), nameof(ITextStyle.Font), affectsSize: true);
         Update(ref _textColor, element.TextColor!, nameof(ITextStyle.TextColor));
