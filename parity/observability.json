@@ -4,98 +4,98 @@
     "role": "XCUIElementTypeStaticText",
     "field": "text",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174787835"
   },
   {
     "platform": "ios",
     "role": "XCUIElementTypeStaticText",
     "field": "a11yLabel",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174787835"
   },
   {
     "platform": "ios",
     "role": "XCUIElementTypeStaticText",
     "field": "heading",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174787835"
   },
   {
     "platform": "ios",
     "role": "XCUIElementTypeSwitch",
     "field": "checked",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174787835"
   },
   {
     "platform": "ios",
     "role": "XCUIElementTypeSlider",
     "field": "range",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174787835"
   },
   {
     "platform": "ios",
     "role": "XCUIElementTypeTextField",
     "field": "value",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174787835"
   },
   {
     "platform": "ios",
     "role": "XCUIElementTypeButton",
     "field": "text",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174787835"
   },
   {
     "platform": "ios",
     "role": "XCUIElementTypeButton",
     "field": "a11yLabel",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174787835"
   },
   {
     "platform": "ios",
     "role": "XCUIElementTypeButton",
     "field": "enabled",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174787835"
   },
   {
     "platform": "android",
     "role": "android.widget.TextView",
     "field": "text",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174787835"
   },
   {
     "platform": "android",
     "role": "android.widget.TextView",
     "field": "heading",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174787835"
   },
   {
     "platform": "android",
     "role": "android.widget.Switch",
     "field": "checked",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174787835"
   },
   {
     "platform": "android",
     "role": "android.widget.CheckBox",
     "field": "checked",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174787835"
   },
   {
     "platform": "android",
     "role": "android.widget.RadioButton",
     "field": "selected",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)",
+    "evidence": "V-2 10/10 run 49174787835",
     "attribute": "checked"
   },
   {
@@ -103,49 +103,49 @@
     "role": "android.widget.SeekBar",
     "field": "range",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174787835"
   },
   {
     "platform": "android",
     "role": "android.widget.EditText",
     "field": "value",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174787835"
   },
   {
     "platform": "android",
     "role": "android.widget.EditText",
     "field": "a11yHint",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174787835"
   },
   {
     "platform": "android",
     "role": "android.widget.Button",
     "field": "a11yLabel",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174787835"
   },
   {
     "platform": "android",
     "role": "android.widget.Button",
     "field": "enabled",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174787835"
   },
   {
     "platform": "windows",
     "role": "text",
     "field": "text",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174500550"
   },
   {
     "platform": "windows",
     "role": "text",
     "field": "heading",
     "route": "read",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)",
+    "evidence": "V-2 10/10 run 49174500550",
     "attribute": "HeadingLevel"
   },
   {
@@ -153,21 +153,21 @@
     "role": "toggle switch",
     "field": "checked",
     "route": "w3cSelected",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174500550"
   },
   {
     "platform": "windows",
     "role": "check box",
     "field": "checked",
     "route": "w3cSelected",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174500550"
   },
   {
     "platform": "windows",
     "role": "radio button",
     "field": "selected",
     "route": "read",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)",
+    "evidence": "V-2 10/10 run 49174500550",
     "attribute": "SelectionItem.IsSelected"
   },
   {
@@ -175,7 +175,7 @@
     "role": "slider",
     "field": "range",
     "route": "read",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)",
+    "evidence": "V-2 10/10 run 49174500550",
     "attribute": "LegacyValue"
   },
   {
@@ -183,34 +183,97 @@
     "role": "edit",
     "field": "value",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174500550"
   },
   {
     "platform": "windows",
     "role": "edit",
     "field": "a11yHint",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174500550"
   },
   {
     "platform": "windows",
     "role": "button",
     "field": "text",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174500550"
   },
   {
     "platform": "windows",
     "role": "button",
     "field": "a11yLabel",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174500550"
   },
   {
     "platform": "windows",
     "role": "button",
     "field": "enabled",
     "route": "source",
-    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+    "evidence": "V-2 10/10 run 49174500550"
+  },
+  {
+    "platform": "macCatalyst",
+    "role": "48",
+    "field": "text",
+    "route": "source",
+    "evidence": "V-2 10/10 run 49181981028"
+  },
+  {
+    "platform": "macCatalyst",
+    "role": "48",
+    "field": "a11yLabel",
+    "route": "source",
+    "evidence": "V-2 10/10 run 49181981028"
+  },
+  {
+    "platform": "macCatalyst",
+    "role": "40",
+    "field": "checked",
+    "route": "source",
+    "evidence": "V-2 10/10 run 49181981028"
+  },
+  {
+    "platform": "macCatalyst",
+    "role": "9",
+    "field": "text",
+    "route": "source",
+    "evidence": "V-2 10/10 run 49181981028"
+  },
+  {
+    "platform": "macCatalyst",
+    "role": "9",
+    "field": "a11yLabel",
+    "route": "source",
+    "evidence": "V-2 10/10 run 49181981028"
+  },
+  {
+    "platform": "macCatalyst",
+    "role": "9",
+    "field": "enabled",
+    "route": "source",
+    "evidence": "V-2 10/10 run 49181981028"
+  },
+  {
+    "platform": "macCatalyst",
+    "role": "9",
+    "field": "checked",
+    "route": "source",
+    "evidence": "V-2 10/10 run 49181981028"
+  },
+  {
+    "platform": "macCatalyst",
+    "role": "33",
+    "field": "range",
+    "route": "source",
+    "evidence": "V-2 10/10 run 49181981028"
+  },
+  {
+    "platform": "macCatalyst",
+    "role": "49",
+    "field": "value",
+    "route": "source",
+    "evidence": "V-2 10/10 run 49181981028"
   }
 ]
