@@ -41,7 +41,7 @@ public static class CalibrateMode
 
         // captures/<flow>/<NN>/<checkpoint>.png → checkpoint "<flow>/<checkpoint>"
         var byCheckpoint = Directory.EnumerateFiles(capturesRoot, "*.png", SearchOption.AllDirectories)
-            .Where(f => !f.EndsWith(".diff.png", StringComparison.Ordinal))
+            .Where(f => !f.EndsWith(".diff.png", StringComparison.Ordinal) && !f.EndsWith(".raw.png", StringComparison.Ordinal))
             .GroupBy(f => $"{Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(f)))}/{Path.GetFileNameWithoutExtension(f)}")
             .ToDictionary(g => g.Key, g => (IReadOnlyList<RgbaImage>)g.Order(StringComparer.Ordinal).Select(RgbaImage.Load).ToList());
         var table = NoiseTable.Build(byCheckpoint);

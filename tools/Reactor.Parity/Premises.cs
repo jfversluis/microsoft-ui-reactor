@@ -200,8 +200,15 @@ public static class Premises
                 {
                     previous = Caret.StopBlinking();
                     Rec("blink-stopped", new { previous, now = Caret.Current() });
-                    // the caret picks the new blink time up when focus re-enters the input
-                    WaitFor(d, platform, "fx_entry_empty", 10)?.Click(); Thread.Sleep(500); entry.Click(); Thread.Sleep(1500);
+                    // The first measurement (run 49185120734) stopped it mid-session and the caret kept blinking: relaunch
+                    // with it stopped, in case WinUI reads the blink time at startup.
+                    try { d.Quit(); } catch { }
+                    d = Sessions.Create(platform, target, new Dictionary<string, string> { ["PARITY_VARIANT"] = variant }, maximize: true);
+                    d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
+                    entry = WaitFor(d, platform, "fx_entry", 90) ?? throw new InvalidOperationException("fx_entry not found");
+                    Thread.Sleep(1500);
+                    entry.Click();
+                    Thread.Sleep(1500);
                     Series("steady");
                 }
             }
