@@ -1145,8 +1145,17 @@ public static partial class Fixtures
                 while (j > 0 && Stopwatch.GetElapsedTime(frameTimes[j], frameTimes[i]).TotalMilliseconds < 50) j--;
                 return Math.Max(0, j);
             }
+            // With no frame that far back (a stall before the first rendered frame: the burst opens the recording), the
+            // reference is the press: until then the content rested where the finger went down.
+            double FingerFrom(int i)
+            {
+                var j = Since(i);
+                return j == 0 && Stopwatch.GetElapsedTime(frameTimes[0], frameTimes[i]).TotalMilliseconds < 50 && CarouselPlatform.LastFrames.Length > 0
+                    ? CarouselPlatform.LastFrames[0].X
+                    : CarouselPlatform.FingerAt(frameTimes[j]);
+            }
             var excess = Enumerable.Range(1, Math.Max(0, offsets.Count - 1))
-                .Select(i => (Step: Math.Abs(offsets[i] - offsets[i - 1]), Finger: Math.Abs(CarouselPlatform.FingerAt(frameTimes[i]) - CarouselPlatform.FingerAt(frameTimes[Since(i)])),
+                .Select(i => (Step: Math.Abs(offsets[i] - offsets[i - 1]), Finger: Math.Abs(CarouselPlatform.FingerAt(frameTimes[i]) - FingerFrom(i)),
                     Ms: Stopwatch.GetElapsedTime(frameTimes[Since(i)], frameTimes[i]).TotalMilliseconds))
                 .Select(x => (x.Step, x.Finger, x.Ms, Excess: x.Step - x.Finger))
                 .DefaultIfEmpty((Step: 0.0, Finger: 0.0, Ms: 0.0, Excess: 0.0)).MaxBy(x => x.Excess);
