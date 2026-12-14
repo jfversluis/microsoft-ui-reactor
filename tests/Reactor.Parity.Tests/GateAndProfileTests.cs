@@ -74,3 +74,34 @@ public class GateAndProfileTests
         Assert.Single(wrongOracle.Remaining);
     }
 }
+
+public class KnownMissingTests
+{
+    static readonly KnownMissingId Tabs = new("fx_tabs", ["android", "windows"], "Tabs has no AutomationId", "impl-4g3 PR");
+
+    [Fact] // mutants: every missing id excused; the platform scope ignored; a stale entry kept quietly
+    public void OnlyTheKnownIdOnItsPlatformsIsExcusedAndAStaleEntryIsReported()
+    {
+        var diffs = new[]
+        {
+            new Difference(Oracle.Text, "fx_tabs", "id", "present", null, "missing-id"),
+            new Difference(Oracle.Text, "fx_status", "id", "present", null, "missing-id"),
+            new Difference(Oracle.Text, "fx_tabs", "Text", "a", "b", "value"),
+        };
+        var r = KnownMissing.Apply(diffs, "Android", [Tabs], ["fx_status"]);
+        Assert.Equal(["fx_status", "fx_tabs"], r.Remaining.Select(d => d.Subject).Order());
+        Assert.Equal([Tabs], r.Used);
+        Assert.Empty(r.Stale);
+        Assert.Equal(3, KnownMissing.Apply(diffs, "ios", [Tabs], []).Remaining.Count);
+        Assert.Equal([Tabs], KnownMissing.Apply([], "windows", [Tabs], ["fx_tabs"]).Stale);
+    }
+
+    [Fact]
+    public void TheFixturesSetLoads()
+    {
+        var dir = new global::System.IO.DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !global::System.IO.File.Exists(global::System.IO.Path.Combine(dir.FullName, "parity", "fixture", "known-missing.json"))) dir = dir.Parent;
+        var k = KnownMissing.Load(global::System.IO.File.ReadAllText(global::System.IO.Path.Combine(dir!.FullName, "parity", "fixture", "known-missing.json")));
+        Assert.Equal("fx_tabs", k.Single().Id);
+    }
+}

@@ -78,6 +78,25 @@ public static class SourceParser
         _ => null,
     };
 
+    /// <summary>PI3a (rev 2.5): on Windows, MAUI's Stepper has no element with its id, only buttons <c>&lt;id&gt;Minus</c> and
+    /// <c>&lt;id&gt;Plus</c>. A manifest id with no node of its own but both derived buttons becomes one logical node of role
+    /// <c>stepper</c>: present, and enabled when both buttons are.</summary>
+    public static IReadOnlyList<SourceNode> WithDerivedIds(PlatformKind platform, IReadOnlyList<SourceNode> nodes, IReadOnlySet<string> manifest)
+    {
+        if (platform != PlatformKind.Windows) return nodes;
+        var byId = nodes.Where(n => n.Id is not null).ToLookup(n => n.Id!, StringComparer.Ordinal);
+        var added = new List<SourceNode>();
+        foreach (var id in manifest)
+        {
+            if (byId.Contains(id) || !byId.Contains(id + "Minus") || !byId.Contains(id + "Plus")) continue;
+            var minus = byId[id + "Minus"].First();
+            var plus = byId[id + "Plus"].First();
+            var enabled = minus.Attributes.GetValueOrDefault("IsEnabled") == "True" && plus.Attributes.GetValueOrDefault("IsEnabled") == "True";
+            added.Add(new SourceNode(id, "stepper", new Dictionary<string, string> { ["IsEnabled"] = enabled ? "True" : "False", ["derivedFrom"] = $"{id}Minus,{id}Plus" }));
+        }
+        return added.Count == 0 ? nodes : [.. nodes, .. added];
+    }
+
     /// <summary>Builds the observation's element records for a page's manifest ids. Duplicated ids are ambiguous (PI3).
     /// <paramref name="authentic"/> is iOS's set of genuine identifiers (PI2, T3): when given, a node whose name is a
     /// manifest id but isn't authentic is a label fallback and doesn't count as the element.</summary>
@@ -89,6 +108,7 @@ public static class SourceParser
         var ambiguous = new HashSet<string>(StringComparer.Ordinal);
         var impostors = new List<string>();
         var manifest = manifestIds.ToHashSet(StringComparer.Ordinal);
+        nodes = WithDerivedIds(platform, nodes, manifest);
         foreach (var group in nodes.Where(n => n.Id is not null && manifest.Contains(n.Id)).GroupBy(n => n.Id!))
         {
             var candidates = group.ToList();

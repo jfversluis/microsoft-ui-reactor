@@ -85,7 +85,7 @@ jobs:
           if (-not $exe) { throw 'ParityFixture.exe not found' }
           $flows = (Get-ChildItem parity/fixture/flows/bin/Release -Recurse -Filter FixtureFlows.dll | Select-Object -First 1).FullName
           foreach ($port in 'xaml','direct','controls') {
-            dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll run --platform windows --original $exe --original-variant xaml --port-variant $port --flows $flows --manifest parity/fixture/manifest.json --observability parity/observability.json --pixels measure --out out/run-xaml-vs-$port
+            dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll run --platform windows --original $exe --original-variant xaml --port-variant $port --flows $flows --manifest parity/fixture/manifest.json --observability parity/observability.json --known-missing parity/fixture/known-missing.json --pixels measure --out out/run-xaml-vs-$port
             "xaml vs ${port}: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
           }
           if ('${{ contains(github.event.head_commit.message, '[calibrate]') }}' -eq 'true') {

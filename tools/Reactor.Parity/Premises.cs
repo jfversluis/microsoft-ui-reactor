@@ -188,6 +188,7 @@ public static class Premises
                 d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
                 var entry = WaitFor(d, platform, "fx_entry", 90) ?? throw new InvalidOperationException("fx_entry not found");
                 Thread.Sleep(1500);
+                d.GetScreenshot().SaveAsFile(Path.Combine(dir, "unfocused.png"));
                 entry.Click();
                 Thread.Sleep(1500);
                 Rec("rect", new { entry.Location.X, entry.Location.Y, entry.Size.Width, entry.Size.Height });
@@ -196,6 +197,19 @@ public static class Premises
                     for (int i = 0; i < 10; i++) { d.GetScreenshot().SaveAsFile(Path.Combine(dir, $"{name}-{i:00}.png")); Thread.Sleep(150); }
                 }
                 Series("blink");
+                if (platform == PlatformKind.MacCatalyst)
+                {
+                    // V-7's Mac sub-premise (rev 2.5): EndFocus by Escape, else Tab, must end editing with the caret gone.
+                    try { Sessions.MacKey(d, Sessions.MacEscape); Rec("key", new { key = "escape" }); }
+                    catch (Exception ex) { Rec("key-error", new { key = "escape", ex.Message }); }
+                    Thread.Sleep(1000);
+                    Series("ended-escape");
+                    entry.Click(); Thread.Sleep(1500);
+                    try { Sessions.MacKey(d, Sessions.MacTab); Rec("key", new { key = "tab" }); }
+                    catch (Exception ex) { Rec("key-error", new { key = "tab", ex.Message }); }
+                    Thread.Sleep(1000);
+                    Series("ended-tab");
+                }
                 if (platform == PlatformKind.Windows)
                 {
                     previous = Caret.StopBlinking();

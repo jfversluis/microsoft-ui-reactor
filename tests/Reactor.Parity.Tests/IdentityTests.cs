@@ -159,4 +159,19 @@ public class IdentityTests
         Assert.Equal("LegacyValue", m.Cell(PlatformKind.Windows, "slider", Field.Range)!.Attribute);
         Assert.Equal("checked", m.Cell(PlatformKind.Android, "android.widget.RadioButton", Field.Selected)!.Attribute);
     }
+
+    [Fact] // PI3a on the recorded hosted-Windows source: fx_stepper exists only as fx_stepperMinus / fx_stepperPlus.
+           // Mutants: no derivation (missing id); derived from one button; derived on other platforms.
+    public void WindowsStepperIdIsDerivedFromItsButtons()
+    {
+        var xml = Data("windows-fixture-initial.xml");
+        var nodes = SourceParser.Parse(PlatformKind.Windows, xml);
+        Assert.DoesNotContain(nodes, n => n.Id == "fx_stepper");
+        var m = new ObservabilityMatrix().Observe(PlatformKind.Windows, "stepper", Field.Enabled);
+        var (els, _, _) = SourceParser.Records(PlatformKind.Windows, nodes, ["fx_stepper"], m);
+        Assert.Equal("True", els["fx_stepper"][Field.Enabled].Value);
+        var oneButton = nodes.Where(n => n.Id != "fx_stepperPlus").ToList();
+        Assert.False(SourceParser.Records(PlatformKind.Windows, oneButton, ["fx_stepper"], m).Elements.ContainsKey("fx_stepper"));
+        Assert.Same(nodes, SourceParser.WithDerivedIds(PlatformKind.Android, nodes, new HashSet<string> { "fx_stepper" }));
+    }
 }

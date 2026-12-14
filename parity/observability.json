@@ -275,5 +275,12 @@
     "field": "value",
     "route": "source",
     "evidence": "V-2 10/10 run 49181981028"
+  },
+  {
+    "platform": "windows",
+    "role": "stepper",
+    "field": "enabled",
+    "route": "source",
+    "evidence": "PI3a (rev 2.5): derived from <id>Minus/<id>Plus, V-2 run 49174500550"
   }
 ]

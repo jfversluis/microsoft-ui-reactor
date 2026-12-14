@@ -194,7 +194,7 @@ public static partial class PremisesAnalyze
             md.AppendLine("## V-7 / V-8 caret (ten captures 150 ms apart, entry focused)").AppendLine();
             md.AppendLine("| run | variant | series | captures differing from the first | varying region (x, y, w × h) |").AppendLine("|---|---|---|---|---|");
             foreach (var v in Directory.EnumerateDirectories(caret, "*", SearchOption.AllDirectories).Where(d => Directory.EnumerateFiles(d, "*-00.png").Any()).Order(StringComparer.Ordinal))
-                foreach (var series in new[] { "blink", "steady" })
+                foreach (var series in new[] { "blink", "steady", "ended-escape", "ended-tab" })
                 {
                     var files = Directory.EnumerateFiles(v, $"{series}-*.png").Order(StringComparer.Ordinal).ToList();
                     if (files.Count == 0) continue;
@@ -210,6 +210,14 @@ public static partial class PremisesAnalyze
                             if (on[i]) { int x = i % first.Width, y = i / first.Width; minX = Math.Min(minX, x); minY = Math.Min(minY, y); maxX = Math.Max(maxX, x); maxY = Math.Max(maxY, y); }
                     }
                     var box = maxX < 0 ? "none" : $"({minX}, {minY}, {maxX - minX + 1} × {maxY - minY + 1})";
+                    // An "ended" series must also equal the unfocused capture: editing ended, the caret gone.
+                    var unfocused = Path.Combine(v, "unfocused.png");
+                    if (series.StartsWith("ended", StringComparison.Ordinal) && File.Exists(unfocused))
+                    {
+                        var u = RgbaImage.Load(unfocused);
+                        var same = files.Count(f => { var r = PixelDiff.Diff(u, RgbaImage.Load(f), 0); return !r.SizeMismatch && r.DiffPixels == 0; });
+                        box += $"; equal to the unfocused capture: {same}/{files.Count}";
+                    }
                     md.AppendLine($"| {Path.GetFileName(Path.GetDirectoryName(v))} | {Path.GetFileName(v)} | {series} | {differing}/{files.Count - 1} | {box} |");
                 }
             md.AppendLine();

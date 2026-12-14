@@ -31,6 +31,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, IReadOnlyCollecti
                     case TypeStep t: Find(t.Id).SendKeys(t.Text); break;
                     case ClearStep c: Find(c.Id).Clear(); break;
                     case WaitForStep w: Find(w.Id, 30); break;
+                    case EndFocusStep when p == PlatformKind.MacCatalyst: Sessions.MacKey(d, Sessions.MacEscape); Thread.Sleep(300); break;
                     case EndFocusStep e: Find(e.NeutralId).Click(); break;
                     case BackStep when p is PlatformKind.Android or PlatformKind.Ios: d.Navigate().Back(); break;
                     case BackStep when p is PlatformKind.Windows: Find("NavigationViewBackButton").Click(); break;

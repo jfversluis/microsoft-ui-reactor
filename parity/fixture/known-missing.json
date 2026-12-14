@@ -1,0 +1,8 @@
+[
+  {
+    "id": "fx_tabs",
+    "platforms": ["ios", "android", "macCatalyst", "windows"],
+    "reason": "Reactor's Tabs element has no AutomationId, so the port can't declare the TabbedPage's id (5-1, V-2 variant diff)",
+    "pending": "impl-4g3's renderer PR adding AutomationId to Tabs"
+  }
+]

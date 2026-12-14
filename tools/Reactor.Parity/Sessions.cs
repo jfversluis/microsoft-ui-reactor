@@ -92,4 +92,11 @@ public static class Sessions
         PlatformKind.Ios or PlatformKind.Android or PlatformKind.MacCatalyst => ([], false),
         _ => (["LegacyValue", "HeadingLevel", "SelectionItem.IsSelected"], true),
     };
+
+    /// <summary>PX4.1 on Mac Catalyst (rev 2.5): a tap doesn't end editing there, so EndFocus is a key press through Mac2.
+    /// Escape is U+001B, Tab U+0009 (XCUIKeyboardKeyEscape / XCUIKeyboardKeyTab).</summary>
+    public static void MacKey(AppiumDriver d, string key) =>
+        d.ExecuteScript("macos: keys", new Dictionary<string, object> { ["keys"] = new object[] { key } });
+
+    public const string MacEscape = "\u001b", MacTab = "\t";
 }
