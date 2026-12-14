@@ -1,0 +1,10 @@
+{
+  "name": "calculator",
+  "repo": "maui-samples",
+  "project": "11.0/Apps/Calculator/src/Calculator/Calculator.csproj",
+  "applicationId": "com.companyname.calculator",
+  "prefix": "calc",
+  "itemKeys": [],
+  "fixtures": {},
+  "notes": "Wave-1 control app (spec 909 §5.1, A4): one page, 20 buttons, two labels; no time, randomness or network."
+}

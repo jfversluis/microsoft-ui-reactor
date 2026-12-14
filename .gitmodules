@@ -1,0 +1,4 @@
+[submodule "parity/originals/maui-samples"]
+	path = parity/originals/maui-samples
+	url = https://github.com/dotnet/maui-samples
+	shallow = true

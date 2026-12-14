@@ -55,6 +55,8 @@ public static class PatchCheckMode
             violations.AddRange(r.Violations);
             ids.AddRange(r.Ids);
         }
+        if (patched != source && ids.All(m => m.Origin != IdOrigin.Added) && violations.Count == 0)
+            violations.Add("the patch changed no checked file (no added id)");
         if (patched != source)
             foreach (var file in Sources(patched).Select(f => Path.GetRelativePath(patched, f).Replace('\\', '/')).Where(rel => !File.Exists(Path.Combine(source, rel))))
                 violations.Add($"{file}: added by the patch (PA2 allows no new file)");
@@ -102,6 +104,9 @@ public static class PatchCheckMode
     static (int Code, string Output) Git(string cwd, string args)
     {
         var psi = new ProcessStartInfo("git", args) { WorkingDirectory = cwd, RedirectStandardOutput = true, RedirectStandardError = true };
+        // The work copy lives inside this repository: stop git's discovery there, or `git apply` takes the outer
+        // repository's root as its base and silently applies nothing.
+        psi.Environment["GIT_CEILING_DIRECTORIES"] = Path.GetDirectoryName(Path.GetFullPath(cwd));
         using var proc = Process.Start(psi)!;
         var output = proc.StandardOutput.ReadToEnd() + proc.StandardError.ReadToEnd();
         proc.WaitForExit();

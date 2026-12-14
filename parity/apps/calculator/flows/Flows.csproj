@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Calculator's flows (spec 909 PF1): compiled against the harness's flow API and loaded by `run`. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <ReactorSkipAotAnalysis>true</ReactorSkipAotAnalysis>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\..\tools\Reactor.Parity.Core\Reactor.Parity.Core.csproj" />
+  </ItemGroup>
+
+</Project>

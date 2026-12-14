@@ -1,0 +1,147 @@
+{
+  "prefix": "calc",
+  "itemKeys": [],
+  "pages": {
+    "calc_page": [
+      {
+        "id": "calc_page",
+        "origin": "added",
+        "type": "ContentPage",
+        "file": "MainPage.xaml"
+      },
+      {
+        "id": "calc_expression",
+        "origin": "added",
+        "type": "Label",
+        "file": "MainPage.xaml"
+      },
+      {
+        "id": "calc_result",
+        "origin": "added",
+        "type": "Label",
+        "file": "MainPage.xaml"
+      },
+      {
+        "id": "calc_clear",
+        "origin": "added",
+        "type": "Button",
+        "file": "MainPage.xaml"
+      },
+      {
+        "id": "calc_negate",
+        "origin": "added",
+        "type": "Button",
+        "file": "MainPage.xaml"
+      },
+      {
+        "id": "calc_percent",
+        "origin": "added",
+        "type": "Button",
+        "file": "MainPage.xaml"
+      },
+      {
+        "id": "calc_7",
+        "origin": "added",
+        "type": "Button",
+        "file": "MainPage.xaml"
+      },
+      {
+        "id": "calc_8",
+        "origin": "added",
+        "type": "Button",
+        "file": "MainPage.xaml"
+      },
+      {
+        "id": "calc_9",
+        "origin": "added",
+        "type": "Button",
+        "file": "MainPage.xaml"
+      },
+      {
+        "id": "calc_4",
+        "origin": "added",
+        "type": "Button",
+        "file": "MainPage.xaml"
+      },
+      {
+        "id": "calc_5",
+        "origin": "added",
+        "type": "Button",
+        "file": "MainPage.xaml"
+      },
+      {
+        "id": "calc_6",
+        "origin": "added",
+        "type": "Button",
+        "file": "MainPage.xaml"
+      },
+      {
+        "id": "calc_1",
+        "origin": "added",
+        "type": "Button",
+        "file": "MainPage.xaml"
+      },
+      {
+        "id": "calc_2",
+        "origin": "added",
+        "type": "Button",
+        "file": "MainPage.xaml"
+      },
+      {
+        "id": "calc_3",
+        "origin": "added",
+        "type": "Button",
+        "file": "MainPage.xaml"
+      },
+      {
+        "id": "calc_00",
+        "origin": "added",
+        "type": "Button",
+        "file": "MainPage.xaml"
+      },
+      {
+        "id": "calc_0",
+        "origin": "added",
+        "type": "Button",
+        "file": "MainPage.xaml"
+      },
+      {
+        "id": "calc_dot",
+        "origin": "added",
+        "type": "Button",
+        "file": "MainPage.xaml"
+      },
+      {
+        "id": "calc_divide",
+        "origin": "added",
+        "type": "Button",
+        "file": "MainPage.xaml"
+      },
+      {
+        "id": "calc_multiply",
+        "origin": "added",
+        "type": "Button",
+        "file": "MainPage.xaml"
+      },
+      {
+        "id": "calc_minus",
+        "origin": "added",
+        "type": "Button",
+        "file": "MainPage.xaml"
+      },
+      {
+        "id": "calc_plus",
+        "origin": "added",
+        "type": "Button",
+        "file": "MainPage.xaml"
+      },
+      {
+        "id": "calc_equals",
+        "origin": "added",
+        "type": "Button",
+        "file": "MainPage.xaml"
+      }
+    ]
+  },
+  "violations": []
+}
