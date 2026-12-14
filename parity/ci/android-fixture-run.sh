@@ -5,7 +5,7 @@ set -u
 mkdir -p out
 adb shell settings put global hide_error_dialogs 1
 for i in $(seq 1 24); do f=$(adb shell dumpsys window | grep -m1 mCurrentFocus); echo "$i $f"; echo "$f" | grep -q -i 'not responding' && adb shell input keyevent KEYCODE_ENTER; sleep 5; done
-(cd "$RUNNER_TEMP/appium" && APPIUM_HOME="$RUNNER_TEMP/appium/home" npx appium --address 127.0.0.1 --port 4723 --log "$GITHUB_WORKSPACE/out/appium.log" --log-timestamp &)
+(cd "$RUNNER_TEMP/appium" && APPIUM_HOME="$RUNNER_TEMP/appium/home" npx appium --address 127.0.0.1 --port 4723 --keep-alive-timeout 1800 --log "$GITHUB_WORKSPACE/out/appium.log" --log-timestamp &)
 for i in $(seq 1 90); do curl -sf http://127.0.0.1:4723/status >/dev/null && break; sleep 2; done
 apk=$(ls "$GITHUB_WORKSPACE"/parity/fixture/ParityFixture/bin/Debug/net11.0-android/*-Signed.apk | head -1)
 flows=$(ls "$GITHUB_WORKSPACE"/parity/fixture/flows/bin/Release/net11.0/FixtureFlows.dll)

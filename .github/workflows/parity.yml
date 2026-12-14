@@ -79,7 +79,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
           $env:APPIUM_HOME="$env:RUNNER_TEMP\appium\home"
-          Start-Process -FilePath npx.cmd -ArgumentList 'appium','--address','127.0.0.1','--port','4723','--log',"$env:GITHUB_WORKSPACE\out\appium.log",'--log-timestamp' -WorkingDirectory "$env:RUNNER_TEMP\appium" -WindowStyle Hidden
+          Start-Process -FilePath npx.cmd -ArgumentList 'appium','--address','127.0.0.1','--port','4723','--keep-alive-timeout','1800','--log',"$env:GITHUB_WORKSPACE\out\appium.log",'--log-timestamp' -WorkingDirectory "$env:RUNNER_TEMP\appium" -WindowStyle Hidden
           for ($i = 0; $i -lt 90; $i++) { try { Invoke-RestMethod http://127.0.0.1:4723/status | Out-Null; break } catch { Start-Sleep 2 } }
           $exe = (Get-ChildItem parity/fixture/ParityFixture/bin -Recurse -Filter ParityFixture.exe | Select-Object -First 1).FullName
           if (-not $exe) { throw 'ParityFixture.exe not found' }
