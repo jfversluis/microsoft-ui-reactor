@@ -710,7 +710,7 @@ public sealed class FlowAndAccessibilityTests : IDisposable
     {
         var mappers = Inclusion.Mappers().ToList();
         Assert.Contains(ViewHandler.ViewMapper, mappers);
-        foreach (var mapper in new IPropertyMapper[] { Microsoft.Maui.Handlers.LabelHandler.Mapper, Microsoft.Maui.Handlers.ImageHandler.Mapper, Microsoft.Maui.Handlers.ButtonHandler.Mapper, Microsoft.Maui.Handlers.LayoutHandler.Mapper, DirectLabelHandler.DirectMapper })
+        foreach (var mapper in new IPropertyMapper[] { Microsoft.Maui.Handlers.LabelHandler.Mapper, Microsoft.Maui.Handlers.ImageHandler.Mapper, Microsoft.Maui.Handlers.ButtonHandler.Mapper, Microsoft.Maui.Handlers.LayoutHandler.Mapper, DirectLabelHandler.DirectMapper, DirectEntryHandler.DirectMapper })
             Assert.Contains(mapper, mappers);
     }
 

@@ -37,6 +37,16 @@ They inherit the repo-root MSBuild settings; `Directory.Packages.props` pins
 `Microsoft.Maui.Controls` to the installed workload's `$(MauiVersion)`, and `samples/maui/`
 chains straight to the root props to skip the WinUI-specific sample wiring.
 
+CI runs no Android device job (`maui.yml` runs Mac Catalyst and iOS, `maui-windows.yml` Windows). A change to an
+Android-only path, such as `DirectEntryHandler` or the entry mappers, needs a local `run.sh android` run of the fixtures
+it touches, recorded in its PR. For the entry, with one emulator booted (its serial from `adb devices`):
+
+```bash
+REACTOR_DEVICE_TEST_FILTER=Entry_ tests/Reactor.Maui.DeviceTests/run.sh android emulator-5560
+```
+
+The TAP lands in `artifacts/device-tests/android.tap`; a full suite is the same command without the filter.
+
 ```bash
 dotnet restore Reactor.Maui.slnx -p:Configuration=Release
 dotnet test tests/Reactor.Maui.Engine.Tests --no-restore -c Release
@@ -47,6 +57,9 @@ dotnet build Reactor.Maui.slnx --no-restore -c Release
 tests/Reactor.Maui.DeviceTests/run.sh maccatalyst
 tests/Reactor.Maui.DeviceTests/run.sh ios          # the booted simulator
 tests/Reactor.Maui.DeviceTests/run.sh android      # the attached device
+
+# The iOS host gesture driver's log follower (real XCUITest input; no device needed).
+(cd tests/Reactor.Maui.DeviceTests && python3 -m unittest test_host_gestures)
 
 # Sample (Mac Catalyst shown)
 dotnet build samples/maui/Reactor.Maui.Sample -t:Run -f net11.0-maccatalyst

@@ -212,7 +212,7 @@ internal static class Inclusion
         ContentViewHandler.Mapper, ScrollViewHandler.Mapper, PickerHandler.Mapper, DatePickerHandler.Mapper,
         TimePickerHandler.Mapper, SearchBarHandler.Mapper, RadioButtonHandler.Mapper, ShapeViewHandler.Mapper,
         GraphicsViewHandler.Mapper, RefreshViewHandler.Mapper, SwipeViewHandler.Mapper, IndicatorViewHandler.Mapper,
-        WebViewHandler.Mapper, DirectLabelHandler.DirectMapper,
+        WebViewHandler.Mapper, DirectLabelHandler.DirectMapper, DirectEntryHandler.DirectMapper,
         // The items handlers Reactor's lists get: MAUI's second generation on Apple platforms, the first elsewhere.
 #if IOS || MACCATALYST
         Microsoft.Maui.Controls.Handlers.Items2.CollectionViewHandler2.Mapper,

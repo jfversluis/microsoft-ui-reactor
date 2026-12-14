@@ -5,6 +5,7 @@ using MauiCarouselView = Microsoft.Maui.Controls.CarouselView;
 using WDependencyObject = Microsoft.UI.Xaml.DependencyObject;
 using WScrollViewer = Microsoft.UI.Xaml.Controls.ScrollViewer;
 using WTextBlock = Microsoft.UI.Xaml.Controls.TextBlock;
+using InjectedTouch = global::Windows.UI.Input.Preview.Injection.InjectedInputTouchInfo;
 
 namespace Reactor.Maui.DeviceTests;
 
@@ -214,17 +215,51 @@ public static partial class CarouselPlatform
         var lifted = false;
         try
         {
-            injector.InjectTouchInput([Info(from, global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerDown | Contact | global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.New)]);
-            mark("finger down");
             var steps = Math.Max(4, drag.MoveMs / 16);
-            for (var i = 1; i <= steps; i++)
+            var stepMs = Math.Max(1, drag.MoveMs / steps);
+            // The move's frames, computed on this thread (the element's place now), are injected from a thread of their own,
+            // each stepMs after the one before, as WinTouch.Drag's are (PR #37): a UI-thread stall no longer stretches the
+            // move into a slower or lifted one, and a gap the injector itself suffered fails as the driver's premise, not as
+            // the carousel's behaviour (the flake ledger: CarouselView_Fling's "the resting item, once: got 0").
+            var moves = Enumerable.Range(1, steps)
+                .Select(i => Info(new Point(from.X + (to.X - from.X) * i / steps, y), global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | Contact))
+                .ToArray();
+            var down = Info(from, global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerDown | Contact | global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.New);
+            mark("finger down");
+            var xs = Enumerable.Range(0, steps + 1).Select(i => from.X + (to.X - from.X) * i / steps).ToArray();
+            // A swipe or fling without a hold is released by the injector, one step after its last move and inside its gap
+            // check: released from a UI-thread continuation, a stall there rested the finger at the end and the release
+            // carried no velocity (the likely CarouselView_Fling mechanism, "the resting item, once: got 0"; PR #38 review).
+            var releaseByInjector = drag.HoldMs <= 0 && duringHold is null;
+            InjectedTouch? up = releaseByInjector ? Info(to, global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerUp) : null;
+            var (moveGapMs, times) = await Task.Run(() => InjectMoves(injector, down, moves, stepMs, up));
+            lifted = releaseByInjector;
+            LastFrames = [.. times.Select((time, i) => (time, xs[i]))];
+            mark($"moved: manipulating {motion.Manipulating}, frames at most {moveGapMs:0} ms apart");
+            if (moveGapMs >= WinTouch.MaxGapMs)
+                throw new CheckFailedException($"the touch driver's premise: its {(releaseByInjector ? "move and release" : "move")} frames were {moveGapMs:0} ms apart (at most {WinTouch.MaxGapMs:0})");
+            if (releaseByInjector)
             {
-                await Task.Delay(Math.Max(1, drag.MoveMs / steps));
-                var t = (double)i / steps;
-                injector.InjectTouchInput([Info(new Point(from.X + (to.X - from.X) * t, y), global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | Contact)]);
+                mark($"finger up at offset {s.HorizontalOffset:0.#}");
+                await Task.Delay(30);
+                return;
             }
-            mark($"moved: manipulating {motion.Manipulating}");
             var clock = System.Diagnostics.Stopwatch.StartNew();
+            // The frames after the move come from this (UI) thread: the first of them 300 ms or more after the last move is a
+            // driver's gap (a stall here), and the hold's largest gap is recorded.
+            var lastFrameAt = times[^1];
+            var firstAfterMove = true;
+            var holdMaxGapMs = 0.0;
+            void HoldFrame(global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions options)
+            {
+                var gap = global::System.Diagnostics.Stopwatch.GetElapsedTime(lastFrameAt).TotalMilliseconds;
+                if (firstAfterMove && gap >= WinTouch.MaxGapMs)
+                    throw new CheckFailedException($"the touch driver's premise: its first frame after the move came {gap:0} ms after the last move (at most {WinTouch.MaxGapMs:0})");
+                firstAfterMove = false;
+                holdMaxGapMs = Math.Max(holdMaxGapMs, gap);
+                injector.InjectTouchInput([Info(to, options)]);
+                lastFrameAt = global::System.Diagnostics.Stopwatch.GetTimestamp();
+            }
             // Bounded (PR #35's review, L1): the hold ends after its deadline whatever its condition, and stops if the window
             // leaves the front (the contact would land on whatever is there).
             var holdDeadline = global::System.Diagnostics.Stopwatch.StartNew();
@@ -235,7 +270,7 @@ public static partial class CarouselPlatform
                     if (holdDeadline.ElapsedMilliseconds > 10_000) throw new CheckFailedException("the touch's hold passed its 10 s deadline");
                     await WinNative.RequireFront(WinInput.WindowOf(element), "touch input (held)");
                     await Task.Delay(16);
-                    injector.InjectTouchInput([Info(to, global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | Contact)]);
+                    HoldFrame(global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | Contact);
                 }
             }
             if (duringHold is not null)
@@ -258,9 +293,10 @@ public static partial class CarouselPlatform
                 mark("hold work done under the finger");
             }
             await Held(() => clock.ElapsedMilliseconds >= drag.HoldMs);
-            injector.InjectTouchInput([Info(to, global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerUp)]);
+            HoldFrame(global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerUp);
             lifted = true;
-            mark($"finger up at offset {s.HorizontalOffset:0.#}");
+            Volatile.Write(ref s_liftAt, global::System.Diagnostics.Stopwatch.GetTimestamp());
+            mark($"finger up at offset {s.HorizontalOffset:0.#}; the hold's frames at most {holdMaxGapMs:0} ms apart");
             await Task.Delay(30);
         }
         finally
@@ -277,6 +313,84 @@ public static partial class CarouselPlatform
                 }
             }
             injector.UninitializeTouchInjection();
+        }
+    }
+
+    /// <summary>
+    /// The last <see cref="Drag"/>'s press and move frames: each one's <see cref="global::System.Diagnostics.Stopwatch"/>
+    /// timestamp and the finger's X in the carousel, in DIPs. A frame-by-frame oracle bounds the content's step between
+    /// two rendered frames by the finger's own movement between them: the moves go on through a UI-thread stall, and the
+    /// direct manipulation moves the content on the compositor, so the first frame after the stall shows all of it.
+    /// </summary>
+    internal static (long Time, double X)[] LastFrames { get; private set; } = [];
+
+    private static long s_liftAt;
+
+    /// <summary>
+    /// The <see cref="global::System.Diagnostics.Stopwatch"/> timestamp of the last drag's release, written by the thread that
+    /// injected it (the injector's, for a drag without a hold): frames after it aren't under the finger, whenever the UI
+    /// thread hears of the lift.
+    /// </summary>
+    internal static long LastLiftAt => Volatile.Read(ref s_liftAt);
+
+    /// <summary>The finger's X at <paramref name="time"/>: the last frame injected at or before it (the press's before any).</summary>
+    internal static double FingerAt(long time)
+    {
+        var frames = LastFrames;
+        if (frames.Length == 0) return double.NaN;
+        var at = frames[0].X;
+        foreach (var (t, x) in frames)
+        {
+            if (t > time) break;
+            at = x;
+        }
+        return at;
+    }
+
+    /// <summary>The press, then the move's frames, each <paramref name="stepMs"/> after the one before; the largest gap and each frame's time.</summary>
+    private static (double MaxGap, long[] Times) InjectMoves(global::Windows.UI.Input.Preview.Injection.InputInjector injector,
+        global::Windows.UI.Input.Preview.Injection.InjectedInputTouchInfo down,
+        global::Windows.UI.Input.Preview.Injection.InjectedInputTouchInfo[] moves, int stepMs, InjectedTouch? up)
+    {
+        // As in WinTouch: a blocking collection would suspend this thread too; any collection the region needs runs before
+        // the press (a first version pressed first, and the region's collection, 330–660 ms with a 655,360-item loop's
+        // heap, landed between the press and the first move).
+        var noCollection = false;
+        try
+        {
+            noCollection = GC.TryStartNoGCRegion(64L * 1024 * 1024);
+        }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentOutOfRangeException)
+        {
+        }
+        try
+        {
+            var times = new long[moves.Length + 1];
+            injector.InjectTouchInput([down]);
+            var downAt = times[0] = global::System.Diagnostics.Stopwatch.GetTimestamp();
+            var maxGap = 0.0;
+            var previous = 0.0;
+            for (var i = 0; i < moves.Length; i++)
+            {
+                while (global::System.Diagnostics.Stopwatch.GetElapsedTime(downAt).TotalMilliseconds - previous < stepMs) Thread.Sleep(1);
+                var now = global::System.Diagnostics.Stopwatch.GetElapsedTime(downAt).TotalMilliseconds;
+                maxGap = Math.Max(maxGap, now - previous);
+                previous = now;
+                injector.InjectTouchInput([moves[i]]);
+                times[i + 1] = global::System.Diagnostics.Stopwatch.GetTimestamp();
+            }
+            if (up is { } release)
+            {
+                while (global::System.Diagnostics.Stopwatch.GetElapsedTime(downAt).TotalMilliseconds - previous < stepMs) Thread.Sleep(1);
+                maxGap = Math.Max(maxGap, global::System.Diagnostics.Stopwatch.GetElapsedTime(downAt).TotalMilliseconds - previous);
+                injector.InjectTouchInput([release]);
+                Volatile.Write(ref s_liftAt, global::System.Diagnostics.Stopwatch.GetTimestamp());
+            }
+            return (maxGap, times);
+        }
+        finally
+        {
+            if (noCollection && System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion) GC.EndNoGCRegion();
         }
     }
 
@@ -775,38 +889,110 @@ internal static class WinTouch
         TouchParameters = Windows.UI.Input.Preview.Injection.InjectedInputTouchParameters.Pressure | Windows.UI.Input.Preview.Injection.InjectedInputTouchParameters.Contact,
     };
 
-    /// <summary>One or more contacts moving together from <paramref name="from"/> to <paramref name="to"/> (DIPs in the element).</summary>
+    /// <summary>The longest interval between two injected frames of the last <see cref="Drag"/>, in ms.</summary>
+    internal static double LastMaxGapMs { get; private set; }
+
+    /// <summary>Whether the last <see cref="Drag"/> ran in a no-GC region.</summary>
+    internal static bool LastNoGCRegion { get; private set; }
+
+    /// <summary>The <see cref="global::System.Diagnostics.Stopwatch"/> timestamps of the last <see cref="Drag"/>'s first and last frames.</summary>
+    internal static (long First, long Last) LastFrames { get; private set; }
+
+    private static int s_framesInjected;
+    private static int s_gestures;
+
+    /// <summary>The gestures <see cref="Drag"/> has started injecting (read from any thread).</summary>
+    internal static int Gestures => Volatile.Read(ref s_gestures);
+
+    /// <summary>The frames the current or last <see cref="Drag"/> has injected (read from any thread).</summary>
+    internal static int FramesInjected => Volatile.Read(ref s_framesInjected);
+
+    private static int s_downGesture;
+
+    /// <summary>
+    /// Whether gesture <paramref name="gesture"/> (the <see cref="Gestures"/> count it took) has its contacts down: from its
+    /// first frame until just before its release frame. The injector paces itself, so a caller that acts "during the hold"
+    /// from UI-thread continuations checks this at each act: a stalled UI thread can run them after the release.
+    /// </summary>
+    internal static bool IsDown(int gesture) => Volatile.Read(ref s_downGesture) == gesture;
+
+    /// <summary>The driver's premise: no two frames further apart than this (a contact is lifted after about half a second).</summary>
+    internal const double MaxGapMs = 300;
+
+    /// <summary>
+    /// One or more contacts moving together from <paramref name="from"/> to <paramref name="to"/> (DIPs in the element, at
+    /// its place when the gesture starts). The frames are injected from a thread of their own, each <paramref name="stepMs"/>
+    /// after the one before: a contact the injector leaves without a frame for about half a second is lifted by the system
+    /// and the next frame presses a new one, so a pinch paced by the UI thread's continuations broke in two whenever that
+    /// thread stalled (Windows CI: a 559 ms gap at step 26, then a second Began; Interaction_Pinch_Values [direct]; the
+    /// flake ledger, round 2). The UI thread only receives the input, as it would from a finger.
+    /// </summary>
     internal static async Task Drag(Microsoft.UI.Xaml.UIElement element, Point[] from, Point[] to, int steps = 12, int stepMs = 16, int holdBeforeUpMs = 0)
     {
-        var injector = Windows.UI.Input.Preview.Injection.InputInjector.TryCreate() ?? throw new CheckFailedException("InputInjector.TryCreate returned null");
         await WinNative.RequireFront(WinInput.WindowOf(element), "touch input");
+        WinNative.POINT[] At(double t) => [.. from.Select((f, i) => WinInput.ScreenPoint(element, new Point(f.X + (to[i].X - f.X) * t, f.Y + (to[i].Y - f.Y) * t)))];
+        var frames = new List<WinNative.POINT[]> { At(0) };
+        for (var step = 1; step <= steps; step++) frames.Add(At((double)step / steps));
+        // Held still: repeated frames at the end, so the release carries no velocity.
+        for (var held = 0; held < holdBeforeUpMs; held += stepMs) frames.Add(frames[^1]);
+        LastMaxGapMs = await Task.Run(() => Inject(frames, stepMs));
+        await Task.Delay(30);
+        // A gap the system may have lifted the contacts in is the driver's failure, not the gesture's.
+        if (LastMaxGapMs >= MaxGapMs)
+            throw new CheckFailedException($"the touch driver's premise: its frames were {LastMaxGapMs:0} ms apart (at most {MaxGapMs:0}; no-GC region {(LastNoGCRegion ? "taken" : "not taken")})");
+    }
+
+    private static double Inject(List<WinNative.POINT[]> frames, int stepMs)
+    {
+        var injector = Windows.UI.Input.Preview.Injection.InputInjector.TryCreate() ?? throw new CheckFailedException("InputInjector.TryCreate returned null");
         injector.InitializeTouchInjection(Windows.UI.Input.Preview.Injection.InjectedInputVisualizationMode.None);
+        // A blocking collection suspends this thread too: a 433 ms gen-2 pause during a pinch on Windows CI left a 398 ms gap
+        // between frames, which a longer one turns into a lifted contact. Collections wait until the contacts are up; any
+        // collection the region needs runs before the first frame.
+        var noCollection = false;
+        try
+        {
+            noCollection = GC.TryStartNoGCRegion(64L * 1024 * 1024);
+        }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentOutOfRangeException)
+        {
+        }
+        LastNoGCRegion = noCollection;
         try
         {
             const Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions Contact =
                 Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.InRange | Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.InContact;
-            WinNative.POINT At(int i, double t) => WinInput.ScreenPoint(element, new Point(from[i].X + (to[i].X - from[i].X) * t, from[i].Y + (to[i].Y - from[i].Y) * t));
-            injector.InjectTouchInput([.. from.Select((_, i) => Info((uint)i + 1, At(i, 0), Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerDown | Contact | Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.New))]);
-            for (var step = 1; step <= steps; step++)
+            Volatile.Write(ref s_framesInjected, 0);
+            var gesture = Interlocked.Increment(ref s_gestures);
+            void Frame(WinNative.POINT[] points, Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions options)
             {
-                await Task.Delay(stepMs);
-                injector.InjectTouchInput([.. from.Select((_, i) => Info((uint)i + 1, At(i, (double)step / steps), Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | Contact))]);
+                injector.InjectTouchInput([.. points.Select((p, i) => Info((uint)i + 1, p, options))]);
+                Interlocked.Increment(ref s_framesInjected);
             }
-            if (holdBeforeUpMs > 0)
+            var clock = global::System.Diagnostics.Stopwatch.StartNew();
+            var first = global::System.Diagnostics.Stopwatch.GetTimestamp();
+            var last = 0.0;
+            var maxGap = 0.0;
+            Frame(frames[0], Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerDown | Contact | Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.New);
+            Volatile.Write(ref s_downGesture, gesture);
+            for (var k = 1; k < frames.Count; k++)
             {
-                // Held still: repeated updates at the end, so the release carries no velocity.
-                for (var held = 0; held < holdBeforeUpMs; held += stepMs)
-                {
-                    await Task.Delay(stepMs);
-                    injector.InjectTouchInput([.. from.Select((_, i) => Info((uint)i + 1, At(i, 1), Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | Contact))]);
-                }
+                while (clock.Elapsed.TotalMilliseconds - last < stepMs) Thread.Sleep(1);
+                var now = clock.Elapsed.TotalMilliseconds;
+                maxGap = Math.Max(maxGap, now - last);
+                last = now;
+                Frame(frames[k], Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | Contact);
             }
-            injector.InjectTouchInput([.. from.Select((_, i) => Info((uint)i + 1, At(i, 1), Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerUp))]);
-            await Task.Delay(30);
+            Volatile.Write(ref s_downGesture, 0);
+            Frame(frames[^1], Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerUp);
+            LastFrames = (first, global::System.Diagnostics.Stopwatch.GetTimestamp());
+            return maxGap;
         }
         finally
         {
+            Volatile.Write(ref s_downGesture, 0);
             injector.UninitializeTouchInjection();
+            if (noCollection && System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion) GC.EndNoGCRegion();
         }
     }
 }

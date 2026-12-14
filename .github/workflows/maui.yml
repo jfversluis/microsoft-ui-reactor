@@ -95,6 +95,11 @@ jobs:
       - name: Headless wrapper generator tests (spec 907 §5)
         run: dotnet test tests/Reactor.Maui.Wrappers.Tests/Reactor.Maui.Wrappers.Tests.csproj --no-restore -c Release
 
+      - name: Host gesture driver's log follower
+        # host-gestures.py must never replay a previous run's log into a new app (the iOS host-input runs).
+        working-directory: tests/Reactor.Maui.DeviceTests
+        run: python3 -m unittest test_host_gestures
+
       - name: Build (Release, all platforms)
         # Diagnostics for the link stalls above: every 5 minutes a heartbeat lists the build's running tools with their
         # elapsed times, and the console lines carry timestamps; the binary log is kept as an artifact, even when the
