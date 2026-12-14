@@ -5,7 +5,7 @@ set -u
 mkdir -p out
 H="$GITHUB_WORKSPACE/tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll"
 FX="$GITHUB_WORKSPACE/parity/fixture/ParityFixture/bin/Debug"
-CALC="$GITHUB_WORKSPACE/parity/originals/maui-samples/11.0/Apps/Calculator/src/Calculator/bin/Release"
+CALC="$RUNNER_TEMP/orig/maui-samples/11.0/Apps/Calculator/src/Calculator/bin/Release"
 fxflows=$(ls "$GITHUB_WORKSPACE"/parity/fixture/flows/bin/Release/net11.0/FixtureFlows.dll)
 calcflows=$(ls "$GITHUB_WORKSPACE"/parity/apps/calculator/flows/bin/Release/net11.0/Flows.dll)
 export APPIUM_HOME=$RUNNER_TEMP/appium/home
