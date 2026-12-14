@@ -9,6 +9,7 @@
     <AssemblyName>Reactor.Parity</AssemblyName>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsPackable>false</IsPackable>
     <ReactorSkipAotAnalysis>true</ReactorSkipAotAnalysis>
     <NoWarn>$(NoWarn);CS1591</NoWarn>

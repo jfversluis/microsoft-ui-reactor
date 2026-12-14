@@ -186,6 +186,35 @@ public static partial class PremisesAnalyze
             md.AppendLine();
         }
 
+        // V-7/V-8: the caret's varying region across a focused entry's captures (union bounding box of every pixel that
+        // differs between any capture and the first), per series.
+        var caret = Path.Combine(root, "caret");
+        if (Directory.Exists(caret))
+        {
+            md.AppendLine("## V-7 / V-8 caret (ten captures 150 ms apart, entry focused)").AppendLine();
+            md.AppendLine("| run | variant | series | captures differing from the first | varying region (x, y, w × h) |").AppendLine("|---|---|---|---|---|");
+            foreach (var v in Directory.EnumerateDirectories(caret, "*", SearchOption.AllDirectories).Where(d => Directory.EnumerateFiles(d, "*-00.png").Any()).Order(StringComparer.Ordinal))
+                foreach (var series in new[] { "blink", "steady" })
+                {
+                    var files = Directory.EnumerateFiles(v, $"{series}-*.png").Order(StringComparer.Ordinal).ToList();
+                    if (files.Count == 0) continue;
+                    var first = RgbaImage.Load(files[0]);
+                    int minX = int.MaxValue, minY = int.MaxValue, maxX = -1, maxY = -1, differing = 0;
+                    foreach (var f in files.Skip(1))
+                    {
+                        var img = RgbaImage.Load(f);
+                        var r = PixelDiff.Diff(first, img, 0, null, out var on);
+                        if (r.SizeMismatch || r.DiffPixels == 0) continue;
+                        differing++;
+                        for (int i = 0; i < on.Length; i++)
+                            if (on[i]) { int x = i % first.Width, y = i / first.Width; minX = Math.Min(minX, x); minY = Math.Min(minY, y); maxX = Math.Max(maxX, x); maxY = Math.Max(maxY, y); }
+                    }
+                    var box = maxX < 0 ? "none" : $"({minX}, {minY}, {maxX - minX + 1} × {maxY - minY + 1})";
+                    md.AppendLine($"| {Path.GetFileName(Path.GetDirectoryName(v))} | {Path.GetFileName(v)} | {series} | {differing}/{files.Count - 1} | {box} |");
+                }
+            md.AppendLine();
+        }
+
         // V-15: theme switching per platform — dark must differ from light; light twice must match (tol 0, unmasked).
         var theme = Path.Combine(root, "theme");
         if (Directory.Exists(theme))

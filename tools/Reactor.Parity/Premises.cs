@@ -27,6 +27,7 @@ public static class Premises
             a.Get("bundle", "com.microsoft.reactor.parityfixture"), a.Optional("udid"), a.Optional("wdaurl"),
             a.Optional("wdaport") is { } p ? int.Parse(p) : null, int.Parse(a.Get("systemport", "8221")));
         if (a.Optional("d8") is not null) return D8(platform, target, outRoot, int.Parse(a.Get("repeat", "1")));
+        if (a.Optional("caret") is not null) return CaretProbe(platform, target, outRoot, int.Parse(a.Get("repeat", "1")), a.Get("variants", "xaml,direct").Split(','));
         if (a.Optional("theme") is not null) return Theme(platform, target, outRoot, int.Parse(a.Get("repeat", "1")), a.Get("variants", "xaml,direct").Split(','));
         var variants = a.Get("variants", "xaml,direct,controls").Split(',');
         var repeat = int.Parse(a.Get("repeat", "1"));
@@ -166,6 +167,47 @@ public static class Premises
                 catch (Exception ex) { Rec("error", new { what = ex.GetType().Name, message = ex.Message.Split('\n')[0] }); failures++; }
                 finally { try { d?.Quit(); } catch { } }
             }
+        return failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>V-7/V-8's raw data: the entry focused, ten captures 150 ms apart (the caret blinks at ~530 ms); on Windows a
+    /// second series with the blink stopped at the source. premises-analyze measures the varying region.</summary>
+    static int CaretProbe(PlatformKind platform, Sessions.Target target, string outRoot, int repeat, string[] variants)
+    {
+        var failures = 0;
+        foreach (var (rep, variant) in Enumerable.Range(1, repeat).SelectMany(r => variants.Select(v => (r, v))))
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(outRoot, "caret", $"r{rep:00}", variant)).FullName;
+            using var log = new StreamWriter(Path.Combine(dir, "caret.jsonl")) { AutoFlush = true };
+            void Rec(string kind, object data) => log.WriteLine(JsonSerializer.Serialize(new { t = DateTime.UtcNow.ToString("O"), kind, data }));
+            AppiumDriver? d = null;
+            uint? previous = null;
+            try
+            {
+                d = Sessions.Create(platform, target, new Dictionary<string, string> { ["PARITY_VARIANT"] = variant }, maximize: true);
+                d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
+                var entry = WaitFor(d, platform, "fx_entry", 90) ?? throw new InvalidOperationException("fx_entry not found");
+                Thread.Sleep(1500);
+                entry.Click();
+                Thread.Sleep(1500);
+                Rec("rect", new { entry.Location.X, entry.Location.Y, entry.Size.Width, entry.Size.Height });
+                void Series(string name)
+                {
+                    for (int i = 0; i < 10; i++) { d.GetScreenshot().SaveAsFile(Path.Combine(dir, $"{name}-{i:00}.png")); Thread.Sleep(150); }
+                }
+                Series("blink");
+                if (platform == PlatformKind.Windows)
+                {
+                    previous = Caret.StopBlinking();
+                    Rec("blink-stopped", new { previous, now = Caret.Current() });
+                    // the caret picks the new blink time up when focus re-enters the input
+                    WaitFor(d, platform, "fx_entry_empty", 10)?.Click(); Thread.Sleep(500); entry.Click(); Thread.Sleep(1500);
+                    Series("steady");
+                }
+            }
+            catch (Exception ex) { Rec("error", new { what = ex.GetType().Name, message = ex.Message.Split('\n')[0] }); failures++; }
+            finally { Caret.Restore(previous); try { d?.Quit(); } catch { } }
+        }
         return failures == 0 ? 0 : 1;
     }
 
