@@ -40,6 +40,32 @@ public class PageAuditTests
 
     [Theory]
     [MemberData(nameof(Registries))]
+    public void TabsAutomationId_IsSetAtMount_AndAChange_WritesNothing_ThrowsNothing_AndWarnsOncePerTabs(string registry)
+    {
+        // The phase-5 parity harness (spec 909): a XAML TabbedPage declares AutomationId; a port declares it on Tabs.
+        using var listener = new WarningListener("Tabs.AutomationId");
+        static Element Tabs_(string? id) => Tabs(0, null, Page("A", null).WithKey("a"), Page("B", null).WithKey("b")) with { AutomationId = id };
+        var host = Host(registry).Render(Tabs_("tabs"));
+        var tabs = host.View<TabbedPage>();
+        Assert.Equal("tabs", tabs.AutomationId);
+        Assert.Equal(2, tabs.Children.Count);
+
+        host.Render(Tabs_("tabs"));
+        Assert.Empty(listener.Warnings); // an equal render doesn't warn
+        host.Render(Tabs_("other"));
+        Assert.Same(tabs, host.View<TabbedPage>());
+        Assert.Equal("tabs", tabs.AutomationId);
+        Assert.Single(listener.Warnings);
+        host.Render(Tabs_("third"));
+        Assert.Single(listener.Warnings);
+
+        // Positive control: undeclared, the tabbed page keeps MAUI's default (no id).
+        var plain = Host(registry).Render(Tabs_(null)).View<TabbedPage>();
+        Assert.Null(plain.AutomationId);
+    }
+
+    [Theory]
+    [MemberData(nameof(Registries))]
     public void AViewsAutomationId_IsSetAtMount_AndAChange_WritesNothing_AndWarnsOncePerView(string registry)
     {
         using var listener = new WarningListener("View.AutomationId");
