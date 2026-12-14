@@ -1140,7 +1140,7 @@ public static partial class Fixtures
                 .Select(i => (Step: Math.Abs(offsets[i] - offsets[i - 1]), Finger: Math.Abs(CarouselPlatform.FingerAt(frameTimes[i]) - CarouselPlatform.FingerAt(frameTimes[i - 1])),
                     Ms: Stopwatch.GetElapsedTime(frameTimes[i - 1], frameTimes[i]).TotalMilliseconds))
                 .Select(x => (x.Step, x.Finger, x.Ms, Excess: x.Step - x.Finger))
-                .DefaultIfEmpty((0.0, 0.0, 0.0, 0.0)).MaxBy(x => x.Excess);
+                .DefaultIfEmpty((Step: 0.0, Finger: 0.0, Ms: 0.0, Excess: 0.0)).MaxBy(x => x.Excess);
             var longestFrameMs = Enumerable.Range(1, Math.Max(0, frameTimes.Count - 1)).Select(i => Stopwatch.GetElapsedTime(frameTimes[i - 1], frameTimes[i]).TotalMilliseconds).DefaultIfEmpty(0).Max();
             var travelled = offsets.Count == 0 ? 0 : offsets.Max() - offsets.Min();
             Note($"a touch drag of 120 DIPs in 600 ms: largest per-frame content move {maxStep:0.#}, the largest beyond the finger's {excess.Excess:0.#} "
