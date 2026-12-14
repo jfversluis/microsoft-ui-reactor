@@ -1135,13 +1135,19 @@ public static partial class Fixtures
             var maxStep = offsets.Zip(offsets.Skip(1), (a, b) => Math.Abs(b - a)).DefaultIfEmpty(0).Max();
             // Each step beyond the finger's own movement: the injector moves the finger through a UI-thread stall and the
             // direct manipulation follows it on the compositor, so a frame shortly after a stall shows the whole stall's
-            // movement (PR #38 verification). The finger's movement is taken over the three frame intervals before the step:
-            // the frame right after a stall can still show the content where it was (a 500 ms block: 0, then 52 DIPs 8 ms
-            // later). A jump is content moving without the finger.
-            const int window = 3;
+            // movement (PR #38 verification). The finger's movement is taken from a frame at least three frames and 50 ms
+            // before the step: right after a stall the frames come in a burst (several within 6 ms), and the first of them
+            // can still show the content where it was (a 500 ms block: 0, then 52 DIPs 8 ms later). A jump is content
+            // moving without the finger.
+            int Since(int i)
+            {
+                var j = i - 3;
+                while (j > 0 && Stopwatch.GetElapsedTime(frameTimes[j], frameTimes[i]).TotalMilliseconds < 50) j--;
+                return Math.Max(0, j);
+            }
             var excess = Enumerable.Range(1, Math.Max(0, offsets.Count - 1))
-                .Select(i => (Step: Math.Abs(offsets[i] - offsets[i - 1]), Finger: Math.Abs(CarouselPlatform.FingerAt(frameTimes[i]) - CarouselPlatform.FingerAt(frameTimes[Math.Max(0, i - window)])),
-                    Ms: Stopwatch.GetElapsedTime(frameTimes[Math.Max(0, i - window)], frameTimes[i]).TotalMilliseconds))
+                .Select(i => (Step: Math.Abs(offsets[i] - offsets[i - 1]), Finger: Math.Abs(CarouselPlatform.FingerAt(frameTimes[i]) - CarouselPlatform.FingerAt(frameTimes[Since(i)])),
+                    Ms: Stopwatch.GetElapsedTime(frameTimes[Since(i)], frameTimes[i]).TotalMilliseconds))
                 .Select(x => (x.Step, x.Finger, x.Ms, Excess: x.Step - x.Finger))
                 .DefaultIfEmpty((Step: 0.0, Finger: 0.0, Ms: 0.0, Excess: 0.0)).MaxBy(x => x.Excess);
             var longestFrameMs = Enumerable.Range(1, Math.Max(0, frameTimes.Count - 1)).Select(i => Stopwatch.GetElapsedTime(frameTimes[i - 1], frameTimes[i]).TotalMilliseconds).DefaultIfEmpty(0).Max();
