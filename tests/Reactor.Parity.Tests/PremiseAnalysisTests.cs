@@ -53,4 +53,17 @@ public class PremiseAnalysisTests
         Assert.Equal([true, false], visible.Select(i => i.TextMatches));
         Assert.Equal(1, hidden);
     }
+
+    [Fact] // Mac Catalyst: a realized row below the list's frame is not visible (F8 from frames). Mutant: size-only visibility.
+    public void MacRowsOutsideTheListFrameAreNotVisible()
+    {
+        const string xml = "<AppiumAUT>"
+            + "<XCUIElementTypeCollectionView identifier=\"fx_list\" x=\"0\" y=\"86\" width=\"1025\" height=\"568\"/>"
+            + "<XCUIElementTypeStaticText identifier=\"fx_item_19\" value=\"Item 19\" x=\"0\" y=\"627\" width=\"1025\" height=\"30\"/>"
+            + "<XCUIElementTypeStaticText identifier=\"fx_item_20\" value=\"Item 20\" x=\"0\" y=\"656\" width=\"1025\" height=\"29\"/>"
+            + "</AppiumAUT>";
+        var (visible, hidden) = ListItems.Visible(PlatformKind.MacCatalyst, xml, "");
+        Assert.Equal(["fx_item_19"], visible.Select(i => i.Id));
+        Assert.Equal(1, hidden);
+    }
 }
