@@ -63,6 +63,11 @@ public static class Observer
             var within = new PixelRect(r.X, r.Y, Math.Min(r.W, image.Width - r.X), Math.Min(r.H, image.Height - r.Y));
             image.Crop(within).SavePng(shot);
         }
+        else if (p == PlatformKind.MacCatalyst && MacWindow(d) is { } window)
+        {
+            // PX1: the app window's element screenshot (S6), so the menu bar and its clock stay out.
+            ((ITakesScreenshot)window).GetScreenshot().SaveAsFile(shot);
+        }
         else d.GetScreenshot().SaveAsFile(shot);
         var obs = new Observation(checkpoint, NavSignature.Unobserved, FieldValue.NotObserved, elements, ambiguous);
         File.WriteAllText(Path.Combine(dir, $"{checkpoint}.observation.json"), JsonSerializer.Serialize(new
@@ -76,5 +81,11 @@ public static class Observer
             windowsClientCrop = crop?.Client,
         }, new JsonSerializerOptions { WriteIndented = true }));
         return new(obs, impostors, sourceMs, readMs, shot);
+    }
+
+    internal static IWebElement? MacWindow(AppiumDriver d)
+    {
+        try { return d.FindElements(By.ClassName("XCUIElementTypeWindow")).FirstOrDefault(); }
+        catch (WebDriverException) { return null; }
     }
 }

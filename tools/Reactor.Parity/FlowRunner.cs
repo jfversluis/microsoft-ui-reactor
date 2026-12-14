@@ -97,5 +97,6 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, IReadOnlyCollecti
         return sb.ToString();
     }
 
-    RgbaImage Screenshot() => RgbaImage.FromPng(d.GetScreenshot().AsByteArray);
+    RgbaImage Screenshot() => RgbaImage.FromPng(
+        (p == PlatformKind.MacCatalyst && Observer.MacWindow(d) is ITakesScreenshot w ? w.GetScreenshot() : d.GetScreenshot()).AsByteArray);
 }
