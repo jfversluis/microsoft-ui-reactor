@@ -117,6 +117,9 @@ public sealed record NavigationStackElement(Element?[] Pages) : Element
 /// <summary>Pages shown as tabs. Controlled by <see cref="SelectedIndex"/>.</summary>
 public sealed record TabsElement(Element?[] Pages, int SelectedIndex, Action<int>? OnSelectedIndexChanged = null) : Element
 {
+    /// <summary>Automation id of the tabbed page, applied once at mount (as a page's).</summary>
+    public string? AutomationId { get; init; }
+
     public Color? BarBackgroundColor { get; init; }
     public Color? SelectedTabColor { get; init; }
     public Color? UnselectedTabColor { get; init; }

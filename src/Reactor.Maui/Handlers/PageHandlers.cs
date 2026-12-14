@@ -680,6 +680,7 @@ internal sealed class TabsHandler : Reactor.Hosting.IElementHandler<TabsElement,
     public ReactorTabbedPage Mount(HandlerContext<TabsElement> context, TabsElement element)
     {
         var tabs = new ReactorTabbedPage();
+        if (element.AutomationId is { } automationId) tabs.AutomationId = automationId;
         tabs.CurrentPageChanged += (_, _) =>
         {
             if (tabs.Syncing || context.IsEchoing(tabs)) return;
@@ -692,6 +693,7 @@ internal sealed class TabsHandler : Reactor.Hosting.IElementHandler<TabsElement,
 
     public void Update(HandlerContext<TabsElement> context, TabsElement oldElement, TabsElement newElement, ReactorTabbedPage control)
     {
+        AutomationIds.WarnIfChanged(control, oldElement.AutomationId, newElement.AutomationId, "Tabs.AutomationId");
         Apply(control, oldElement, newElement);
         Select(control, newElement.SelectedIndex);
     }

@@ -96,7 +96,7 @@ public sealed class LookInventoryTests
             "SliderElement.Maximum", "SliderElement.Minimum", "StepperElement.Increment", "StepperElement.Maximum", "StepperElement.Minimum", "SwipeViewElement.Threshold",
         ]),
         ("identity, placement, semantics or a Controls escape hatch", [
-            "PageElement.AutomationId", "Modifiers.AutomationId", "Modifiers.AbsoluteBounds", "Modifiers.AbsoluteFlags", "Modifiers.FlexAlignSelf", "Modifiers.FlexBasis",
+            "PageElement.AutomationId", "TabsElement.AutomationId", "Modifiers.AutomationId", "Modifiers.AbsoluteBounds", "Modifiers.AbsoluteFlags", "Modifiers.FlexAlignSelf", "Modifiers.FlexBasis",
             "Modifiers.FlexGrow", "Modifiers.FlexShrink", "Modifiers.GridColumn", "Modifiers.GridColumnSpan", "Modifiers.GridRow", "Modifiers.GridRowSpan",
             "Modifiers.SemanticDescription", "Modifiers.SemanticHeadingLevel", "Modifiers.SemanticHint", "Modifiers.Style", "Modifiers.StyleClass", "Modifiers.Configure",
         ]),
