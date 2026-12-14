@@ -1133,22 +1133,25 @@ public static partial class Fixtures
                 W.Media.CompositionTarget.Rendering -= rendering;
             }
             var maxStep = offsets.Zip(offsets.Skip(1), (a, b) => Math.Abs(b - a)).DefaultIfEmpty(0).Max();
-            // Each step beyond the finger's own movement between the two frames: the injector moves the finger through a
-            // UI-thread stall and the direct manipulation follows it on the compositor, so the first frame after a stall
-            // shows the whole stall's movement (PR #38 verification); a jump is content moving without the finger.
+            // Each step beyond the finger's own movement: the injector moves the finger through a UI-thread stall and the
+            // direct manipulation follows it on the compositor, so a frame shortly after a stall shows the whole stall's
+            // movement (PR #38 verification). The finger's movement is taken over the three frame intervals before the step:
+            // the frame right after a stall can still show the content where it was (a 500 ms block: 0, then 52 DIPs 8 ms
+            // later). A jump is content moving without the finger.
+            const int window = 3;
             var excess = Enumerable.Range(1, Math.Max(0, offsets.Count - 1))
-                .Select(i => (Step: Math.Abs(offsets[i] - offsets[i - 1]), Finger: Math.Abs(CarouselPlatform.FingerAt(frameTimes[i]) - CarouselPlatform.FingerAt(frameTimes[i - 1])),
-                    Ms: Stopwatch.GetElapsedTime(frameTimes[i - 1], frameTimes[i]).TotalMilliseconds))
+                .Select(i => (Step: Math.Abs(offsets[i] - offsets[i - 1]), Finger: Math.Abs(CarouselPlatform.FingerAt(frameTimes[i]) - CarouselPlatform.FingerAt(frameTimes[Math.Max(0, i - window)])),
+                    Ms: Stopwatch.GetElapsedTime(frameTimes[Math.Max(0, i - window)], frameTimes[i]).TotalMilliseconds))
                 .Select(x => (x.Step, x.Finger, x.Ms, Excess: x.Step - x.Finger))
                 .DefaultIfEmpty((Step: 0.0, Finger: 0.0, Ms: 0.0, Excess: 0.0)).MaxBy(x => x.Excess);
             var longestFrameMs = Enumerable.Range(1, Math.Max(0, frameTimes.Count - 1)).Select(i => Stopwatch.GetElapsedTime(frameTimes[i - 1], frameTimes[i]).TotalMilliseconds).DefaultIfEmpty(0).Max();
             var travelled = offsets.Count == 0 ? 0 : offsets.Max() - offsets.Min();
             Note($"a touch drag of 120 DIPs in 600 ms: largest per-frame content move {maxStep:0.#}, the largest beyond the finger's {excess.Excess:0.#} "
-                + $"(a step of {excess.Step:0.#} while the finger moved {excess.Finger:0.#} over {excess.Ms:0} ms), the longest frame {longestFrameMs:0} ms, travelled {travelled:0.#}, "
+                + $"(a step of {excess.Step:0.#} while the finger moved {excess.Finger:0.#} over the {excess.Ms:0} ms before it), the longest frame {longestFrameMs:0} ms, travelled {travelled:0.#}, "
                 + $"scroll offset {sv.HorizontalOffset:0.#} (content positions {string.Join(",", offsets.Select(o => o.ToString("0", System.Globalization.CultureInfo.InvariantCulture)).Distinct().Take(40))})");
             Check(travelled >= 60, $"the finger moved the content (positive control: {travelled:0.#} DIPs)");
             Check(CarouselPlatform.LastFrames.Length > 1, "the driver recorded its injected frames (the oracle's input)");
-            Check(excess.Excess <= 60, $"no frame jumped the content under the finger: a step of {excess.Step:0.#} while the finger moved {excess.Finger:0.#} over {excess.Ms:0} ms");
+            Check(excess.Excess <= 60, $"no frame jumped the content under the finger: a step of {excess.Step:0.#} while the finger moved {excess.Finger:0.#} over the {excess.Ms:0} ms before it");
             await CarouselSettled(c, view);
             c.Unmount();
         }
