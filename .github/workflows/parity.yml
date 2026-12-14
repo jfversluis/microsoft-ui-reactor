@@ -88,6 +88,10 @@ jobs:
             dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll run --platform windows --original $exe --original-variant xaml --port-variant $port --flows $flows --manifest parity/fixture/manifest.json --observability parity/observability.json --pixels measure --out out/run-xaml-vs-$port
             "xaml vs ${port}: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
           }
+          if ('${{ contains(github.event.head_commit.message, '[calibrate]') }}' -eq 'true') {
+            dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll calibrate --platform windows --original $exe --original-variant xaml --flows $flows --manifest parity/fixture/manifest.json --observability parity/observability.json --n 10 --out out/calibrate
+            "calibrate: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
