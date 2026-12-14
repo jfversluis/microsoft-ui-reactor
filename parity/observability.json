@@ -282,5 +282,12 @@
     "field": "enabled",
     "route": "source",
     "evidence": "PI3a (rev 2.5): derived from <id>Minus/<id>Plus, V-2 run 49174500550"
+  },
+  {
+    "platform": "android",
+    "role": "android.widget.Button",
+    "field": "text",
+    "route": "source",
+    "evidence": "V-2 3/3 run 49200317846 (fx_target Target\u2194Goal); 10/10 pending"
   }
 ]
