@@ -10,6 +10,7 @@ public static class RunMode
 {
     public static int Run(Args a)
     {
+        List<string> notesPrefix = [];
         var platform = Sessions.ParsePlatform(a.Get("platform"));
         var outRoot = Directory.CreateDirectory(a.Get("out")).FullName;
         var server = new Uri(a.Get("server", "http://127.0.0.1:4723"));
@@ -29,6 +30,9 @@ public static class RunMode
         var flows = FlowDiscovery.Discover(Assembly.LoadFrom(Path.GetFullPath(a.Get("flows"))));
         var only = a.Optional("flow");
 
+        // PX2, unless --no-status-bar (PC-sb's control: the clock must then make pixels fail across a minute boundary).
+        var statusBar = a.Optional("no-status-bar") is null;
+        if (statusBar) notesPrefix = StatusBar.Normalize(platform, a.Optional("udid")).ToList();
         var checkpoints = new List<CheckpointReport>();
         var coverage = new List<CoverageEntry>();
         var notes = new List<string>();
@@ -83,10 +87,11 @@ public static class RunMode
             }
         }
 
+        if (statusBar) StatusBar.Release(platform, a.Optional("udid"));
         var report = new Report(
             new(Environment.GetEnvironmentVariable("GITHUB_SHA") ?? "local", Environment.GetEnvironmentVariable("GITHUB_RUN_ID"), DateTimeOffset.UtcNow,
                 "uncalibrated", null, new Dictionary<string, string> { ["original"] = $"{originalApp} {string.Join(",", originalEnv.Values)}", ["port"] = $"{portApp} {string.Join(",", portEnv.Values)}" },
-                new Dictionary<string, string> { ["platform"] = platform.ToString(), ["notes"] = string.Join(" | ", notes) }),
+                new Dictionary<string, string> { ["platform"] = platform.ToString(), ["notes"] = string.Join(" | ", notes), ["statusBar"] = statusBar ? string.Join(" | ", notesPrefix) : "not normalized (--no-status-bar)" }),
             [new(a.Get("app-name", "fixture"), platform.ToString(), failed ? CellStatus.Failed : CellStatus.Passed)],
             coverage.GroupBy(c => (c.Platform, c.Subject))
                 .Select(g => new CoverageEntry(g.Key.Platform, g.Key.Subject, CoverageKind.NotObserved, $"{g.Count()} checkpoint(s), e.g. {g.First().Detail}"))

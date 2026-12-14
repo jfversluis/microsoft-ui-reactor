@@ -24,6 +24,7 @@ public static class CalibrateMode
             var matrix = a.Optional("observability") is { } o ? ObservabilityMatrix.Load(File.ReadAllText(o)) : ObservabilityMatrix.Empty;
             var idiom = Enum.Parse<Idiom>(a.Get("idiom", platform is PlatformKind.Windows or PlatformKind.MacCatalyst ? "Desktop" : "Phone"), ignoreCase: true);
             var flows = FlowDiscovery.Discover(Assembly.LoadFrom(Path.GetFullPath(a.Get("flows"))));
+            StatusBar.Normalize(platform, a.Optional("udid"));
             for (int i = 1; i <= n; i++)
                 foreach (var (name, build) in flows)
                 {
