@@ -1186,6 +1186,8 @@ internal static class WinTouch
         if (TouchInjector.Available(out var why))
         {
             LastInjector = "its own process";
+            // Until this gesture's Current is published, FramesInjected reads the in-process count: none.
+            Volatile.Write(ref s_framesInjected, 0);
             var gesture = Interlocked.Increment(ref s_gestures);
             var injected = TouchInjector.Start(frames, stepMs, keep: false);
             s_current = new Current(gesture, injected, stepMs, frames.Count);
