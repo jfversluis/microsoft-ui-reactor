@@ -210,9 +210,9 @@ public static class ReportWriter
 /// Images of different sizes render the original dimmed with a red frame.</summary>
 public static class DiffImage
 {
-    public static RgbaImage Render(RgbaImage original, RgbaImage port, int tol, IReadOnlyList<PixelRect>? masks = null)
+    public static RgbaImage Render(RgbaImage original, RgbaImage port, int tol, IReadOnlyList<PixelRect>? masks = null, bool[]? excused = null)
     {
-        var r = PixelDiff.Diff(original, port, tol, masks, out var differing);
+        var r = PixelDiff.Diff(original, port, tol, masks, excused, out var differing);
         int w = original.Width, h = original.Height;
         var o = new RgbaImage(w, h);
         var a = original.Pixels;
@@ -228,6 +228,8 @@ public static class DiffImage
                     continue;
                 }
                 if (!r.SizeMismatch && differing[y * w + x]) { o.Set(x, y, 255, 0, 0); continue; }
+                // PO10a: a pixel a standing difference excused, in amber
+                if (excused is not null && !r.SizeMismatch && excused[y * w + x]) { o.Set(x, y, 0xFF, 0xB0, 0x00); continue; }
                 var l = (byte)((a[i] * 30 + a[i + 1] * 59 + a[i + 2] * 11) / 300);
                 o.Set(x, y, l, l, l);
             }

@@ -67,7 +67,7 @@ public static class ReportMerge
     public static IEnumerable<CheckpointKey> Expected(string app, PlatformKind platform, IEnumerable<DiscoveredFlow> flows)
     {
         var idiom = platform is PlatformKind.Windows or PlatformKind.MacCatalyst ? Idiom.Desktop : Idiom.Phone;
-        foreach (var f in flows.Where(f => !f.Diagnostic))
+        foreach (var f in FlowDiscovery.Select(flows, null, platform.ToString()))
             foreach (var c in f.Build(new FlowBuilder(idiom)).OfType<CheckpointStep>())
                 yield return new CheckpointKey(app, platform.ToString(), f.Name, c.Name);
     }

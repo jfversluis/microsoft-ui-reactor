@@ -225,4 +225,18 @@ public class ReportMergeTests
         Assert.Equal(["a/desk"], ReportMerge.Expected("app", PlatformKind.Windows, flows).Select(k => $"{k.Flow}/{k.Checkpoint}"));
         Assert.Equal(["a/phone"], ReportMerge.Expected("app", PlatformKind.Android, flows).Select(k => $"{k.Flow}/{k.Checkpoint}"));
     }
+
+    [Fact] // rev 3.4: a platform-scoped flow (the theme flow) is expected, and run, only on its platforms; elsewhere it's coverage
+    public void PlatformScopedFlowsAreExpectedOnlyOnTheirPlatforms()
+    {
+        var flows = new[]
+        {
+            new DiscoveredFlow("a", false, f => f.Launch().Checkpoint("c").Build()),
+            new DiscoveredFlow("theme", false, f => f.Launch().SetTheme(Theme.Dark).Checkpoint("dark").Build()) { Platforms = ["Android", "Ios"] },
+        };
+        Assert.Equal(["a/c", "theme/dark"], ReportMerge.Expected("app", PlatformKind.Android, flows).Select(k => $"{k.Flow}/{k.Checkpoint}"));
+        Assert.Equal(["a/c"], ReportMerge.Expected("app", PlatformKind.Windows, flows).Select(k => $"{k.Flow}/{k.Checkpoint}"));
+        Assert.Equal(["theme"], FlowDiscovery.NotRunOn(flows, null, "MacCatalyst").Select(f => f.Name));
+        Assert.Empty(FlowDiscovery.NotRunOn(flows, null, "ios"));
+    }
 }

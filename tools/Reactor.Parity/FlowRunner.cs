@@ -42,6 +42,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
     public Result Run(string flow, IReadOnlyList<Step> steps)
     {
         var captures = new List<Observer.Capture>();
+        var theme = ThemeControl.Controlled(p) ? "light" : "system"; // PR1 (J4): every launch starts light
         var notes = new List<string>();
         var failed = new List<string>();
         var unsettled = new List<string>();
@@ -75,6 +76,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                     {
                         // PF3 (rev 3.2, J4): the switch must succeed and read back, else the step fails
                         ThemeControl.Apply(p, th.Theme, DeviceTheme.Ops(p, Foreign.DeviceUdid)!);
+                        theme = th.Theme == Theme.Dark ? "dark" : "light";
                         if (p == PlatformKind.Android)
                         {
                             // relaunched, so the app starts in that theme
@@ -101,7 +103,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                             notes.Add($"{c.Name}: unsettled ({settle.Phase}, {settle.Took.TotalSeconds:0.0} s, {settle.SourceReads} source reads)");
                             if (settle.Changed is { } ch && Directory.CreateDirectory(dir) is not null) File.WriteAllText(Path.Combine(dir, $"{c.Name}.unsettled.txt"), ch.Replace(" ‖ ", "\n") + "\n");
                         }
-                        captures.Add(Observer.Observe(d, p, c.Name, manifest, matrix, appPackage, dir));
+                        captures.Add(Observer.Observe(d, p, c.Name, manifest, matrix, appPackage, dir) with { Theme = theme });
                         break;
                     }
                     default:
@@ -125,7 +127,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
             {
                 try
                 {
-                    captures.Add(Observer.Observe(d, p, next.Name, manifest, matrix, appPackage, dir));
+                    captures.Add(Observer.Observe(d, p, next.Name, manifest, matrix, appPackage, dir) with { Theme = theme });
                     diverged = next.Name;
                     notes.Add($"{next.Name}: diagnostic capture after the navigation diverged ({error})");
                 }

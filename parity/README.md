@@ -79,7 +79,7 @@ controls; `[calibrate]` adds N = 10 calibration); the `report` job merges whatev
 verdicts, structured flow failures and the named coverage losses of `parity/coverage-losses.json` — and fails on any
 flow failure, Failed cell or control not as required; `[gate]` adds the exact checkpoint and control sets and Release
 evidence. A step a platform can't perform fails unless `parity/skip-inventory.json` names it (app, platform, flow,
-step, reason). Every leg builds its apps in Release (gate evidence, P-11). A mutant with `"platforms"` is built and run only there. `doctor` is not built yet.
+step, reason). Every leg builds its apps in Release (gate evidence, P-11). A mutant with `"platforms"` is built and run only there; a flow with `Platforms` (the fixture's `theme` flow: Android, iOS) likewise, and elsewhere it's a coverage record. `parity/differences.json` holds the standing, approved renderer differences (spec 909 PO10a), loaded by every run: today one, Android dark-theme label and button text colour (spec 905 §2.9), excused in pixels and nothing else. `doctor` is not built yet.
 
 ## CI
 

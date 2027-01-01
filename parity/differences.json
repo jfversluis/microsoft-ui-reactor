@@ -1,0 +1,14 @@
+[
+  {
+    "name": "android-dark-text-colour",
+    "kind": "text-colour-only",
+    "platforms": ["Android"],
+    "theme": "dark",
+    "nativeRoles": ["android.widget.TextView", "android.widget.Button"],
+    "reference": "spec 905 §2.9 (Reactor re-applies label and button text colours on a night-mode change; MAUI leaves them stale)",
+    "approvedBy": "phase-5 orchestrator, as the owner's delegate",
+    "approvedOn": "2027-01-02",
+    "review": "V-15 Android characterization by impl-4f3 (spec 909 rev 3.4, §0.16)",
+    "reason": "On Android dark-theme checkpoints, Reactor's labels turn white and its button text inverts, in both registries, where plain MAUI keeps the light-theme colours. Only the text colour of labels and buttons is excused; their text, geometry, background and every other element still compare exactly."
+  }
+]

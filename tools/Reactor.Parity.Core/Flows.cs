@@ -11,6 +11,10 @@ public sealed class FlowAttribute(string name) : Attribute
     /// <summary>A control's diagnostic flow (§4.1: the looping animation, the sole-fallback page, injected windows): never
     /// in the calibration corpus, and run only when named.</summary>
     public bool Diagnostic { get; init; }
+
+    /// <summary>The platforms the flow runs on, comma-separated (rev 3.4: a theme flow runs only where the harness controls
+    /// the theme); null is every platform. Elsewhere it is reported as a coverage record, never silently dropped.</summary>
+    public string? Platforms { get; init; }
 }
 
 public enum Idiom { Phone, Tablet, Desktop }
@@ -168,16 +172,31 @@ public static class FlowDiscovery
         assembly.GetTypes().SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.Static))
             .Select(m => (Method: m, Attr: m.GetCustomAttribute<FlowAttribute>()))
             .Where(x => x.Attr is not null && x.Method.GetParameters() is [{ ParameterType: var pt }] && pt == typeof(FlowBuilder))
-            .Select(x => new DiscoveredFlow(x.Attr!.Name, x.Attr.Diagnostic, f => { x.Method.Invoke(null, [f]); return f.Build(); }))
+            .Select(x => new DiscoveredFlow(x.Attr!.Name, x.Attr.Diagnostic, f => { x.Method.Invoke(null, [f]); return f.Build(); })
+            {
+                Platforms = x.Attr.Platforms?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+            })
             .OrderBy(x => x.Name, StringComparer.Ordinal).ToList();
 
     /// <summary>The flows a mode runs: the named one (diagnostic or not), else every non-diagnostic flow.</summary>
     public static IEnumerable<DiscoveredFlow> Select(IEnumerable<DiscoveredFlow> flows, string? only) =>
         only is null ? flows.Where(f => !f.Diagnostic) : flows.Where(f => f.Name == only);
+
+    /// <summary>The selected flows that run on <paramref name="platform"/>.</summary>
+    public static IEnumerable<DiscoveredFlow> Select(IEnumerable<DiscoveredFlow> flows, string? only, string platform) =>
+        Select(flows, only).Where(f => f.RunsOn(platform));
+
+    /// <summary>The selected flows that don't run on <paramref name="platform"/>: each is a coverage record in the report.</summary>
+    public static IEnumerable<DiscoveredFlow> NotRunOn(IEnumerable<DiscoveredFlow> flows, string? only, string platform) =>
+        Select(flows, only).Where(f => !f.RunsOn(platform));
 }
 
 public sealed record DiscoveredFlow(string Name, bool Diagnostic, Func<FlowBuilder, IReadOnlyList<Step>> Build)
 {
+    public IReadOnlyList<string>? Platforms { get; init; }
+
+    public bool RunsOn(string platform) => Platforms is null || Platforms.Contains(platform, StringComparer.OrdinalIgnoreCase);
+
     public void Deconstruct(out string name, out Func<FlowBuilder, IReadOnlyList<Step>> build) { name = Name; build = Build; }
 }
 

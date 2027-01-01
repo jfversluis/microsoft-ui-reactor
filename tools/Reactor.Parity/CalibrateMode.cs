@@ -36,7 +36,7 @@ public static class CalibrateMode
             var flows = FlowDiscovery.Discover(Assembly.LoadFrom(Path.GetFullPath(a.Get("flows"))));
             StatusBar.Normalize(platform, a.Optional("udid"));
             for (int i = 1; i <= n; i++)
-                foreach (var (name, build) in FlowDiscovery.Select(flows, null))
+                foreach (var (name, build) in FlowDiscovery.Select(flows, null, platform.ToString()))
                 {
                     OpenQA.Selenium.Appium.AppiumDriver d;
                     // PR1 (J4): light before every launch, verified
