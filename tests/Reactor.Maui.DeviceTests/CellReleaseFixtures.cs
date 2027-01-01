@@ -24,6 +24,7 @@ public static partial class Fixtures
         new("Characterize_CV2_ReleasedCell_ContentWalk", ReleasedContentNative, 60, OnDemand: true),
         new("Characterize_CV2_NestedInnerListsRemoved_PlainMaui", NestedListsNative, 60, OnDemand: true),
         new("Characterize_CV2_HeaderOnly_CellMeasureChange_PlainMaui", HeaderOnlyMeasureChange, 60, OnDemand: true),
+        new("Characterize_CV2_LayoutAfterDisconnect_PlainMaui", LayoutAfterDisconnect, 60, OnDemand: true),
     ];
 
     /// <summary>
@@ -286,6 +287,48 @@ public static partial class Fixtures
         foreach (var label in labels.ToList()) label.Text += "\nand a second line\nand a third";
         await c.Settle(1500);
         Note("plain MAUI: the cells grew after their layout; no managed exception reached Objective-C (it would have ended the app)");
+#else
+        await Task.CompletedTask;
+        throw new SkipException("the items handlers' second generation is iOS and Mac Catalyst's");
+#endif
+    }
+
+    /// <summary>
+    /// Plain MAUI: a CollectionView with a header whose handler is disconnected while its native is still in a layout that
+    /// is then laid out (the disconnect doesn't take the native out; the nested fixture's removed rows are laid out after
+    /// their disconnect). StructuredItemsViewController2.ViewWillLayoutSubviews reads its ItemsView, which the disconnect
+    /// cleared. With the test host's marshal handler, a NullReferenceException there ends the app (run.sh: a crash).
+    /// </summary>
+    private static async Task LayoutAfterDisconnect(FixtureContext c)
+    {
+#if IOS || MACCATALYST
+        var list = new MauiCollectionView
+        {
+            ItemsSource = Enumerable.Range(0, 12).Select(i => $"item {i}").ToList(),
+            Header = new MauiLabel { Text = "head", TextColor = MColors.Black, HeightRequest = 24 },
+            ItemTemplate = new DataTemplate(() =>
+            {
+                var label = new MauiLabel { TextColor = MColors.Black };
+                label.SetBinding(MauiLabel.TextProperty, ".");
+                return label;
+            }),
+            HeightRequest = 300,
+        };
+        var row = new VerticalStackLayout { Children = { new MauiLabel { Text = "row" }, list } };
+        c.ShowNative(new VerticalStackLayout { Padding = 10, Children = { row } });
+        await c.WaitFor(() => c.TryFind<IView>(v => v is ILabel { Text: "item 0" } && v.Handler is not null) is not null, "item 0");
+        await c.Settle(300);
+        var rowNative = (UIKit.UIView)((IPlatformViewHandler)row.Handler!).PlatformView!;
+        var listNative = (UIKit.UIView)((IPlatformViewHandler)list.Handler!).PlatformView!;
+        // A cell's measure invalidated (MAUI's NeedsCellLayout), then the list disconnected with its native still in the row.
+        foreach (var label in c.FindAll<IView>(v => v is ILabel { Text: { } t } && t.StartsWith("item ", StringComparison.Ordinal)).OfType<MauiLabel>()) label.Text += "\nsecond line";
+        list.DisconnectHandlers();
+        Note($"plain MAUI: the list disconnected; its native still in the row: {listNative.Superview is not null}");
+        listNative.SetNeedsLayout();
+        rowNative.SetNeedsLayout();
+        rowNative.LayoutIfNeeded();
+        await c.Settle(500);
+        Note("plain MAUI: the row laid out after the list's disconnect; no managed exception reached Objective-C (it would have ended the app)");
 #else
         await Task.CompletedTask;
         throw new SkipException("the items handlers' second generation is iOS and Mac Catalyst's");
