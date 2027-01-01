@@ -289,12 +289,12 @@ jobs:
       - name: Build the original (Release, the fork's MAUI, unpackaged and self-contained, PA5), its mutants, the flows and the harness
         shell: bash
         env:
-          EXTRA_PROPS: -p:WindowsAppSDKSelfContained=true
+          EXTRA_PROPS: -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -p:GenerateAppxPackageOnBuild=false
         run: |
           set -e
           source parity/ci/app-env.sh $APP
           T="$(cygpath -u "$RUNNER_TEMP")"
-          dotnet build "$T/orig/maui-samples/$CSPROJ" -f net11.0-windows10.0.19041.0 -c Release -p:TargetFrameworks=net11.0-windows10.0.19041.0 -p:MauiVersion=11.0.0 -p:WindowsAppSDKSelfContained=true -nologo -v:q
+          dotnet build "$T/orig/maui-samples/$CSPROJ" -f net11.0-windows10.0.19041.0 -c Release -p:TargetFrameworks=net11.0-windows10.0.19041.0 -p:MauiVersion=11.0.0 -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -p:GenerateAppxPackageOnBuild=false -nologo -v:q
           if [ -f parity/apps/$APP/mutants/mutants.json ]; then parity/ci/build-mutants.sh parity/apps/$APP "$T/orig/maui-samples" "$PROJ_DIR" net11.0-windows10.0.19041.0 "$T/mutants"; fi
           dotnet build parity/apps/$APP/flows/Flows.csproj -c Release -nologo -v:q
           dotnet build tools/Reactor.Parity/Reactor.Parity.csproj -c Release -nologo -v:q

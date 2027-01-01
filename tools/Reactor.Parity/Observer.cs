@@ -56,8 +56,11 @@ public static class Observer
         {
             try
             {
-                selectedTab = d.FindElements(Sessions.ById(p, NavChrome.WindowsTabItemId))
-                    .FirstOrDefault(e => e.GetAttribute("SelectionItem.IsSelected") == "True")?.GetAttribute("Name") ?? "";
+                var items = d.FindElements(Sessions.ById(p, NavChrome.WindowsTabItemId))
+                    .Select(e => (Name: e.GetAttribute("Name"), Selected: e.GetAttribute("SelectionItem.IsSelected"))).ToList();
+                // PO3: tabs with none selected is a read that didn't work, never an empty tab (5-1: "" on every Nav checkpoint)
+                selectedTab = items.FirstOrDefault(i => string.Equals(i.Selected, "true", StringComparison.OrdinalIgnoreCase)).Name
+                    ?? "!read-missing: " + string.Join(",", items.Select(i => $"{i.Name}={i.Selected ?? "null"}"));
             }
             catch (WebDriverException) { selectedTab = null; }
         }

@@ -136,9 +136,12 @@ public static class SourceParser
             }
             if (candidates.Count > 1) { ambiguous.Add(group.Key); continue; }
             var node = candidates[0];
-            var values = new Dictionary<Field, FieldValue>();
+            // PO5: the role is the node's native role itself (F2) on every platform — the element's type is in every
+            // driver's source, so it needs no V-2 flip; aliases (T2) are the platform's own and listed per platform.
+            var values = new Dictionary<Field, FieldValue> { [Field.Role] = FieldValue.Of(node.NativeRole) };
             foreach (var field in Enum.GetValues<Field>())
             {
+                if (field == Field.Role) continue;
                 if (matrix.Cell(platform, node.NativeRole, field) is not { } cell) continue;
                 if (cell.Route != Route.Source)
                 {

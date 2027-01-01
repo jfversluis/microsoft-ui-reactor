@@ -3,7 +3,7 @@
   { "name": "NC-checked-checkbox", "mutant": "nc-checked-checkbox", "oracle": "state", "flow": "fields", "change": "the check box starts checked" },
   { "name": "NC-selected-radio", "mutant": "nc-selected-radio", "oracle": "state", "flow": "fields", "change": "radio B checked at launch" },
   { "name": "NC-range-slider", "mutant": "nc-range-slider", "oracle": "range", "flow": "fields", "change": "the slider starts at 0.4" },
-  { "name": "NC-range-stepper", "mutant": "nc-range-stepper", "oracle": "pixels", "flow": "fields", "change": "the stepper starts at 2 (its value is observed on no platform, rev 2.5)" },
+  { "name": "NC-range-stepper", "mutant": "nc-range-stepper", "oracle": "pixels", "flow": "fields", "change": "the stepper starts at its minimum, 0, not 1: its value is observed on no platform (rev 2.5) and shown on none, so only the bound (a disabled minus) is visible; an interior value change is uncovered (5-1, run 53173525539: 1 → 2 was 0 px on Windows)" },
   { "name": "NC-role", "mutant": "nc-role", "oracle": "role", "flow": "fields", "change": "fx_button a Label with the same id and text" },
   { "name": "NC-role-alias", "mutant": "nc-role-alias", "oracle": "role", "flow": "fields", "change": "fx_switch a CheckBox (pixels only where aliased: iOS, Mac Catalyst)", "aliased": { "ios": "pixels", "macCatalyst": "pixels" } },
   { "name": "NC-a11y-label", "mutant": "nc-a11y-label", "oracle": "accessibility", "flow": "fields", "change": "fx_button's description changed" },

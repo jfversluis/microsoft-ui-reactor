@@ -34,6 +34,12 @@ public static class ObservationComparer
                 Add(new(Oracle.Text, id, "id", o is null ? null : "present", p is null ? null : "present", o is null ? "extra-id" : "missing-id"));
                 continue;
             }
+            if (o[Field.Role] is { IsObserved: true } or && p[Field.Role] is { IsObserved: true } pr && or.Value != pr.Value)
+            {
+                // Different roles observe different fields: the role is the difference, the rest isn't comparable.
+                Add(new(Oracle.Role, id, nameof(Field.Role), or.Value, pr.Value, "value"));
+                continue;
+            }
             foreach (var field in Enum.GetValues<Field>())
                 CompareField(Fields.OracleOf(field), id, field.ToString(), o[field], p[field], Add, gaps);
         }

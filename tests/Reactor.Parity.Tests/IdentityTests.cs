@@ -93,12 +93,34 @@ public class IdentityTests
         Assert.Equal(["fx_a"], amb);
     }
 
-    [Fact] // T1: with nothing observed, every field is NotObserved (never compared as null)
-    public void AnEmptyMatrixObservesNothing()
+    [Fact] // T1: with nothing observed, every field but the role is NotObserved (never compared as null); the role is the
+           // source's own element type (PO5)
+    public void AnEmptyMatrixObservesOnlyTheRole()
     {
         var nodes = SourceParser.Parse(PlatformKind.MacCatalyst, Data("mac-probe.xml"));
         var (els, _, _) = SourceParser.Records(PlatformKind.MacCatalyst, nodes, ["x_switch"], ObservabilityMatrix.Empty);
-        Assert.All(Enum.GetValues<Field>(), f => Assert.False(els["x_switch"][f].IsObserved));
+        Assert.All(Enum.GetValues<Field>().Where(f => f != Field.Role), f => Assert.False(els["x_switch"][f].IsObserved));
+        Assert.Equal(nodes.Single(n => n.Id == "x_switch").NativeRole, els["x_switch"][Field.Role].Value);
+    }
+
+    [Fact] // NC-role on the fixture's recorded Windows source (fx_button replaced by a Label with the same id, run
+           // 53173525539, where it survived because no role was ever observed): the role oracle fails, and only it —
+           // the fields a text role doesn't observe aren't reported as harness errors. Mutant: no role in the record.
+    public void AReplacedRoleFailsTheRoleOracleAlone()
+    {
+        var xml = Data("windows-fixture-initial.xml");
+        var button = System.Text.RegularExpressions.Regex.Match(xml, "<Button [^>]*AutomationId=\"fx_button\"[^>]*>").Value;
+        Assert.NotEmpty(button);
+        var asLabel = xml.Replace(button, button.Replace("<Button ", "<Text ").Replace("LocalizedControlType=\"button\"", "LocalizedControlType=\"text\""));
+        var m = All(PlatformKind.Windows, SourceParser.Parse(PlatformKind.Windows, xml));
+        Observation Obs(string source)
+        {
+            var (els, amb, _) = SourceParser.Records(PlatformKind.Windows, SourceParser.Parse(PlatformKind.Windows, source), ["fx_button"], m);
+            return new Observation("initial", NavSignature.Unobserved, FieldValue.NotObserved, els, amb);
+        }
+        var r = ObservationComparer.Compare(Obs(xml), Obs(asLabel), ["fx_button"]);
+        var d = Assert.Single(r.Differences);
+        Assert.Equal((Oracle.Role, "button", "text"), (d.Oracle, d.Original, d.Port));
     }
 
     [Fact] // a read-route cell takes the supplementary read (PO1); a missing read is a harness error, never a gap (PO3).
