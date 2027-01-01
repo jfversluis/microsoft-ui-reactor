@@ -38,7 +38,13 @@ internal sealed class HandlerTable<TValue> where TValue : class
     public bool TryAdd(Type elementType, TValue value, bool forDerivedTypes = false)
     {
         if (!forDerivedTypes) return _exact.TryAdd(elementType, value);
-        if (!_bases.TryAdd(elementType, value)) return false;
+        if (!_bases.TryAdd(elementType, value))
+        {
+            // Set on a duplicate too (upstream #1923): the winner's entry is already in, and this
+            // caller may resolve before the winner gets to set the flag.
+            _hasBases = true;
+            return false;
+        }
         // Types that resolved before this registration may now resolve to it. Exact entries are
         // consulted before the cache, so an exact registration never needs this.
         Invalidate();

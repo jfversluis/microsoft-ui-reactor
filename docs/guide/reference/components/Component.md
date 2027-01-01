@@ -100,6 +100,7 @@ public abstract Element Render()
 
 ## Hooks
 
+- [`UseAnimatedValue`](../hooks/UseAnimatedValue.md)
 - [`UseAnnounce`](../hooks/UseAnnounce.md)
 - [`UseBreakpoint`](../hooks/UseBreakpoint.md)
 - [`UseClosingGuard`](../hooks/UseClosingGuard.md)

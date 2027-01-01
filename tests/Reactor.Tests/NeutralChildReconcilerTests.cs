@@ -79,11 +79,14 @@ public class NeutralChildReconcilerTests
         public bool CanSkipUpdate(ReactorElement oldElement, ReactorElement newElement) => oldElement.Equals(newElement);
         public bool ForceFullRenderActive => false;
         public bool ForceRenderThroughWrapper(ReactorElement newElement) => false;
-        public bool HasActiveContextValues => false;
+        public bool MayHaveChangedContext => false;
         public bool ShouldDeclineSkip(Native control) => false;
+        public bool ShouldDeclineSkip(Native control, ReactorElement skipped) => false;
+        public bool NeedsFullWalkWhenSkipped(ReactorElement child) => false;
         public bool NeedsRefreshOnSkip(ReactorElement oldElement, ReactorElement newElement) => false;
         public void RefreshSkippedChildState(Native control, ReactorElement oldElement, ReactorElement newElement) { }
         public void CountSkipped(int count) => log.Skipped += count;
+        public void CountDirtyOnlyPass() { }
         public bool TryGetChangedIndices(ReactorElement[] oldChildren, ReactorElement[] newChildren, out int[] changedIndices)
         {
             changedIndices = [];

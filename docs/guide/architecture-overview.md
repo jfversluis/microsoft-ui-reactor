@@ -69,7 +69,14 @@ public abstract class ReactorComponent
     /// <summary>
     /// Controls whether this propless component should re-render when its parent re-renders.
     /// Default: false — propless components only re-render from their own state changes or context changes.
-    /// Override and return true to always re-render when the parent re-renders.
+    /// Override and return true to re-render whenever the parent re-renders and creates this
+    /// component's element again; an element instance the parent hands back unchanged (cached,
+    /// or a pass the parent itself skipped) re-renders it only when a context it reads changed,
+    /// whatever this returns.
+    /// Overriding it is rarely needed: context reads through UseContext are already tracked, and other data
+    /// the component shows belongs in state, a context or an observable. A
+    /// <see cref="Component{TProps}"/> never calls this overload; it uses
+    /// <c>ShouldUpdate(oldProps, newProps)</c>.
     /// </summary>
     protected internal virtual bool ShouldUpdate() => false;
 ```
@@ -123,6 +130,9 @@ sees one shape per concept.
 ```csharp
 public UIElement GetElement(ElementFactoryGetArgs args)
 {
+    // An ItemsView accepts no other root.
+    if (_stopped) return new ItemContainer();
+
     // Resolve the realized data → (key, dataIndex). Three paths:
     //   1. Spec 042: args.Data is ReactorRow — read both off the row.
     //   2. Legacy: args.Data is int — index directly, synthetic key.
@@ -263,6 +273,19 @@ public UIElement? Reconcile(
     UIElement? existingControl,
     Action requestRerender)
 {
+    // Component effects run once the outermost entry has applied the whole tree.
+    bool outermost = _entryDepth == 0 && _effectHold == 0;
+    var control = ReconcilePass(oldElement, newElement, existingControl, requestRerender);
+    if (outermost) RunQueuedEffects();
+    return control;
+}
+
+private UIElement? ReconcilePass(
+    Element? oldElement,
+    Element? newElement,
+    UIElement? existingControl,
+    Action requestRerender)
+{
     // A top-level pass is an outermost Reactor frame for render-error propagation
     // (issue #1291); see EnterFrame. Nested passes and mounts just count.
     using var entryFrame = EnterFrame(Diagnostics.ReactorPerfTrace.ReconcileEntries.Reconcile, newElement);
@@ -323,18 +346,15 @@ public UIElement? Reconcile(
         _hotReloadRetryActive = HotReloadRetryPending;
         HotReloadRetryPending = false;
         _ambientRequestedTheme = theme;
-
-        // Build the dirty-ancestor path. For every component node
-        // whose SelfTriggered is true, walk up the realized visual
-        // tree and add each ancestor control. Consumed by Update's
-        // shallow-equality short-circuit so the walk can reach the
-        // self-triggered descendant even when its ancestor element
-        // records are structurally unchanged.
-        PopulateDirtyAncestorPath();
     }
     try {
     try
     {
+        // The controls from each component that asked for a render up to the root. The skip
+        // checks let the pass through them, even when their elements are unchanged. Inside the
+        // try: it can run a custom handler's child accessors.
+        if (_debugReconcileDepth == 1)
+            PopulateDirtyAncestorPath(existingControl);
         UIElement? result;
         if (newElement is null or EmptyElement)
         {
@@ -412,8 +432,8 @@ synchronous handler that calls three setters produces one re-render.
 
 ### Tracing a render end-to-end
 
-When you need to know what happened on a single frame, enable the
-reconcile overlay from the [dev menu](dev-tooling.md) and watch the ETW
+When you need to know what happened on a single frame, turn on the
+[reconcile-highlight overlay](devtools.md#in-app-dev-menu) and watch the ETW
 `ReactorEventSource` provider. The keywords are split so you can subscribe
 to `State`, `Render`, `Reconcile`, and `Effect` independently — each
 roughly corresponds to one box on the diagram above. The
@@ -439,7 +459,14 @@ public abstract class ReactorComponent
     /// <summary>
     /// Controls whether this propless component should re-render when its parent re-renders.
     /// Default: false — propless components only re-render from their own state changes or context changes.
-    /// Override and return true to always re-render when the parent re-renders.
+    /// Override and return true to re-render whenever the parent re-renders and creates this
+    /// component's element again; an element instance the parent hands back unchanged (cached,
+    /// or a pass the parent itself skipped) re-renders it only when a context it reads changed,
+    /// whatever this returns.
+    /// Overriding it is rarely needed: context reads through UseContext are already tracked, and other data
+    /// the component shows belongs in state, a context or an observable. A
+    /// <see cref="Component{TProps}"/> never calls this overload; it uses
+    /// <c>ShouldUpdate(oldProps, newProps)</c>.
     /// </summary>
     protected internal virtual bool ShouldUpdate() => false;
 ```

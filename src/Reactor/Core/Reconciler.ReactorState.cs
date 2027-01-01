@@ -41,20 +41,34 @@ public sealed partial class Reconciler
     //
     // Lifecycle:
     //   - Pool return / ListView recycle: ClearElementTag clears both element identities
-    //     only, preserving state.Events. Attached trampolines survive; next
+    //     and the retained wrapper, preserving state.Events. Attached trampolines survive; next
     //     rent/realize flows through Ensure*Subscribed which refreshes
     //     state.Current* rather than attaching duplicates. Re-attaching on
     //     every rent would re-introduce the bug this module exists to fix.
-    //   - Permanent unmount (XamlHost/XamlPage — not pooled, may stay rooted
+    //   - Unmount drops the wrapper before walking the children. A later tag write
+    //     restores it on reuse; a state lookup during teardown must not.
+    //   - Permanent detach (XamlHost/XamlPage — not pooled, may stay rooted
     //     by app code): DetachReactorState nulls Element, clears Current*,
     //     drops state.Events. Any orphan trampoline still on the native event
     //     source becomes a no-op if it fires.
-    internal sealed class ReactorState
+    internal sealed class ReactorState(UIElement? control = null)
     {
+        // A native collection does not keep managed projections alive. Retain the
+        // wrapper on its own native control so CsWinRT can reuse it after a GC.
+        // The attached state, never wrapper identity, remains authoritative.
+        // Host disposal releases the wrappers it can reach (ReleaseRetainedWrappers).
+        // A subtree dropped without an unmount (app code removing it, a failed mount)
+        // keeps a native -> state -> wrapper -> native cycle.
+        // XAML and CsWinRT objects are reference-tracked, so the runtime's tracker
+        // walk collects it at the next full (gen2) GC; it is never a leak.
+        internal FrameworkElement? Wrapper = control as FrameworkElement;
         public Element? Element;
         // Target controls keep their own element for event dispatch. Flyout decorators
         // share that control, but need a separate identity for callbacks and teardown.
         internal Element? DecoratorElement;
+        // Commands are factory-created controls, not mounted elements. Their wrappers must
+        // stay reachable from the live target while a closed CommandBarFlyout owns them (#1957).
+        internal OverlayLifecycle.CommandBarFlyoutCommands? CommandBarFlyoutCommands;
         // Shared-control child roots with transform or opacity declarations to restore.
         internal List<(Element Parent, Element Target)>? ModifierTargets;
         // The .Ref cells the modifiers pointed at this control, whichever layer declared them: a
@@ -92,6 +106,10 @@ public sealed partial class Reconciler
         internal (float? Value, bool Deferred) DeclaredOpacity;
         // A navigation transition's completion can still reach the control after it leaves the tree.
         internal bool PoolExcluded;
+        // Visits the children the control holds in slots the engine's child walk doesn't know (see
+        // Reconciler.NoteSlotChildren). Kept here, not in a table of controls: a table would keep a
+        // control alive that is dropped without being unmounted.
+        internal Action<UIElement, Action<UIElement>>? VisitSlots;
         // A connected-animation source: an excluded return still drops the element it hosted.
         internal bool ReleaseWhenExcluded;
         internal ElementTheme? RealizationTheme;
@@ -168,6 +186,8 @@ public sealed partial class Reconciler
         // ops translate into container-level animations rather than full
         // re-realization.
         public Internal.ReactorListState? ListState;
+        // A ListView or GridView whose rows were unmounted with it (see Reconciler.UnmountListRows).
+        internal bool ListRowsUnmounted;
         // Flat item state shares the native control's existing attached state.
         public V1Protocol.ItemsHostState? ItemsHostState;
 
@@ -185,6 +205,13 @@ public sealed partial class Reconciler
         // ContextCapture). Lives here rather than in a wrapper-keyed CWT so the
         // realization callback finds it through any managed wrapper of the control.
         public ContextCapture? ContextCapture;
+
+        // The control's handler pushed a context value (MountContext/UpdateContext.PushContext)
+        // in its last Mount or Update: the reconciler's dispatch sequence number when it was
+        // recorded, or 0. Those values have no previous render to compare against, so the next
+        // Update of the control is treated as a provider change (issue #1920). A sequence rather
+        // than a bool so a decorator sharing the control doesn't clear what its target recorded.
+        public long HandlerPushedSeq;
         // Spec 047 §9.2 / §14 Phase 1 (1.7) — per-control event payload box.
         // Holds a strongly-typed payload struct (e.g. ToggleSwitchEventPayload)
         // discriminated by HandlerType. Populated for ported V1 controls and
@@ -286,7 +313,7 @@ public sealed partial class Reconciler
     {
         if (fe.GetValue(ReactorAttached.StateProperty) is ReactorState state)
             return state;
-        state = new ReactorState();
+        state = new ReactorState(fe);
         fe.SetValue(ReactorAttached.StateProperty, state);
         return state;
     }
@@ -352,8 +379,10 @@ public sealed partial class Reconciler
         if (control.GetValue(ReactorAttached.StateProperty) is ReactorState state)
         {
             state.Element = element;
+            state.Wrapper = element is null ? null : control;
             if (element is null)
             {
+                state.CommandBarFlyoutCommands = null;
                 if (state.DecoratorElement is not null) V1Protocol.OverlayLifecycle.ForgetFlyoutOwner(control);
                 state.DecoratorElement = null;
                 state.ModifierTargets = null;
@@ -363,13 +392,17 @@ public sealed partial class Reconciler
             return;
         }
         if (element is null) return; // nothing to store
-        state = new ReactorState { Element = element };
+        state = new ReactorState(control) { Element = element };
         control.SetValue(ReactorAttached.StateProperty, state);
     }
 
     /// <summary>Stores a flyout decorator without replacing its target's event identity.</summary>
     internal static void SetDecoratorElementTag(FrameworkElement control, Element element)
-        => GetOrCreateReactorState(control).DecoratorElement = element;
+    {
+        var state = GetOrCreateReactorState(control);
+        state.Wrapper ??= control;
+        state.DecoratorElement = element;
+    }
 
     internal void RefreshSkippedChildState(FrameworkElement control, Element oldElement, Element newElement)
     {
@@ -393,7 +426,9 @@ public sealed partial class Reconciler
     /// downstream code actually reads the element back via
     /// <see cref="GetElementTag(FrameworkElement)"/>.
     ///
-    /// <para>Three things require a live element pointer on the control:</para>
+    /// <para>Three things on the element require a live element pointer on the control (a V1 handler
+    /// also tags one that holds a child only the handler can tear down, see
+    /// <see cref="NoteSlotChildren"/>):</para>
     /// <list type="bullet">
     ///   <item>
     ///     <b>Event trampolines</b> — <see cref="Element.HasCallbacks"/>.
@@ -438,12 +473,13 @@ public sealed partial class Reconciler
             // State already allocated (callback-bearing control, pooled reuse,
             // or echo/setter scope) — refresh the live element with no alloc.
             state.Element = element;
+            state.Wrapper ??= control;
             return;
         }
         if (!NeedsTag(element)) return;
         control.SetValue(
             ReactorAttached.StateProperty,
-            new ReactorState { Element = element });
+            new ReactorState(control) { Element = element });
     }
 
     /// <summary>
@@ -456,10 +492,10 @@ public sealed partial class Reconciler
     /// </summary>
     internal static void SetElementTagIfNeeded(FrameworkElement control, Element element, bool ownsTeardown)
     {
-        if (ownsTeardown && SkipsCallSiteOnlyTags && element.Extensions is not null
+        if (ownsTeardown && SkipsCallSiteOnlyTags && element.HasExtras
             && control.GetValue(ReactorAttached.StateProperty) is not ReactorState)
         {
-            control.SetValue(ReactorAttached.StateProperty, new ReactorState { Element = element });
+            control.SetValue(ReactorAttached.StateProperty, new ReactorState(control) { Element = element });
             return;
         }
         SetElementTagIfNeeded(control, element);
@@ -493,7 +529,7 @@ public sealed partial class Reconciler
     internal static bool NeedsTag(Element element) =>
         element.HasCallbacks
         || element.Key is not null
-        || (element.Extensions is { } extras && (!SkipsCallSiteOnlyTags || !extras.IsBehaviorallyEmpty))
+        || (element.HasExtras && (!SkipsCallSiteOnlyTags || Element.HasBehavioralExtras(element)))
         || HasReferenceModifiers(element)
         || (IsComponentBoundary(element) && global::Microsoft.UI.Reactor.Diagnostics.ReactorSourceMap.Enabled);
 
@@ -686,9 +722,10 @@ public sealed partial class Reconciler
         if (control.GetValue(ReactorAttached.StateProperty) is ReactorState state)
         {
             state.ListState = listState;
+            state.Wrapper ??= control;
             return;
         }
-        state = new ReactorState { ListState = listState };
+        state = new ReactorState(control) { ListState = listState };
         control.SetValue(ReactorAttached.StateProperty, state);
     }
 
@@ -707,9 +744,10 @@ public sealed partial class Reconciler
         if (control.GetValue(ReactorAttached.StateProperty) is ReactorState state)
         {
             state.ItemViewSource = viewSource;
+            state.Wrapper ??= control;
             return;
         }
-        state = new ReactorState { ItemViewSource = viewSource };
+        state = new ReactorState(control) { ItemViewSource = viewSource };
         control.SetValue(ReactorAttached.StateProperty, state);
     }
 
@@ -725,6 +763,8 @@ public sealed partial class Reconciler
         {
             if (state.DecoratorElement is not null) V1Protocol.OverlayLifecycle.ForgetFlyoutOwner(fe);
             state.Element = null;
+            state.Wrapper = null;
+            state.CommandBarFlyoutCommands = null;
             state.DecoratorElement = null;
             state.ModifierTargets = null;
             state.MemoTransition = null;
@@ -746,7 +786,8 @@ public sealed partial class Reconciler
     }
 
     /// <summary>
-    /// Drops non-owning item refresh snapshots when a control leaves the tree.
+    /// Drops retained wrappers (including flyout commands) and non-owning item refresh snapshots
+    /// when a control leaves the tree.
     /// ItemsHostState also owns child teardown, so ItemsHostReconciliation.Unbind
     /// clears it after reaching those children, not in this pre-unmount helper.
     /// </summary>
@@ -758,6 +799,8 @@ public sealed partial class Reconciler
 
     internal static void ClearRefreshSnapshots(ReactorState state)
     {
+        state.Wrapper = null;
+        state.CommandBarFlyoutCommands = null;
         state.MountedItemElements = null;
     }
 

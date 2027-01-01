@@ -40,7 +40,7 @@ public static partial class WinUIHooks
             var (_, forceRender) = ctx.UseReducer(false);
             var trackerRef = ctx.UseRef<ObservableTreeTracker?>(null);
 
-            ctx.UseEffect(() =>
+            ctx.UseRenderEffect(() =>
             {
                 var tracker = new ObservableTreeTracker(() => forceRender(v => !v));
                 trackerRef.Current = tracker;
@@ -529,8 +529,9 @@ public static partial class WinUIHooks
             var debounceRef = ctx.UseRef<DebounceSlot?>(null);
 
             // Mount-once effect: on unmount, dispose the live re-enable timer (if any) so a pending
-            // window can't fire its callback against a context that no longer exists.
-            ctx.UseEffect(() => () =>
+            // window can't fire its callback against a context that no longer exists. A child can run the
+            // command while it mounts, so the disposal is in place before the commit.
+            ctx.UseRenderEffect(() => () =>
             {
                 var slot = debounceRef.Current;
                 if (slot is null) return;
@@ -691,7 +692,7 @@ public static partial class WinUIHooks
         {
             var (size, setSize) = ctx.UseState((window.Bounds.Width, window.Bounds.Height));
 
-            ctx.UseEffect(() =>
+            ctx.UseRenderEffect(() =>
             {
                 void handler(object sender, Microsoft.UI.Xaml.WindowSizeChangedEventArgs args)
                 {
@@ -752,7 +753,7 @@ public static partial class WinUIHooks
             }
 
             var (position, setPosition) = ctx.UseState(win.Position);
-            ctx.UseEffect(() =>
+            ctx.UseRenderEffect(() =>
             {
                 void handler(object? sender, Microsoft.UI.Reactor.WindowDipPositionChangedEventArgs args)
                     => setPosition(args.Position);
@@ -777,7 +778,7 @@ public static partial class WinUIHooks
             }
 
             var (isCovered, setIsCovered) = ctx.UseState(false);
-            ctx.UseEffect(() =>
+            ctx.UseRenderEffect(() =>
             {
                 void handler(object? sender, Microsoft.UI.Reactor.WindowZOrderChangedEventArgs args)
                 {
@@ -796,7 +797,7 @@ public static partial class WinUIHooks
         public IReadOnlyList<Microsoft.UI.Reactor.DisplayInfo> UseDisplays()
         {
             var (displays, setDisplays) = ctx.UseState(Microsoft.UI.Reactor.ReactorDisplay.Displays);
-            ctx.UseEffect(() =>
+            ctx.UseRenderEffect(() =>
             {
                 void handler(object? sender, EventArgs args)
                     => setDisplays(Microsoft.UI.Reactor.ReactorDisplay.Displays);
@@ -939,7 +940,7 @@ public static partial class WinUIHooks
                 return Microsoft.UI.Reactor.WindowState.Normal;
             }
             var (state, setState) = ctx.UseState(win.State);
-            ctx.UseEffect(() =>
+            ctx.UseRenderEffect(() =>
             {
                 void handler(object? sender, Microsoft.UI.Reactor.WindowState newState) => setState(newState);
                 win.StateChanged += handler;
@@ -963,7 +964,7 @@ public static partial class WinUIHooks
                 return true;
             }
             var (active, setActive) = ctx.UseState(win.IsActive);
-            ctx.UseEffect(() =>
+            ctx.UseRenderEffect(() =>
             {
                 void onAct(object? s, EventArgs e) => setActive(true);
                 void onDeact(object? s, EventArgs e) => setActive(false);
@@ -1014,7 +1015,7 @@ public static partial class WinUIHooks
 
             var (dpi, setDpi) = ctx.UseState(win.Dpi);
 
-            ctx.UseEffect(() =>
+            ctx.UseRenderEffect(() =>
             {
                 void handler(object? sender, uint newDpi) => setDpi(newDpi);
                 win.DpiChanged += handler;
@@ -1215,7 +1216,7 @@ public static partial class WinUIHooks
             // empty deps runs once. Read the icon via handleRef inside the
             // cleanup so a late-bound icon (e.g. UIDispatcher captured after the
             // first render) still gets closed.
-            ctx.UseEffect(() =>
+            ctx.UseRenderEffect(() =>
             {
                 return () =>
                 {
@@ -1266,6 +1267,15 @@ public static partial class WinUIHooks
         public global::Windows.UI.ViewManagement.UISettings? Settings;
         public bool IsReducedMotion;
         public bool Seeded;
+    }
+
+    extension(RenderContext)
+    {
+        /// <summary>
+        /// The accessor <see cref="WinUIHooks.extension(RenderContext).UseIntl"/> returns when no <c>LocaleProvider</c> is in scope:
+        /// the OS UI locale, backed by <c>Strings/&lt;locale&gt;/*.resw</c>.
+        /// </summary>
+        internal static Localization.IntlAccessor DefaultIntlAccessor => _defaultAccessor.Value;
     }
 
     private static readonly Lazy<Localization.IntlAccessor> _defaultAccessor = new(() =>

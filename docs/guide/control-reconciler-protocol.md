@@ -63,6 +63,7 @@ public UIElement Mount(Element element, Action requestRerender, Reconciler recon
     // subscribe events that must wire after children-add. Default no-op
     // for handlers that don't override it.
     _handler.AfterChildrenMount(ctx, typedEl, control);
+    NoteSlotChildren(reconciler, typedEl, control);
 
     return control;
 }
@@ -307,7 +308,9 @@ public TControl Mount(MountContext ctx, TElement el)
     // only for elements that carry callbacks, a key, extensions, or reference modifiers.
     // Without this, OnUnmount would fire for some elements of a type and silently not for
     // others — the callback-free ones — which is not a contract an author can reason about.
-    if (_descriptor.OnUnmount is not null || _hasPropUnmount)
+    // An entry that tags the control itself when it has teardown to do (ElementSlot on a
+    // built-in control) doesn't force it.
+    if (_forcesTag)
         Reconciler.GetOrCreateReactorState(ctrl);
 
     // §14 Phase 3-final: when the descriptor declares an ItemsHost,
@@ -341,7 +344,7 @@ public TControl Mount(MountContext ctx, TElement el)
 
     var getSetters = _descriptor.GetSetters;
     if (getSetters is not null)
-        ctx.ApplySetters(getSetters(el), ctrl);
+        ApplySetters(getSetters(el), ctrl, el);
     return ctrl;
 }
 ```
@@ -448,7 +451,10 @@ public sealed record SingleContent<TElement, TControl>(
 /// <see cref="UIElement"/> alongside the child element so the descriptor
 /// can write WinUI attached DPs (e.g. <c>Grid.SetRow</c>,
 /// <c>Canvas.SetLeft</c>) based on attached-prop hints carried on the
-/// child element. No-op by default.</para>
+/// child element. No-op by default. With
+/// <see cref="PerChildAttachedReadsAttachedOnly"/> set, an Update reruns it
+/// only for the children whose attached hints changed when the pass kept
+/// every control in place.</para>
 ///
 /// <para><b>§14 Phase 3 close-out addition:</b>
 /// <see cref="PerChildAttachedAfterAll"/> — optional two-pass callback
@@ -475,8 +481,26 @@ public sealed record Panel<TElement, TControl>(
     /// or similar) and writes the corresponding WinUI attached DPs onto
     /// the mounted <see cref="UIElement"/>. Defaults to <c>null</c> for
     /// containers that don't carry per-child attached props
-    /// (e.g. <c>StackPanel</c>).</summary>
+    /// (e.g. <c>StackPanel</c>). A hook that depends on nothing but those
+    /// hints should also set <see cref="PerChildAttachedReadsAttachedOnly"/>,
+    /// which lets an Update skip the children whose hints did not change.</summary>
     public Action<TControl, UIElement, Element>? PerChildAttached { get; init; }
+
+    /// <summary>Declares that <see cref="PerChildAttached"/> writes nothing but what it reads
+    /// from the child element's attached-prop hints (<c>Element.Attached</c>): not the panel
+    /// control's state, the child's position or siblings, other element props, or outside state.
+    /// After an Update pass that kept every child's control in place, the engine then reruns the
+    /// hook only for children whose attached hints changed, or whose own <c>.Set(...)</c> setters
+    /// or OnUpdate callback ran, rather than reading every child back from the panel and rewriting
+    /// it: that is what makes a large grid that changes a few cells cheap to reconcile. A pass that
+    /// inserts, removes, moves or replaces a child, runs while an exit transition is in flight, or
+    /// is a hot-reload pass still walks every child, as does any strategy that also sets
+    /// <see cref="PerChildAttachedAfterAll"/>. So a write to one of the hook's DPs from elsewhere
+    /// (a ref or an effect) has no defined lifetime: it is overwritten the next time the hook runs
+    /// for that child. Defaults to <c>false</c>, which keeps the full walk; the built-in Grid,
+    /// VariableSizedWrapGrid and Canvas descriptors set it, and a <c>[WrapPanelChildren]</c>
+    /// wrapper sets it with <c>ReadsAttachedOnly = true</c>.</summary>
+    public bool PerChildAttachedReadsAttachedOnly { get; init; }
 
     /// <summary>Optional two-pass callback fired once after every child has
     /// been mounted/reconciled, receiving the full ordered list of
@@ -497,7 +521,7 @@ public sealed record Panel<TElement, TControl>(
 | `ItemsHost` | Flat items collection — `IReadOnlyList<object>` projected into the control's `Items` sink | `ListBox`, `ComboBox`, `RadioButtons`, simple `FlipView` |
 | `TemplatedItems<TItem,…>` | Keyed templated list — routes through `BindKeyedItemsSource` for spec-042 keyed reconcile | `ListView<T>`, `GridView<T>` |
 | `TemplatedItemsErased` | Same shape, T erased via `IKeyedItemSource` for typed-list base types | `TemplatedListViewElement<T>` family |
-| `TreeChildren` | Hierarchical `TreeViewNode` tree, optional per-node `ContentElement` | `TreeView` |
+| `TreeChildren` | Hierarchical `TreeViewNode` tree of text nodes | `TreeView` |
 | `TabItemsHost` | Heterogeneous items (`TabViewItem` / `PivotItem`) with in-place positional reconcile | `TabView`, `Pivot` |
 | `PreMountedItems` | Pre-mounted items against a flat sink with no `ContainerContentChanging` | Templated `FlipView` |
 | `Imperative` | Escape hatch — handler reconciles children itself, with an optional `Unmount` for the children it owns | Custom containers that span multiple WinUI properties |
@@ -652,7 +676,11 @@ Handler authors get the tag wiring for free — the adapter writes it
 after `Mount` returns and after every `Update`. The write is
 allocation-gated by `SetElementTagIfNeeded`: an element with no
 callbacks, no `Key`, no `Extensions`, and no reference modifiers is
-never tagged, because nothing downstream would read it back.
+not tagged, because nothing downstream would read it back. The
+exception is a control that holds a child where the engine's generic
+child walk doesn't look, such as a `NavigationView` header: `NoteSlotChildren`
+tags it so unmount reaches the handler that tears the child down, and
+records the slots so a context change finds consumers in them.
 Hand-authored trampolines
 that need to read the tag (e.g. `ButtonElement`'s static
 `__ClickTrampoline`) call `GetElementTag` and pattern-match
@@ -755,18 +783,31 @@ hatches a hand-coded handler would otherwise need:
 | `.CollectionDiffControlled<…>` | Two-way prop whose value is an `IReadOnlyList<TItem>` round-tripped against a control-side `IList<TItem>` (`CalendarView.SelectedDates`). |
 | `.Reference<TTarget>(get, set)` | One-way reference prop whose value comes from an `ElementRef<TTarget>` cell; rewrites on target mount/unmount and clears when unresolved. |
 | `.ReferenceList<TTarget>(get, apply)` | One-way list of reference props; resolves currently-mounted cells in declaration order and rebuilds the control list. |
-| `.OneWayBridged(get, set, shouldWrite)` | One-way prop whose `set` lambda needs access to the reconciler (used by the button-family flyout port). |
+| `.OneWayBridged(get, set, shouldWrite)` | One-way prop whose `set` lambda needs access to the reconciler. |
 | `.Imperative(mount, update)` | Property-level escape hatch — the lambdas receive `(control, element)` and `(control, oldEl, newEl)` so an entry can express a diff the standard builders cannot. |
 | `.ImperativeBridged(mount, update)` | Same shape with `MountContext` / `UpdateContext` available, for bindings without owned child lifetime. |
 | `.ImperativeBridged(mount, update, unmount)` | Adds property-owned teardown with an `UnmountContext`; unmount a secondary Element slot while parented, then detach it. Runs before descriptor `OnUnmount` and roots per-control ReactorState. The two-callback overload remains available for bindings without owned child lifetime. |
+| `.ElementSlot(options)` | An owned element slot: a control property that shows a child element, optionally falling back to a string (`ElementSlotOptions`: `GetChild`, `GetIcon` for an icon slot, `GetText`, `GetProperty`, `Read`, `Write`). Reactor mounts, reconciles and tears the child down. `[WrapElementSlot]`, inferred slots and the button family's `Content` all use it. |
 
 Property-owned `unmount` callbacks run before the descriptor's `OnUnmount`,
 independently of that callback. Unmount an owned slot with
-`ctx.Reconciler.UnmountChild(child)` while it is still parented, then detach it. Generated
-`[WrapElementSlot]` bindings do this automatically on terminal unmount;
-they leave constructor-owned defaults alone when no Element slot was
-declared, and a slot on a dependency property restores the local value it
-found when it releases the property. Do not also unmount the same slot in the descriptor callback.
+`ctx.Reconciler.UnmountChild(child)` while it is still parented, then detach it.
+Do not also unmount the same slot in the descriptor callback.
+
+`.ElementSlot` does all of that for you, with the same rules everywhere:
+
+- A declared element wins over the text. The slot runs with the other
+  entries, before `.Set(...)` setters, so a setter that writes the same
+  property wins over both, and the slot's own child stays mounted.
+- The slot only releases values it wrote. A value someone else put in the
+  property is left alone, and the slot's own child is still torn down.
+- A slot on a dependency property gives back the local value it found
+  before its first write (a constructor default, a setter value, a binding)
+  when it lets go, or clears the property so a style value shows. An
+  undeclared slot leaves the control's own default untouched.
+
+The options only say where the slot's values are, so code generated against
+one Reactor version keeps working, and picks up fixes, on a newer one.
 
 The entries iterate as a flat list, in declaration order. The
 descriptor's children strategy runs first when it is an items binder

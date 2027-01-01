@@ -11,6 +11,8 @@ internal class ComponentNode
     public ReactorComponent? Component { get; set; }
     /// <summary>The RenderContext for function components (null for class components).</summary>
     public RenderContext? Context { get; set; }
+    /// <summary>The context this component's hooks live on, whichever kind it is.</summary>
+    public RenderContext? RenderContext => Component?.Context ?? Context;
     /// <summary>The element tree output from the last Render() call.</summary>
     public ReactorElement? RenderedElement { get; set; }
     /// <summary>The component, function or memo element that created this node.</summary>

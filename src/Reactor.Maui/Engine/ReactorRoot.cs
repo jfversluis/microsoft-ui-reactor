@@ -1047,11 +1047,14 @@ public sealed partial class ReactorRoot
             ReferenceEquals(oldElement, newElement) && !root.CrossesControlsSlotEdge(parent, oldElement, newElement);
         public bool ForceFullRenderActive => false;
         public bool ForceRenderThroughWrapper(Element newElement) => false;
-        public bool HasActiveContextValues => false;
+        public bool MayHaveChangedContext => false;
         public bool ShouldDeclineSkip(Node control) => false;
+        public bool ShouldDeclineSkip(Node control, Element skipped) => false;
+        public bool NeedsFullWalkWhenSkipped(Element child) => false;
         public bool NeedsRefreshOnSkip(Element oldElement, Element newElement) => false;
         public void RefreshSkippedChildState(Node control, Element oldElement, Element newElement) { }
         public void CountSkipped(int count) { }
+        public void CountDirtyOnlyPass() { }
 
         public bool TryGetChangedIndices(Element[] oldChildren, Element[] newChildren, out int[] changedIndices)
         {

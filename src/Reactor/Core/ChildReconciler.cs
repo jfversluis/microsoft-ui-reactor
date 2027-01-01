@@ -18,9 +18,11 @@ namespace Microsoft.UI.Reactor.Core;
 internal static class ChildReconciler
 {
     /// <summary>
-    /// Reconciles old and new child element arrays against a Panel's Children collection.
+    /// Reconciles old and new child element arrays against a Panel's Children collection. Returns
+    /// the indices of the children it visited when it could leave all the others alone
+    /// (the core's dirty-only walk over the same children array), otherwise null.
     /// </summary>
-    internal static void Reconcile(
+    internal static int[]? Reconcile(
         Element[] oldChildren,
         Element[] newChildren,
         IChildCollection children,
@@ -34,7 +36,7 @@ internal static class ChildReconciler
         var ambient = AnimationAmbient.Current;
         AnimationKind? ambientKind = ambient is { HasEffect: true } ? ambient.Kind : null;
 
-        ChildReconciler<Element, UIElement, WinUIChildHost>.Reconcile(
+        return ChildReconciler<Element, UIElement, WinUIChildHost>.Reconcile(
             oldChildren, newChildren, children, new WinUIChildHost(reconciler, ambientKind), requestRerender, parentControl);
     }
 
@@ -135,9 +137,17 @@ internal readonly struct WinUIChildHost : IChildReconcileHost<Element, UIElement
 
     public bool ForceRenderThroughWrapper(Element newElement) => _reconciler.ForceRenderThroughWrapper(newElement);
 
-    public bool HasActiveContextValues => _reconciler.HasActiveContextValues;
+    public bool MayHaveChangedContext => _reconciler.MayHaveChangedContext;
 
     public bool ShouldDeclineSkip(UIElement control) => _reconciler.ShouldDeclineSkip(control);
+
+    public bool ShouldDeclineSkip(UIElement control, Element skipped) => _reconciler.ShouldDeclineSkip(control, skipped);
+
+    // The full walk's skip arm refreshes a child carrying callbacks, a flyout or gesture slots
+    // (NeedsRefreshOnSkip), so a list with one takes the full walk.
+    public bool NeedsFullWalkWhenSkipped(Element child) =>
+        child.HasCallbacks || Reconciler.IsFlyoutDecorator(child)
+        || GestureDispatch.HasGestureOrDragSlots(child.Modifiers);
 
     // Refresh the Tag when the element carries callbacks: the skip short-circuits Update, so
     // without this the event trampoline keeps dispatching through the previous render's closure
@@ -158,6 +168,8 @@ internal readonly struct WinUIChildHost : IChildReconcileHost<Element, UIElement
     }
 
     public void CountSkipped(int count) => _reconciler.DebugElementsSkipped += count;
+
+    public void CountDirtyOnlyPass() => _reconciler.DebugDirtyOnlyChildPasses++;
 
     // PR-C (spec 034 §C): a hint present for THIS array (a CWT hit also proves Filter returned
     // the same reference, so no null/EmptyElement shifted the index space), no theme-sensitive

@@ -61,6 +61,20 @@ public abstract class PropEntry<TElement, TControl>
     internal virtual bool HasUnmount => false;
     internal virtual void Unmount(in UnmountContext ctx, TControl ctrl) { }
 
+    // Whether the interpreter must create the control's ReactorState at mount so unmount reaches
+    // this entry. An entry that tags the control itself when it has teardown to do overrides this.
+    internal virtual bool ForcesTagAtMount => HasUnmount;
+
+    // Whether AfterSetters runs after the element's .Set(...) setters, when it has any.
+    internal virtual bool ObservesSetters => false;
+    internal virtual void AfterSetters(TControl ctrl, TElement el) { }
+
+    // Whether the entry owns a child element, and for a given element whether that child sits where
+    // the engine's child walk doesn't find it. VisitChild visits the mounted child.
+    internal virtual bool OwnsChild => false;
+    internal virtual bool HidesChild(TControl ctrl, TElement el) => false;
+    internal virtual void VisitChild(TControl ctrl, Action<UIElement> visit) { }
+
     /// <summary>Event subscription hook. Default = no-op (one-way / initial
     /// entries do not subscribe to events). Controlled entries override.
     ///
@@ -1014,15 +1028,12 @@ internal sealed class ImperativeBridgedPropEntry<TElement, TControl> : PropEntry
 /// diff-and-write contract as
 /// <see cref="OneWayConditionalPropEntry{TElement,TControl,TValue}"/>, but
 /// the set lambda receives the <see cref="MountContext"/> / <see cref="UpdateContext"/>
-/// so it can reach engine-internal helpers — primarily
-/// <c>Reconciler.CreateFlyoutForDescriptor</c> for the button-family
-/// Flyout port, but reusable for any future bridged transform that needs
+/// so it can reach engine-internal helpers, for a bridged transform that needs
 /// reconciler / rerender access.
 ///
 /// <para><b>Why a separate entry shape:</b> the parameterless set lambda on
 /// <c>.OneWay</c> / <c>.OneWayConditional</c> cannot call
-/// <c>ctx.Reconciler.CreateFlyoutForDescriptor(v, ctx.RequestRerender)</c>
-/// because it has no context. Threading a thread-static <c>Reconciler.Current</c>
+/// an engine helper that takes the reconciler because it has no context. Threading a thread-static <c>Reconciler.Current</c>
 /// would work but makes the bridge contract undiscoverable from the
 /// descriptor surface. This entry surfaces it explicitly.</para></summary>
 internal sealed class OneWayBridgedPropEntry<TElement, TControl, TValue> : PropEntry<TElement, TControl>

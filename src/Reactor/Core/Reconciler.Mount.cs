@@ -33,6 +33,15 @@ public sealed partial class Reconciler
     // <snippet:mount-phase>
     public UIElement? Mount(Element element, Action requestRerender)
     {
+        // Component effects run once the outermost entry has applied the whole tree.
+        bool outermost = _entryDepth == 0 && _effectHold == 0;
+        var control = MountTree(element, requestRerender);
+        if (outermost) RunQueuedEffects();
+        return control;
+    }
+
+    private UIElement? MountTree(Element element, Action requestRerender)
+    {
         ElementModifiers? modifiers = element.Modifiers;
         // </snippet:mount-phase>
 
@@ -82,6 +91,11 @@ public sealed partial class Reconciler
         // control; anything else starts the elements it mounts at depth 0 (see FlyoutLayer).
         int sharedLayerDepth = _sharedLayerDepth;
         _sharedLayerDepth = WrapsSharedLayer(element) ? sharedLayerDepth + 1 : 0;
+        // The outermost layer on a control collects the motion of the layers it wraps.
+        bool motionWaits = _motionWaits;
+        _motionWaits = false;
+        var outerPendingMotion = _pendingMotion;
+        if (!motionWaits) _pendingMotion = null;
         try
         {
         // The innermost element being mounted owns any virtualized-host context capture
@@ -107,7 +121,7 @@ public sealed partial class Reconciler
             // one is app code that may write a facade on the control its child rents.
             if ((_rentContext.Candidate && MayUseAppHandler(element.GetType())) || _rentContext.Transparent)
                 _rentContext = _rentContext with { Candidate = false, Transparent = false };
-            control = v1Entry.Mount(element, requestRerender, this);
+            control = MountV1Tracked(v1Entry, element, requestRerender);
             ownsControl = v1Entry.OwnsControl(element);
         }
         // Registered types checked first
@@ -121,7 +135,7 @@ public sealed partial class Reconciler
         {
             if ((_rentContext.Candidate && MayUseAppHandler(element.GetType())) || _rentContext.Transparent)
                 _rentContext = _rentContext with { Candidate = false, Transparent = false };
-            control = v1Entry.Mount(element, requestRerender, this);
+            control = MountV1Tracked(v1Entry, element, requestRerender);
             ownsControl = v1Entry.OwnsControl(element);
         }
         else
@@ -240,42 +254,17 @@ public sealed partial class Reconciler
         if (element.ResourceOverrides is not null && control is FrameworkElement resFe)
             ApplyResourceOverrides(resFe, null, element.ResourceOverrides, _ambientRequestedTheme);
 
-        // A transparent layer (a keyed Memo, a flyout over its target) mounts over the control its
-        // inner element just claimed implicit keys on. Those claims move one slot inward, so the
-        // outermost layer is slot 0, as Update counts it (spec 066 §6.1).
-        if (control is not null)
-            ShiftForwardedClaims(control, mountFrame, layer: element);
-
-        // Apply transitions after mounting (runs after .Set() callbacks)
-        if (control is not null && (element.ImplicitTransitions is not null || element.ThemeTransitions is not null))
-            ApplyTransitions(control, null, element.ImplicitTransitions, element.ThemeTransitions);
-
-        // Apply Composition-layer layout animation (implicit Offset/Size animation on Visual)
-        if (control is not null && element.LayoutAnimation is not null)
-            ApplyLayoutAnimation(control, element.LayoutAnimation);
-
-        // Apply compositor property animation (.Animate() modifier)
-        if (control is not null && element.AnimationConfig is not null)
-            ApplyPropertyAnimation(control, element.AnimationConfig);
-
-        if (control is not null && (element.ImplicitTransitions is not null || element.LayoutAnimation is not null
-            || element.AnimationConfig is not null))
-            StampImplicitClaims(control, mountFrame, element);
-
-        // Apply enter transition (.Transition() modifier)
-        if (control is not null && element.ElementTransition is not null)
+        // The stagger scope belongs to this mount, so its index is taken here even when the enter waits.
+        var (staggerIdx, staggerDly) = control is not null && element.ElementTransition is not null
+            ? ConsumeStaggerIndex() : default;
+        // A keyed Memo shares its factory output's control and tag, so the exit paths read its
+        // declaration from the control's state (#1663).
+        if (control is not null && element is KeyedMemoElement && element.ElementTransition?.GetExitTransition() is not null)
         {
-            var (staggerIdx, staggerDly) = ConsumeStaggerIndex();
-            ApplyEnterTransition(control, element.ElementTransition, staggerIdx, staggerDly, this);
-            // A keyed Memo shares its factory output's control and tag, so the exit paths read its
-            // declaration from the control's state (#1663).
-            if (element is KeyedMemoElement && element.ElementTransition.GetExitTransition() is not null)
-            {
-                var memoState = GetOrCreateReactorState(control);
-                memoState.MemoTransition = element.ElementTransition;
-                // Layers mount inside out, so a flyout already recorded on the shared control is inside the Memo.
-                memoState.MemoWrapsDecorator = memoState.DecoratorElement is not null;
-            }
+            var memoState = GetOrCreateReactorState(control);
+            memoState.MemoTransition = element.ElementTransition;
+            // Layers mount inside out, so a flyout already recorded on the shared control is inside the Memo.
+            memoState.MemoWrapsDecorator = memoState.DecoratorElement is not null;
         }
 
         // A flyout that records itself after a keyed Memo's exit wraps that Memo.
@@ -284,21 +273,21 @@ public sealed partial class Reconciler
             && ReferenceEquals(wrappedMemo.DecoratorElement, element))
             wrappedMemo.MemoWrapsDecorator = false;
 
-        // Apply interaction states (.InteractionStates() modifier)
-        if (control is not null && element.InteractionStates is not null)
-            InteractionStateApplier.ApplyInteractionStates(control, element.InteractionStates);
-
-        // Apply keyframe animations (.Keyframes() modifier)
-        if (control is not null && element.KeyframeAnimations is not null)
-            ApplyKeyframeAnimations(control, element.KeyframeAnimations, this);
-
-        // Apply scroll-linked expression animations (.ScrollLinked() modifier)
-        if (control is not null && element.ScrollAnimation is not null)
-            ApplyScrollAnimation(control, element.ScrollAnimation);
-
-        // Apply stagger delays to children (.Stagger() modifier)
-        if (control is not null && element.StaggerConfig is not null)
-            ApplyStaggerDelays(control, element.StaggerConfig);
+        // The layers above a shared target still have modifiers to write on this control, so motion waits
+        // for them. A layer without motion joins a waiting chain too, and so does one whose .OnMount
+        // already started the chain, because it has to shift the claims made under it.
+        if (motionWaits)
+        {
+            if (control is not null && (DeclaresMotion(element) || _pendingMotion is { Count: > 0 }
+                || _lastClaimFrame > mountFrame))
+                (_pendingMotion ??= []).Add(new(control, element, mountFrame, staggerIdx, staggerDly));
+        }
+        else
+        {
+            StartPendingMotion();
+            if (control is not null)
+                StartMountMotion(new(control, element, mountFrame, staggerIdx, staggerDly));
+        }
 
         // Queue connected animation start if a prepared animation exists with this key
         if (control is not null && element.ConnectedAnimationKey is not null)
@@ -309,6 +298,7 @@ public sealed partial class Reconciler
         {
             _reconcilingElement = prevReconcilingElement;
             _sharedLayerDepth = sharedLayerDepth;
+            if (!motionWaits) _pendingMotion = outerPendingMotion;
             _rentContext = outerRent;
             visualLaneRental = _visualLaneRental;
             _visualLaneRental = outerVisualLaneRental;
@@ -327,10 +317,118 @@ public sealed partial class Reconciler
         return control;
     }
 
+    // Issue #1920: records whether the handler pushed context values through MountContext.
+    private UIElement MountV1Tracked(IV1HandlerEntry entry, Element element, Action requestRerender)
+    {
+        var dispatch = BeginHandlerDispatch(null);
+        UIElement? control = null;
+        try { return control = entry.Mount(element, requestRerender, this); }
+        finally { EndHandlerDispatch(dispatch, control); }
+    }
+
+    /// <summary>A mounted layer whose animations wait for the layers sharing its control.</summary>
+    /// <remarks>
+    /// <c>Replaced</c> marks a layer whose update got a new control from the layers it wraps.
+    /// <c>Frame</c> is then the last mount frame before that update.
+    /// </remarks>
+    private readonly record struct MountMotion(UIElement Control, Element Element, int Frame, int StaggerIndex,
+        TimeSpan StaggerDelay, bool Replaced = false);
+
+    // The motion of the layers under the outermost layer of the control being mounted or updated,
+    // innermost first. Null when none declared any.
+    private List<MountMotion>? _pendingMotion;
+
+    // Set for the next Mount or Update, which consumes it: a layer above shares its control. Flyout
+    // content never sets it, so its motion starts with its own mount.
+    private bool _motionWaits;
+
+    /// <summary>
+    /// Mounts the element a keyed <c>Memo</c> or flyout decorator wraps. Its motion starts once the
+    /// outermost layer on the control has written its modifiers.
+    /// </summary>
+    internal UIElement? MountSharedTarget(Element target, Action requestRerender)
+    {
+        _motionWaits = true;
+        return Mount(target, requestRerender);
+    }
+
+    /// <summary>Updates the element a keyed <c>Memo</c> or flyout decorator wraps, see <see cref="MountSharedTarget"/>.</summary>
+    internal UIElement? UpdateSharedTarget(Element oldTarget, Element newTarget, UIElement control, Action requestRerender)
+    {
+        _motionWaits = true;
+        return Update(oldTarget, newTarget, control, requestRerender);
+    }
+
+    private static bool DeclaresMotion(Element element) =>
+        element.ImplicitTransitions is not null || element.ThemeTransitions is not null
+        || element.LayoutAnimation is not null || element.AnimationConfig is not null
+        || element.ElementTransition is not null || element.InteractionStates is not null
+        || element.KeyframeAnimations is not null || element.ScrollAnimation is not null
+        || element.StaggerConfig is not null;
+
+    private void StartPendingMotion()
+    {
+        if (_pendingMotion is not { } pending) return;
+        _pendingMotion = null;
+        foreach (var motion in pending) StartMountMotion(motion);
+    }
+
+    /// <summary>
+    /// Starts what a mounted element declares about motion. Runs once every layer sharing the control
+    /// has written its modifiers. An implicit key published earlier would animate those writes, and a
+    /// running enter transition would be stopped by them.
+    /// </summary>
+    private void StartMountMotion(in MountMotion motion)
+    {
+        var (control, element, mountFrame, staggerIndex, staggerDelay, replaced) = motion;
+
+        // A transparent layer (a keyed Memo, a flyout over its target) mounts over the control its
+        // inner element just claimed implicit keys on. Those claims move one slot inward, so the
+        // outermost layer is slot 0, as Update counts it (spec 066 §6.1).
+        if (replaced)
+        {
+            int frame = ++_mountFrames;
+            ShiftForwardedClaims(control, mountFrame, layer: element, self: element, stampFrame: frame);
+            mountFrame = frame;
+        }
+        else ShiftForwardedClaims(control, mountFrame, layer: element);
+
+        if (element.ImplicitTransitions is not null || element.ThemeTransitions is not null)
+            ApplyTransitions(control, null, element.ImplicitTransitions, element.ThemeTransitions);
+
+        // Composition-layer layout animation (implicit Offset/Size animation on Visual)
+        if (element.LayoutAnimation is not null)
+            ApplyLayoutAnimation(control, element.LayoutAnimation);
+
+        if (element.AnimationConfig is not null)
+            ApplyPropertyAnimation(control, element.AnimationConfig);
+
+        if (element.ImplicitTransitions is not null || element.LayoutAnimation is not null
+            || element.AnimationConfig is not null)
+            StampImplicitClaims(control, mountFrame, element);
+
+        // An update never plays a layer's own enter.
+        if (element.ElementTransition is not null && !replaced)
+            ApplyEnterTransition(control, element.ElementTransition, staggerIndex, staggerDelay, this);
+
+        if (element.InteractionStates is not null)
+            InteractionStateApplier.ApplyInteractionStates(control, element.InteractionStates);
+
+        if (element.KeyframeAnimations is not null)
+            ApplyKeyframeAnimations(control, element.KeyframeAnimations, this);
+
+        if (element.ScrollAnimation is not null)
+            ApplyScrollAnimation(control, element.ScrollAnimation);
+
+        // Stagger delays go to the children, whose own motion has started by now.
+        if (element.StaggerConfig is not null)
+            ApplyStaggerDelays(control, element.StaggerConfig);
+    }
+
     private UIElement? MountKeyedMemo(KeyedMemoElement memo, Action requestRerender)
     {
         var inner = WithWrapperKey(memo.Factory() ?? EmptyElement.Instance, memo.Key);
-        var control = Mount(inner, requestRerender);
+        var control = MountSharedTarget(inner, requestRerender);
         if (control is not null) RecordModifierTarget(control, memo, inner);
         return control;
     }
@@ -467,7 +565,7 @@ public sealed partial class Reconciler
 
         var name = type.Name;
         var tick = name.IndexOf('`');
-        sb.Append(tick >= 0 ? name.Substring(0, tick) : name);
+        sb.Append(name, 0, tick >= 0 ? tick : name.Length);
 
         if (end <= start) return;
 
@@ -705,53 +803,6 @@ public sealed partial class Reconciler
         return btn;
     }
 
-
-    // Legacy TreeViewNodeData.ContentElement reads — the property is [Obsolete]
-    // in favor of typed TreeView<T> (issue #447) but the path stays functional
-    // for back-compat, so suppress CS0618 at the internal use sites.
-#pragma warning disable CS0618
-    private static bool HasAnyContentElement(TreeViewNodeData[] nodes)
-    {
-        foreach (var node in nodes)
-        {
-            if (node.ContentElement is not null) return true;
-            if (node.Children is not null && HasAnyContentElement(node.Children)) return true;
-        }
-        return false;
-    }
-
-    private WinUI.TreeViewNode CreateTreeNode(TreeViewNodeData data, bool mountElements, Action requestRerender)
-    {
-        var node = new WinUI.TreeViewNode { IsExpanded = data.IsExpanded };
-
-        if (mountElements && data.ContentElement is not null)
-        {
-            // Mount the Element and store the UIElement as Content.
-            // The ContentControl template will display it via ContentPresenter.
-            var ctrl = Mount(data.ContentElement, requestRerender);
-            node.Content = ctrl;
-        }
-        else
-        {
-            node.Content = data;
-        }
-
-        if (data.Children is not null)
-            foreach (var child in data.Children)
-                node.Children.Add(CreateTreeNode(child, mountElements, requestRerender));
-        return node;
-    }
-#pragma warning restore CS0618
-
-    /// <summary>Backward-compatible overload for non-ContentElement code paths.</summary>
-    private static WinUI.TreeViewNode CreateTreeNode(TreeViewNodeData data)
-    {
-        var node = new WinUI.TreeViewNode { Content = data, IsExpanded = data.IsExpanded };
-        if (data.Children is not null)
-            foreach (var child in data.Children) node.Children.Add(CreateTreeNode(child));
-        return node;
-    }
-
     // ── Typed, data-driven TreeView<T> ───────────────────────────────────
     // Mount/Update bodies relocated to Reconciler.TemplatedTree.cs (spec 047 §14).
 
@@ -778,6 +829,7 @@ public sealed partial class Reconciler
         }
 
         args.Handled = true;
+        if (AreListRowsUnmounted((WinUI.ListViewBase)sender)) return;
         // §14 Phase 3 close-out: prefer the descriptor-stashed view source
         // (TemplatedItems<> strategy path) over the legacy element-based
         // fallback. The two implementations are interchangeable through
@@ -914,7 +966,8 @@ public sealed partial class Reconciler
         // Whether the wrapper ended up with a child (the real one or the fallback); only a
         // mount that escapes before then leaves something to discard in the finally.
         bool settled = false;
-        _errorBoundaryDepth++;
+        var node = new ErrorBoundaryNode();
+        var previousBoundary = EnterBoundary(node, eb, wrapper, requestRerender);
         try
         {
             renderedElement = eb.Child;
@@ -931,13 +984,14 @@ public sealed partial class Reconciler
             // #1291), then mount the fallback under the enclosing record.
             _boundaryMountJournal = record.OuterJournal;
             RollBackBoundaryMount(record, attachedChild: null);
+            _currentBoundary = node.Outer;
             renderedElement = eb.Fallback(ex);
             wrapper.Child = Mount(renderedElement, requestRerender);
             settled = true;
         }
         finally
         {
-            _errorBoundaryDepth--;
+            ExitBoundary(node, previousBoundary);
             // An exception escaping the boundary (a declined propagation, or a failing
             // fallback) discards what it left as well. Best effort: the escaping exception wins.
             if (!settled && HasBoundaryMountLeftovers(record))
@@ -945,13 +999,11 @@ public sealed partial class Reconciler
             EndBoundaryMount(record);
         }
 
-        _errorBoundaryNodes[wrapper] = new ErrorBoundaryNode
-        {
-            ChildElement = eb.Child,
-            RenderedElement = renderedElement,
-            CaughtException = caughtEx,
-            Fallback = eb.Fallback,
-        };
+        node.ChildElement = eb.Child;
+        node.RenderedElement = renderedElement;
+        node.CaughtException = caughtEx;
+        node.Fallback = eb.Fallback;
+        _errorBoundaryNodes[wrapper] = node;
         _boundaryMountJournal?.Add(wrapper);
 
         // Spec 010 — composition wrappers carry the DSL call site too. Without this
@@ -979,13 +1031,14 @@ public sealed partial class Reconciler
             Component = component, RenderedElement = null, Element = compElement,
             PreviousProps = compElement.Props,
         };
+        node.Wrapper = wrapper;
         _componentNodes[wrapper] = node;
         _boundaryMountJournal?.Add(wrapper);
-        // Perf span: Render(), effects and the subtree mount (spans close on every exit).
+        // Perf span: Render() and the subtree mount (spans close on every exit).
         using var perfSpan = BeginPerfComponentSpan(node, compElement, Diagnostics.ComponentRenderTrace.Reasons.Mount);
 
-        // Pass the component's own wrapped rerender to children so that child state
-        // changes propagate SelfTriggered up through all component ancestors.
+        // Children are mounted with the component's own rerender callback, which marks only
+        // the component that set state (see Reconciler.ScopedRender.cs).
         var componentRerender = CreateComponentRerender(node, requestRerender);
 
         bool traceRendered = Diagnostics.ComponentRenderTrace.IsEnabled;
@@ -1027,13 +1080,14 @@ public sealed partial class Reconciler
         {
             Context = ctx, RenderedElement = null, Element = funcElement,
         };
+        node.Wrapper = wrapper;
         _componentNodes[wrapper] = node;
         _boundaryMountJournal?.Add(wrapper);
-        // Perf span: Render(), effects and the subtree mount (spans close on every exit).
+        // Perf span: Render() and the subtree mount (spans close on every exit).
         using var perfSpan = BeginPerfComponentSpan(node, funcElement, Diagnostics.ComponentRenderTrace.Reasons.Mount);
 
-        // Pass the component's own wrapped rerender to children so that child state
-        // changes propagate SelfTriggered up through all component ancestors.
+        // Children are mounted with the component's own rerender callback, which marks only
+        // the component that set state (see Reconciler.ScopedRender.cs).
         var componentRerender = CreateComponentRerender(node, requestRerender);
 
         bool traceRendered = Diagnostics.ComponentRenderTrace.IsEnabled;
@@ -1075,13 +1129,14 @@ public sealed partial class Reconciler
             Context = ctx, RenderedElement = null, Element = memoElement,
             MemoDependencies = memoElement.Dependencies,
         };
+        node.Wrapper = wrapper;
         _componentNodes[wrapper] = node;
         _boundaryMountJournal?.Add(wrapper);
-        // Perf span: Render(), effects and the subtree mount (spans close on every exit).
+        // Perf span: Render() and the subtree mount (spans close on every exit).
         using var perfSpan = BeginPerfComponentSpan(node, memoElement, Diagnostics.ComponentRenderTrace.Reasons.Mount);
 
-        // Pass the component's own wrapped rerender to children so that child state
-        // changes propagate SelfTriggered up through all component ancestors.
+        // Children are mounted with the component's own rerender callback, which marks only
+        // the component that set state (see Reconciler.ScopedRender.cs).
         var componentRerender = CreateComponentRerender(node, requestRerender);
 
         bool traceRendered = Diagnostics.ComponentRenderTrace.IsEnabled;

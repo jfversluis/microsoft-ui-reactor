@@ -54,6 +54,19 @@ public UIElement? Reconcile(
     UIElement? existingControl,
     Action requestRerender)
 {
+    // Component effects run once the outermost entry has applied the whole tree.
+    bool outermost = _entryDepth == 0 && _effectHold == 0;
+    var control = ReconcilePass(oldElement, newElement, existingControl, requestRerender);
+    if (outermost) RunQueuedEffects();
+    return control;
+}
+
+private UIElement? ReconcilePass(
+    Element? oldElement,
+    Element? newElement,
+    UIElement? existingControl,
+    Action requestRerender)
+{
     // A top-level pass is an outermost Reactor frame for render-error propagation
     // (issue #1291); see EnterFrame. Nested passes and mounts just count.
     using var entryFrame = EnterFrame(Diagnostics.ReactorPerfTrace.ReconcileEntries.Reconcile, newElement);
@@ -114,18 +127,15 @@ public UIElement? Reconcile(
         _hotReloadRetryActive = HotReloadRetryPending;
         HotReloadRetryPending = false;
         _ambientRequestedTheme = theme;
-
-        // Build the dirty-ancestor path. For every component node
-        // whose SelfTriggered is true, walk up the realized visual
-        // tree and add each ancestor control. Consumed by Update's
-        // shallow-equality short-circuit so the walk can reach the
-        // self-triggered descendant even when its ancestor element
-        // records are structurally unchanged.
-        PopulateDirtyAncestorPath();
     }
     try {
     try
     {
+        // The controls from each component that asked for a render up to the root. The skip
+        // checks let the pass through them, even when their elements are unchanged. Inside the
+        // try: it can run a custom handler's child accessors.
+        if (_debugReconcileDepth == 1)
+            PopulateDirtyAncestorPath(existingControl);
         UIElement? result;
         if (newElement is null or EmptyElement)
         {
@@ -160,12 +170,17 @@ top-level pass logs. `PopulateDirtyAncestorPath()` runs once per
 top-level pass and marks the realized ancestors of every self-triggered
 component so `Update`'s shallow-equality short-circuit, and the child
 reconciler's per-child skip, still descend to a component whose own
-state changed under structurally unchanged parents.
+state changed under structurally unchanged parents. A component in
+flyout, tooltip, popup or dialog content has no visual path to the root,
+so the pass looks for it from the controls that hold such content. Content a
+control hasn't put in the visual tree yet, such as an unselected tab, is
+looked for only after a pass has missed it, which costs its first update a
+second pass.
 
 The reconciler holds debug counters (`DebugElementsDiffed`,
 `DebugElementsSkipped`, `DebugUIElementsCreated`,
 `DebugUIElementsModified`) reset at depth 0 and reported at the end of
-the pass. The reconcile overlay in the [dev menu](dev-tooling.md)
+the pass. The [reconcile-highlight overlay](devtools.md#in-app-dev-menu)
 reads these.
 
 > **Caveat:** The reconciler returns the *new* `UIElement` because Update can
@@ -183,6 +198,15 @@ reads these.
 
 ```csharp
 public UIElement? Mount(Element element, Action requestRerender)
+{
+    // Component effects run once the outermost entry has applied the whole tree.
+    bool outermost = _entryDepth == 0 && _effectHold == 0;
+    var control = MountTree(element, requestRerender);
+    if (outermost) RunQueuedEffects();
+    return control;
+}
+
+private UIElement? MountTree(Element element, Action requestRerender)
 {
     ElementModifiers? modifiers = element.Modifiers;
 ```
@@ -385,6 +409,30 @@ for the same native `DependencyObject`, and anything keyed by managed
 identity would give each wrapper its own state and double-subscribe the
 native event. The attached DP lives on the native object, so every
 wrapper observes the same `ReactorState`.
+
+`ReactorState` also keeps the control's managed projection alive
+(`ReactorState.Wrapper`), so CsWinRT reuses it when the reconciler reads a
+child back from a `UIElementCollection` instead of building a new one. Unmount,
+detach and pool return clear it, and so does disposing a host. A subtree
+dropped without an unmount (app code removing it, a failed mount) keeps a native → state → wrapper → native
+cycle, which the runtime's reference-tracker walk collects at the next full
+GC. Native attached state, not wrapper identity, remains authoritative.
+
+`CommandBarFlyout` commands are created by `MenuCommandFactory` rather than mounted
+from `Element` records, so they do not use the mounted-control `Wrapper` cache.
+The target's `ReactorState.CommandBarFlyoutCommands` instead holds the owning
+flyout and its generated primary and secondary command controls. These strong
+references stay in place while the flyout is installed, including while closed:
+a native command collection alone can let a full GC reset the closed flyout's
+commands (issue #1957).
+
+Rebuilding commands replaces this snapshot rather than accumulating old controls
+and callbacks. Releasing the matching flyout, unmounting or detaching the target,
+and pool return clear the references; host disposal clears them on targets reached
+by its wrapper-release walk. Merely closing the flyout keeps the snapshot for the
+next open. See the [flyout guide](dialogs-and-flyouts.md#commandbarflyout) for the
+author-facing behavior and `CommandBarFlyoutCollectionFixtures` for the GC and
+collectibility checks.
 
 `ReactorState` also carries the per-element `ModifierEventHandlerState`
 (the routed-input family — `.OnPointerPressed` and friends — allocated

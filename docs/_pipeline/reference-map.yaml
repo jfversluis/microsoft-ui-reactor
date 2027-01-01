@@ -79,6 +79,10 @@ categories:
         title: Theme and accessibility
         summary: "Hooks that follow the system theme and accessibility settings."
         hooks: ["UseColorScheme", "UseIsDarkTheme", "UseHighContrast*", "UseReducedMotion", "UseAnnounce"]
+      - id: animation
+        title: Animation
+        summary: "Hooks that animate a value from one render to the next."
+        hooks: ["UseAnimatedValue"]
       - id: focus
         title: Focus and element refs
         summary: "Hooks that move focus or reach a mounted control."
@@ -87,10 +91,6 @@ categories:
         title: Navigation
         summary: "Hooks for page navigation and the system back button."
         hooks: ["UseNavigation*", "UseSystemBackButton"]
-      - id: tools
-        title: Developer tools
-        summary: "Hooks for the Reactor developer tools."
-        hooks: ["UseDevtools"]
       - id: docking
         title: Docking
         summary: "Hooks that read the dock layout and the enclosing pane. From the Microsoft.UI.Reactor.Advanced package."
@@ -106,7 +106,7 @@ categories:
       - id: hook-types
         title: Hook results and options
         summary: "Small types that hooks return or take as options."
-        match: ["AnnounceHandle", "FocusTrapHandle", "Mutation", "MutationOptions", "ResourceOptions", "IHookDispatcher"]
+        match: ["AnnounceHandle", "FocusTrapHandle", "Mutation", "MutationOptions", "ResourceOptions", "AnimatedValueOptions", "IHookDispatcher"]
       - id: pending
         title: Pending
         summary: "The Pending element that shows a fallback while resources below it load."
@@ -228,6 +228,10 @@ categories:
         title: Flex enums
         summary: "Enums that control the flex layout."
         match: ["Flex*"]
+      - id: fit-parent
+        title: FitParent options
+        summary: "Options for the FitParent factory, which re-renders size-baked content at its parent's size."
+        match: ["FitParentOptions"]
 
   - id: input
     title: Input and commands
@@ -263,7 +267,7 @@ categories:
       - id: paging
         title: Paging
         summary: "Types for infinite and paged resources."
-        match: ["InfiniteResource*", "Page", "DataPage*", "CacheBlock", "BlockStatus"]
+        match: ["InfiniteResource*", "Page", "DataPage*"]
       - id: descriptors
         title: Sort and filter descriptors
         summary: "Requests, sort, filter and field descriptors that data sources receive."
@@ -533,7 +537,7 @@ areas:
     summary: "Panels, stacks, grids, scrolling and other containers."
     elements: ["Border", "Canvas", "Flex", "Grid", "RelativePanel", "Stack", "Viewbox", "WrapGrid", "ScrollView", "ScrollViewer",
                "ParallaxView", "AnnotatedScrollBar", "Expander", "SplitView"]
-    factories: ["VStack", "HStack", "FlexRow", "FlexColumn", "UniformGrid", "InterspersedGrid", "Card", "Thick"]
+    factories: ["VStack", "HStack", "FlexRow", "FlexColumn", "UniformGrid", "InterspersedGrid", "Card", "Thick", "FitParent"]
     guide-pages: [layout, flex-layout]
   - id: text
     title: Text
@@ -570,7 +574,7 @@ areas:
     title: Menus and commands
     summary: "Menus, menu bars, command bars and keyboard accelerators."
     elements: ["CommandBar", "CommandBarFlyout", "MenuBar", "MenuFlyout", "MenuFlyoutContent", "CommandHost", "AppBar*"]
-    factories: ["Accelerator", "AppBar*", "Menu", "MenuItem*", "MenuSeparator", "MenuSubItem", "RadioMenuItem", "ToggleMenuItem", "DevtoolsMenu"]
+    factories: ["Accelerator", "AppBar*", "Menu", "MenuItem*", "MenuSeparator", "MenuSubItem", "RadioMenuItem", "ToggleMenuItem"]
     guide-pages: [commanding]
   - id: dialogs-and-flyouts
     title: Dialogs and flyouts
@@ -640,7 +644,7 @@ modifier-areas:
     summary: "Size, margin, padding, alignment and the attached layout properties."
     match: ["Margin*", "Padding*", "FlexPadding", "Width", "Height", "MinWidth", "MinHeight", "MaxWidth", "MaxHeight", "Size",
             "HAlign", "VAlign", "HorizontalAlignment", "VerticalAlignment", "HorizontalContentAlignment", "VerticalContentAlignment",
-            "Center", "CenterAt", "Grid", "Canvas", "Flex", "RelativePanel", "WrapGrid*", "Visible", "IsVisible"]
+            "Center", "CenterAt", "Grid", "Canvas", "Flex", "RelativePanel", "WrapGrid*", "IsVisible"]
     guide-pages: [layout, flex-layout]
   - id: appearance
     title: Appearance
@@ -654,7 +658,7 @@ modifier-areas:
     match: ["Font*", "CharacterSpacing", "LineHeight", "LineStackingStrategy", "TextDecorations", "TextAlignment",
             "HorizontalTextAlignment", "TextWrapping", "TextTrimming", "TextIndent", "TextLineBounds", "TextReadingOrder",
             "OpticalMarginAlignment", "Bold", "SemiBold", "MaxLines", "IsTextScaleFactorEnabled", "IsColorFontEnabled",
-            "UnderlineStyle", "Selectable", "IsTextSelectionEnabled", "SelectionHighlightColor", "FlowDirection", "Language"]
+            "UnderlineStyle", "IsTextSelectionEnabled", "SelectionHighlightColor", "FlowDirection", "Language"]
     guide-pages: [text-and-media, styling]
   - id: accessibility
     title: Accessibility
@@ -674,7 +678,7 @@ modifier-areas:
     summary: "Pointer, keyboard, gesture and drag and drop events, and whether an element takes input."
     match: ["OnPointer*", "OnKey*", "OnPreviewKey*", "OnCharacterReceived", "OnTapped", "OnDoubleTap*", "OnRightTapped",
             "OnHolding", "OnLongPress", "OnPan", "OnPinch", "OnRotate", "OnDrag*", "OnDrop", "OnGotFocus", "OnLostFocus",
-            "Drag", "DraggableWhen", "IsDragRegion", "IsEnabled", "Disabled", "IsHitTestVisible"]
+            "Drag", "DraggableWhen", "IsDragRegion", "IsEnabled", "IsHitTestVisible"]
     guide-pages: [input-and-gestures]
   - id: lifecycle
     title: Lifecycle and identity
@@ -732,6 +736,9 @@ defaults:
   - match: "Microsoft.UI.Reactor.Core.ReactorServices"
     category: hooks
     guide-pages: [services]
+  - match: "Microsoft.UI.Reactor.Core.AnimatedValueOptions"
+    category: hooks
+    guide-pages: [animation, hooks]
 
   # ── Components ─────────────────────────────────────────────────────────
   - match: "Microsoft.UI.Reactor.Core.Component"
@@ -918,6 +925,9 @@ defaults:
     category: layout
     guide-pages: [layout]
   - match: "Microsoft.UI.Reactor.Core.GridDefinition"
+    category: layout
+    guide-pages: [layout]
+  - match: "Microsoft.UI.Reactor.FitParentOptions"
     category: layout
     guide-pages: [layout]
 
@@ -1129,6 +1139,8 @@ overrides:
     guide-pages: [accessibility, theming-tokens, hooks]
   - match: "*.UseReducedMotion*"
     guide-pages: [accessibility, animation, hooks]
+  - match: "*.UseAnimatedValue*"
+    guide-pages: [animation, hooks]
   - match: "*.UseColorScheme*"
     guide-pages: [theming-tokens, hooks]
   - match: "*.UseIsDarkTheme*"
@@ -1153,8 +1165,6 @@ overrides:
     guide-pages: [layout, hooks]
   - match: "*.UseTrayIcon*"
     guide-pages: [desktop-integration, hooks]
-  - match: "*.UseDevtools*"
-    guide-pages: [devtools, hooks]
   - match: "*.Use*ValidationContext*"
     guide-pages: [forms, hooks]
   - match: "*.UseCollection*"
