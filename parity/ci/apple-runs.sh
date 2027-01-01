@@ -40,3 +40,4 @@ for platform in ios mac; do
     echo "$platform $APP PC: exit $? ($(( $(date +%s)-s ))s)" | tee -a out/summary.txt
   done
 done
+
