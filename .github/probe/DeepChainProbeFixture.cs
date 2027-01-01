@@ -9,7 +9,7 @@ internal sealed class DeepChainProbe(Harness h) : SelfTestFixtureBase(h)
 {
     private sealed class Nest : Component<int>
     {
-        internal static System.Action<int>? SetLeaf;
+        internal static global::System.Action<int>? SetLeaf;
         public override Element Render()
         {
             if (Props > 0) return Component<Nest, int>(Props - 1);
@@ -19,7 +19,7 @@ internal sealed class DeepChainProbe(Harness h) : SelfTestFixtureBase(h)
         }
     }
 
-    public override async System.Threading.Tasks.Task RunAsync()
+    public override async global::System.Threading.Tasks.Task RunAsync()
     {
         foreach (var depth in new[] { 100, 125, 150, 160, 170, 180, 190, 200, 210, 225, 250, 300, 400 })
         {
@@ -29,12 +29,12 @@ internal sealed class DeepChainProbe(Harness h) : SelfTestFixtureBase(h)
             {
                 host.Mount(_ => Component<Nest, int>(depth));
                 await host.WaitForIdleAsync();
-                System.Console.WriteLine($"# probe depth {depth} mounted");
-                System.Console.Out.Flush();
+                global::System.Console.WriteLine($"# probe depth {depth} mounted");
+                global::System.Console.Out.Flush();
                 Nest.SetLeaf!(1);
                 await host.WaitForIdleAsync();
-                System.Console.WriteLine($"# probe depth {depth} updated");
-                System.Console.Out.Flush();
+                global::System.Console.WriteLine($"# probe depth {depth} updated");
+                global::System.Console.Out.Flush();
                 H.Check($"Probe_DeepChain_{depth}", true);
             }
             H.SetContent(null);
