@@ -1,0 +1,22 @@
+{
+  "name": "weathertwentyone",
+  "repo": "maui-samples",
+  "project": "11.0/Apps/WeatherTwentyOne/src/WeatherTwentyOne/WeatherTwentyOne.csproj",
+  "applicationId": "com.companyname.WeatherTwentyOne",
+  "prefix": "w21",
+  "itemKeys": [
+    "Name",
+    "Title"
+  ],
+  "fixtures": {
+    "clock": "V-12 (1): a per-launch time-zone offset fixing the local hour and date (Next 24 Hours renders hours; Daily Forecasts day names)"
+  },
+  "excluded": {
+    "w21_map_web": "the Map tab's WebView loads https://embed.windy.com (network): excluded from every flow, an approved coverage record"
+  },
+  "notes": "Wave-1 control app (spec 909 §5.1, A5): Shell tabs on phone, a locked flyout on desktop, Settings radio buttons, templated lists, dynamic data.",
+  "subtree": "11.0/Apps/WeatherTwentyOne",
+  "projectDir": "11.0/Apps/WeatherTwentyOne/src/WeatherTwentyOne",
+  "assembly": "WeatherTwentyOne",
+  "clockHour": 10
+}

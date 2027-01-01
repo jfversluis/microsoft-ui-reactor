@@ -55,9 +55,10 @@ parity/fixture/known-missing.json` (ids a port can't declare yet, reported not f
 | Path | What |
 |---|---|
 | `parity/originals/maui-samples` | submodule, pinned (A1); CI fetches it sparsely *outside* the repo (`parity/ci/fetch-original.sh`) so the fork's build files don't leak in (PA5) |
-| `parity/apps/calculator/` | `app.json`, `original.patch` (AutomationIds only), `manifest.json` (from `patch-check`), `flows/`, `mutants/` (NC-text, NC-missing-id, NC-enabled) |
+| `parity/apps/calculator/` | `app.json`, `original.patch` (AutomationIds only), `manifest.json` (from `patch-check`), `flows/`, `mutants/` (NC-text, NC-missing-id, NC-missing-page-id, NC-enabled) |
+| `parity/apps/weathertwentyone/` | the same; item keys `Name` (favourites) and `Title` (flyout items); the clock fixture (`clockHour`, V-12) |
 
-CI tags in `parity.yml`: `[run:calc-android]`, `[run:calc-windows]` (PC1, calibration, negative controls) and `[run:apple]`
+CI tags in `parity.yml`: `[run:apps-android]`, `[run:apps-windows]` (each app: PC, calibration, negative controls) and `[run:apple]`
 (ParityFixture and Calculator on iOS and Mac Catalyst).
 `controls`, `report` (merging) and `doctor` are not built yet.
 

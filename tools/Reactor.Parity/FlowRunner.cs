@@ -80,10 +80,19 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
             }
             if (es.Count == 1) return es[0];
             if (es.Count > 1) throw new InvalidOperationException($"ambiguous id '{id}' ({es.Count} elements, PI3)");
+            // A bound item (PI4.1) is addressed by its sanitized id; its raw AutomationId is found through the source.
+            if (manifest.IsBoundItem(id) && RawIdFor(id) is { } raw && raw != id)
+            {
+                var byRaw = d.FindElements(Sessions.ById(p, raw));
+                if (byRaw.Count == 1) return byRaw[0];
+            }
             if (DateTime.UtcNow > until) throw new NoSuchElementException($"missing id '{id}'");
             Thread.Sleep(250);
         }
     }
+
+    string? RawIdFor(string id) =>
+        SourceParser.Parse(p, d.PageSource, appPackage).Select(n => n.Id).FirstOrDefault(raw => raw is not null && manifest.NormalizeBound(raw) == id);
 
     string? ReadField(string id, Field field)
     {

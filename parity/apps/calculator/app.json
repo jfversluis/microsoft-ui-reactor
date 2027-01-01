@@ -6,5 +6,8 @@
   "prefix": "calc",
   "itemKeys": [],
   "fixtures": {},
-  "notes": "Wave-1 control app (spec 909 §5.1, A4): one page, 20 buttons, two labels; no time, randomness or network."
+  "notes": "Wave-1 control app (spec 909 §5.1, A4): one page, 20 buttons, two labels; no time, randomness or network.",
+  "subtree": "11.0/Apps/Calculator",
+  "projectDir": "11.0/Apps/Calculator/src/Calculator",
+  "assembly": "Calculator"
 }

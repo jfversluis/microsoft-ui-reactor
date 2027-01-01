@@ -152,28 +152,35 @@ jobs:
           name: fixture-android
           path: out/
 
-  calculator-android:
-    name: Calculator (Android emulator; PC1 and calibration)
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[run:calc-android]')
+  app-android:
+    name: ${{ matrix.app }} (Android emulator; PC, calibration, controls)
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[run:apps-android]') || contains(github.event.head_commit.message, '[run:calc-android]')
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [calculator, weathertwentyone]
+    env:
+      APP: ${{ matrix.app }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 11.0.x
       - name: The pinned original, patched (PA1, PA2)
-        run: parity/ci/fetch-original.sh parity/originals/maui-samples 11.0/Apps/Calculator parity/apps/calculator/original.patch 11.0/Apps/Calculator/src/Calculator $RUNNER_TEMP/orig/maui-samples
+        run: source parity/ci/app-env.sh $APP && parity/ci/fetch-original.sh parity/originals/maui-samples "$SUBTREE" parity/apps/$APP/original.patch "$PROJ_DIR" $RUNNER_TEMP/orig/maui-samples
       - name: Install the maui-android workload (infrastructure retries)
         run: for i in 1 2 3 4; do dotnet workload install maui-android && exit 0; echo "::warning::workload install attempt $i failed (infrastructure)"; sleep 180; done; exit 1
-      - name: Build the original (Release, the fork's MAUI, PA5), the flows and the harness
+      - name: Build the original (Release, the fork's MAUI, PA5), its mutants, the flows and the harness
         run: |
           set -e
+          source parity/ci/app-env.sh $APP
           s=$(date +%s)
-          dotnet build $RUNNER_TEMP/orig/maui-samples/11.0/Apps/Calculator/src/Calculator/Calculator.csproj -f net11.0-android -c Release -p:TargetFrameworks=net11.0-android -p:MauiVersion=11.0.0 -p:EmbedAssembliesIntoApk=true -nologo -v:q
-          echo "calculator android Release $(( $(date +%s)-s ))s"
-          parity/ci/build-mutants.sh parity/apps/calculator $RUNNER_TEMP/orig/maui-samples 11.0/Apps/Calculator/src/Calculator net11.0-android $RUNNER_TEMP/mutants
-          dotnet build parity/apps/calculator/flows/Flows.csproj -c Release -nologo -v:q
+          dotnet build $RUNNER_TEMP/orig/maui-samples/$CSPROJ -f net11.0-android -c Release -p:TargetFrameworks=net11.0-android -p:MauiVersion=11.0.0 -p:EmbedAssembliesIntoApk=true -nologo -v:q
+          echo "$APP android Release $(( $(date +%s)-s ))s"
+          if [ -f parity/apps/$APP/mutants/mutants.json ]; then parity/ci/build-mutants.sh parity/apps/$APP $RUNNER_TEMP/orig/maui-samples "$PROJ_DIR" net11.0-android $RUNNER_TEMP/mutants; fi
+          dotnet build parity/apps/$APP/flows/Flows.csproj -c Release -nologo -v:q
           dotnet build tools/Reactor.Parity/Reactor.Parity.csproj -c Release -nologo -v:q
       - name: Enable KVM
         run: |
@@ -185,7 +192,7 @@ jobs:
           npm init -y >/dev/null && npm install --no-audit --no-fund appium@4.0.2
           APPIUM_HOME=$RUNNER_TEMP/appium/home npx appium driver install uiautomator2@10.5.0
       - name: Emulator runs
-        timeout-minutes: 50
+        timeout-minutes: 70
         continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -198,18 +205,18 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot-save -noaudio -no-boot-anim
           emulator-boot-timeout: 900
-          script: parity/ci/android-calc-run.sh
+          script: parity/ci/android-app-run.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: calculator-android
+          name: ${{ matrix.app }}-android
           path: out/
 
   apple-runs:
-    name: ParityFixture and Calculator runs (iOS simulator, Mac Catalyst)
+    name: ParityFixture, Calculator and WeatherTwentyOne runs (iOS simulator, Mac Catalyst)
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[run:apple]')
     runs-on: xcode-27
-    timeout-minutes: 150
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -217,22 +224,25 @@ jobs:
           dotnet-version: 11.0.x
       - name: Start the V-6 dialog watcher (answers with Allow, ledgered)
         run: mkdir -p out && (ACTION=allow nohup parity/premises/mac-dialog-watch.sh out/v6 > out/v6-watch.log 2>&1 &) ; sleep 2
-      - name: The pinned original, patched (PA1, PA2)
-        run: parity/ci/fetch-original.sh parity/originals/maui-samples 11.0/Apps/Calculator parity/apps/calculator/original.patch 11.0/Apps/Calculator/src/Calculator $RUNNER_TEMP/orig/maui-samples
+      - name: The pinned originals, patched (PA1, PA2)
+        run: for APP in calculator weathertwentyone; do (source parity/ci/app-env.sh $APP && parity/ci/fetch-original.sh parity/originals/maui-samples "$SUBTREE" parity/apps/$APP/original.patch "$PROJ_DIR" $RUNNER_TEMP/orig/$APP/maui-samples); done
       - name: Install the maui workload (infrastructure retries)
         run: for i in 1 2 3 4; do dotnet workload install maui && exit 0; echo "::warning::workload install attempt $i failed (infrastructure)"; sleep 180; done; exit 1
-      - name: Build ParityFixture (Debug), Calculator (Release, the fork's MAUI), the flows and the harness
+      - name: Build ParityFixture (Debug), the originals (Release, the fork's MAUI), the flows and the harness
         run: |
           set -e
           parity/ci/select-xcode.sh
           f=parity/fixture/ParityFixture/ParityFixture.csproj
-          c=$RUNNER_TEMP/orig/maui-samples/11.0/Apps/Calculator/src/Calculator/Calculator.csproj
           s=$(date +%s); dotnet build $f -f net11.0-ios -c Debug -p:RuntimeIdentifier=iossimulator-arm64 -nologo -v:q; echo "fixture ios $(( $(date +%s)-s ))s"
           s=$(date +%s); dotnet build $f -f net11.0-maccatalyst -c Debug -p:RuntimeIdentifier=maccatalyst-arm64 -nologo -v:q; echo "fixture mac $(( $(date +%s)-s ))s"
-          s=$(date +%s); dotnet build $c -f net11.0-ios -c Release -p:MauiVersion=11.0.0 -p:RuntimeIdentifier=iossimulator-arm64 -nologo -v:q; echo "calculator ios Release $(( $(date +%s)-s ))s"
-          s=$(date +%s); dotnet build $c -f net11.0-maccatalyst -c Release -p:MauiVersion=11.0.0 -p:RuntimeIdentifier=maccatalyst-arm64 -nologo -v:q; echo "calculator mac Release $(( $(date +%s)-s ))s"
+          for APP in calculator weathertwentyone; do
+            source parity/ci/app-env.sh $APP
+            c=$RUNNER_TEMP/orig/$APP/maui-samples/$CSPROJ
+            s=$(date +%s); dotnet build $c -f net11.0-ios -c Release -p:TargetFrameworks=net11.0-ios -p:MauiVersion=11.0.0 -p:RuntimeIdentifier=iossimulator-arm64 -nologo -v:q; echo "$APP ios Release $(( $(date +%s)-s ))s"
+            s=$(date +%s); dotnet build $c -f net11.0-maccatalyst -c Release -p:TargetFrameworks=net11.0-maccatalyst -p:MauiVersion=11.0.0 -p:RuntimeIdentifier=maccatalyst-arm64 -nologo -v:q; echo "$APP mac Release $(( $(date +%s)-s ))s"
+            dotnet build parity/apps/$APP/flows/Flows.csproj -c Release -nologo -v:q
+          done
           dotnet build parity/fixture/flows/FixtureFlows.csproj -c Release -nologo -v:q
-          dotnet build parity/apps/calculator/flows/Flows.csproj -c Release -nologo -v:q
           dotnet build tools/Reactor.Parity/Reactor.Parity.csproj -c Release -nologo -v:q
       - name: Appium, XCUITest and Mac2 (WDA-Mac prebuilt)
         run: |
@@ -254,11 +264,17 @@ jobs:
           name: apple-runs
           path: out/
 
-  calculator-windows:
-    name: Calculator (Windows; PC1 and calibration, harness-launched)
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[run:calc-windows]')
+  app-windows:
+    name: ${{ matrix.app }} (Windows; PC, calibration, controls, harness-launched)
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[run:apps-windows]') || contains(github.event.head_commit.message, '[run:calc-windows]')
     runs-on: windows-latest
-    timeout-minutes: 75
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [calculator, weathertwentyone]
+    env:
+      APP: ${{ matrix.app }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -266,21 +282,23 @@ jobs:
           dotnet-version: 11.0.x
       - name: The pinned original, patched (PA1, PA2)
         shell: bash
-        run: parity/ci/fetch-original.sh parity/originals/maui-samples 11.0/Apps/Calculator parity/apps/calculator/original.patch 11.0/Apps/Calculator/src/Calculator "$(cygpath -u "$RUNNER_TEMP")/orig/maui-samples"
+        run: source parity/ci/app-env.sh $APP && parity/ci/fetch-original.sh parity/originals/maui-samples "$SUBTREE" parity/apps/$APP/original.patch "$PROJ_DIR" "$(cygpath -u "$RUNNER_TEMP")/orig/maui-samples"
       - name: Install the maui workload (infrastructure retries)
         shell: bash
         run: for i in 1 2 3 4; do dotnet workload install maui && exit 0; echo "::warning::workload install attempt $i failed (infrastructure)"; sleep 180; done; exit 1
-      - name: Build the original (Release, the fork's MAUI, unpackaged and self-contained, PA5), the flows and the harness
-        run: |
-          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
-          dotnet build $env:RUNNER_TEMP/orig/maui-samples/11.0/Apps/Calculator/src/Calculator/Calculator.csproj -f net11.0-windows10.0.19041.0 -c Release -p:TargetFrameworks=net11.0-windows10.0.19041.0 -p:MauiVersion=11.0.0 -p:WindowsAppSDKSelfContained=true -nologo -v:q
-          dotnet build parity/apps/calculator/flows/Flows.csproj -c Release -nologo -v:q
-          dotnet build tools/Reactor.Parity/Reactor.Parity.csproj -c Release -nologo -v:q
-      - name: Mutants (§5.3), built as the port
+      - name: Build the original (Release, the fork's MAUI, unpackaged and self-contained, PA5), its mutants, the flows and the harness
         shell: bash
         env:
           EXTRA_PROPS: -p:WindowsAppSDKSelfContained=true
-        run: parity/ci/build-mutants.sh parity/apps/calculator "$(cygpath -u "$RUNNER_TEMP")/orig/maui-samples" 11.0/Apps/Calculator/src/Calculator net11.0-windows10.0.19041.0 "$(cygpath -u "$RUNNER_TEMP")/mutants"
+        run: |
+          set -e
+          source parity/ci/app-env.sh $APP
+          T="$(cygpath -u "$RUNNER_TEMP")"
+          dotnet build "$T/orig/maui-samples/$CSPROJ" -f net11.0-windows10.0.19041.0 -c Release -p:TargetFrameworks=net11.0-windows10.0.19041.0 -p:MauiVersion=11.0.0 -p:WindowsAppSDKSelfContained=true -nologo -v:q
+          if [ -f parity/apps/$APP/mutants/mutants.json ]; then parity/ci/build-mutants.sh parity/apps/$APP "$T/orig/maui-samples" "$PROJ_DIR" net11.0-windows10.0.19041.0 "$T/mutants"; fi
+          dotnet build parity/apps/$APP/flows/Flows.csproj -c Release -nologo -v:q
+          dotnet build tools/Reactor.Parity/Reactor.Parity.csproj -c Release -nologo -v:q
+          python3 -c "import json; a=json.load(open('parity/apps/$APP/app.json')); print(a['assembly']); print(a.get('clockHour',''))" > "$T/app-info.txt"
       - name: Appium and WinCore
         run: |
           New-Item -ItemType Directory -Force $env:RUNNER_TEMP\appium | Out-Null; cd $env:RUNNER_TEMP\appium
@@ -293,23 +311,27 @@ jobs:
           $env:APPIUM_HOME="$env:RUNNER_TEMP\appium\home"
           Start-Process -FilePath npx.cmd -ArgumentList 'appium','--address','127.0.0.1','--port','4723','--keep-alive-timeout','1800','--log',"$env:GITHUB_WORKSPACE\out\appium.log",'--log-timestamp' -WorkingDirectory "$env:RUNNER_TEMP\appium" -WindowStyle Hidden
           for ($i = 0; $i -lt 90; $i++) { try { Invoke-RestMethod http://127.0.0.1:4723/status | Out-Null; break } catch { Start-Sleep 2 } }
-          $exe = (Get-ChildItem $env:RUNNER_TEMP/orig/maui-samples/11.0/Apps/Calculator/src/Calculator/bin/Release -Recurse -Filter Calculator.exe | Select-Object -First 1).FullName
-          if (-not $exe) { throw 'Calculator.exe not found' }
-          $flows = (Get-ChildItem parity/apps/calculator/flows/bin/Release -Recurse -Filter Flows.dll | Select-Object -First 1).FullName
-          $common = @('--platform','windows','--harness-launch','--flows',$flows,'--manifest','parity/apps/calculator/manifest.json','--observability','parity/observability.json')
-          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll run @common --original $exe --app-name calculator --pixels measure --out out/pc1
-          "PC1: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
+          $info = Get-Content "$env:RUNNER_TEMP/app-info.txt"; $assembly = $info[0]; $clock = $info[1]
+          $exe = (Get-ChildItem "$env:RUNNER_TEMP/orig/maui-samples" -Recurse -Filter "$assembly.exe" | Where-Object FullName -like '*bin*Release*' | Select-Object -First 1).FullName
+          if (-not $exe) { throw "$assembly.exe not found" }
+          $flows = (Get-ChildItem parity/apps/$env:APP/flows/bin/Release -Recurse -Filter Flows.dll | Select-Object -First 1).FullName
+          $common = @('--platform','windows','--harness-launch','--flows',$flows,'--manifest',"parity/apps/$env:APP/manifest.json",'--observability','parity/observability.json')
+          if ($clock) { $common += @('--clock-hour', $clock) }
+          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll run @common --original $exe --app-name $env:APP --pixels measure --out out/pc
+          "PC: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
           dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll calibrate @common --original $exe --n 10 --out out/calibrate
           "calibrate: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
-          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/mutant-apps" | Out-Null
-          foreach ($d in Get-ChildItem "$env:RUNNER_TEMP/mutants" -Directory) {
-            $mexe = (Get-ChildItem "$($d.FullName)/src" -Recurse -Filter Calculator.exe | Where-Object FullName -like '*bin*Release*' | Select-Object -First 1).FullName
-            Set-Content -Path "$env:RUNNER_TEMP/mutant-apps/$($d.Name).path" -Value $mexe
+          if (Test-Path "parity/apps/$env:APP/mutants/mutants.json") {
+            New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/mutant-apps" | Out-Null
+            foreach ($d in Get-ChildItem "$env:RUNNER_TEMP/mutants" -Directory) {
+              $mexe = (Get-ChildItem "$($d.FullName)/src" -Recurse -Filter "$assembly.exe" | Where-Object FullName -like '*bin*Release*' | Select-Object -First 1).FullName
+              Set-Content -Path "$env:RUNNER_TEMP/mutant-apps/$($d.Name).path" -Value $mexe
+            }
+            dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll controls @common --original $exe --app-name $env:APP --mutants "parity/apps/$env:APP/mutants/mutants.json" --mutant-apps "$env:RUNNER_TEMP/mutant-apps" --default-thresholds parity/thresholds/floors.json --out out/controls
+            "controls: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
           }
-          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll controls @common --original $exe --app-name calculator --mutants parity/apps/calculator/mutants/mutants.json --mutant-apps "$env:RUNNER_TEMP/mutant-apps" --default-thresholds parity/thresholds/floors.json --out out/controls
-          "controls: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: calculator-windows
+          name: ${{ matrix.app }}-windows
           path: out/

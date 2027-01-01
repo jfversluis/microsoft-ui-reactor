@@ -49,9 +49,26 @@ public sealed record ManifestFile(IReadOnlySet<string> Elements, IReadOnlySet<st
         return new Regex("^" + Regex.Escape(parts[0]) + "[a-z0-9_]+" + Regex.Escape(parts.Length > 1 ? parts[1] : "") + "$", RegexOptions.CultureInvariant);
     }
 
-    /// <summary>PI4.2: each visible node of a slot template id renamed <c>id@k</c> in order of its top edge; hidden ones dropped.</summary>
+    /// <summary>PI4.1: a bound key's value sanitized to the id alphabet, the same for both apps ("St. Louis" →
+    /// <c>w21_fav_st__louis</c>). Ids that already match, or match no format, are returned as they are.</summary>
+    public string NormalizeBound(string id)
+    {
+        foreach (var f in BoundFormats)
+        {
+            var parts = f.Split("{0}");
+            var (prefix, suffix) = (parts[0], parts.Length > 1 ? parts[1] : "");
+            if (id.Length > prefix.Length + suffix.Length && id.StartsWith(prefix, StringComparison.Ordinal) && id.EndsWith(suffix, StringComparison.Ordinal))
+                return prefix + Ids.SanitizeKey(id[prefix.Length..^suffix.Length]) + suffix;
+        }
+        return id;
+    }
+
+    /// <summary>PI4: bound items normalized (PI4.1), then each visible node of a slot template id renamed <c>id@k</c> in
+    /// order of its top edge, hidden ones dropped (PI4.2).</summary>
     public IReadOnlyList<SourceNode> NameSlots(PlatformKind platform, IReadOnlyList<SourceNode> nodes)
     {
+        if (BoundFormats.Count > 0)
+            nodes = nodes.Select(n => n.Id is { } id && NormalizeBound(id) is var norm && norm != id ? n with { Id = norm } : n).ToList();
         if (Slots.Count == 0 || !nodes.Any(n => n.Id is not null && Slots.Contains(n.Id))) return nodes;
         var result = nodes.Where(n => n.Id is null || !Slots.Contains(n.Id)).ToList();
         foreach (var group in nodes.Where(n => n.Id is not null && Slots.Contains(n.Id)).GroupBy(n => n.Id!))

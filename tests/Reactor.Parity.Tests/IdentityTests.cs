@@ -254,4 +254,14 @@ public class TemplateIdTests
         Assert.False(M.IsBoundItem("fx_list"));
         Assert.Contains("fx_item_03", M.RecordIds(named));
     }
+
+    [Fact] // PI4.1: raw bound ids with spaces and punctuation are sanitized the same way for both apps
+    public void BoundKeysAreSanitized()
+    {
+        var m = ManifestFile.Parse("""{"pages":{"p":[{"id":"w21_fav_{0}","type":"Border","rule":"boundKey"}]}}""");
+        Assert.Equal("w21_fav_st__louis", m.NormalizeBound("w21_fav_St. Louis"));
+        Assert.Equal("w21_fav_redmond", m.NormalizeBound("w21_fav_Redmond"));
+        Assert.Equal("other", m.NormalizeBound("other"));
+        Assert.True(m.IsBoundItem(m.NormalizeBound("w21_fav_Buenos Aires")));
+    }
 }

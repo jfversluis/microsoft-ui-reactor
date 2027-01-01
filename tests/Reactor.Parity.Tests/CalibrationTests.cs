@@ -88,3 +88,23 @@ public class NoiseTableTests
         Assert.Equal(Calibration.FloorPct, r.Thresholds.MaxPct);
     }
 }
+
+public class ClockFixtureTests
+{
+    [Theory] // the local hour lands on the target, whatever the UTC hour; the Etc sign is inverted
+    [InlineData(3, 10, 7, "Etc/GMT-7")]
+    [InlineData(20, 10, 14, "Etc/GMT-14")]
+    [InlineData(23, 10, 11, "Etc/GMT-11")]
+    [InlineData(22, 10, 12, "Etc/GMT-12")]
+    [InlineData(1, 10, 9, "Etc/GMT-9")]
+    [InlineData(21, 8, 11, "Etc/GMT-11")]
+    [InlineData(0, 15, -9, "Etc/GMT+9")]
+    [InlineData(10, 10, 0, "Etc/UTC")]
+    public void TheOffsetPutsTheClockOnTheTargetHour(int utcHour, int target, int offset, string zone)
+    {
+        var utc = new DateTime(2027, 1, 1, utcHour, 37, 0, DateTimeKind.Utc);
+        Assert.Equal(offset, ClockFixture.OffsetHours(utc, target));
+        Assert.Equal(zone, ClockFixture.IanaZone(offset));
+        Assert.Equal(target, utc.AddHours(offset).Hour);
+    }
+}

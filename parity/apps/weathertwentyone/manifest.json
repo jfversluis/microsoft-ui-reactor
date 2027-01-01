@@ -1,0 +1,208 @@
+{
+  "prefix": "w21",
+  "itemKeys": [
+    "Name",
+    "Title"
+  ],
+  "pages": {
+    "AppShell": [
+      {
+        "id": "w21_settings_footer",
+        "origin": "added",
+        "type": "Grid",
+        "file": "AppShell.xaml",
+        "rule": "viewportSlot"
+      },
+      {
+        "id": "w21_tab_home",
+        "origin": "added",
+        "type": "Tab",
+        "file": "AppShell.xaml"
+      },
+      {
+        "id": "w21_tab_favorites",
+        "origin": "added",
+        "type": "Tab",
+        "file": "AppShell.xaml"
+      },
+      {
+        "id": "w21_tab_map",
+        "origin": "added",
+        "type": "Tab",
+        "file": "AppShell.xaml"
+      },
+      {
+        "id": "w21_tab_settings",
+        "origin": "added",
+        "type": "Tab",
+        "file": "AppShell.xaml"
+      },
+      {
+        "id": "w21_fly_{0}",
+        "origin": "added",
+        "type": "Grid",
+        "file": "AppShell.xaml",
+        "rule": "boundKey",
+        "keyPath": "Title"
+      }
+    ],
+    "CurrentWidget": [
+      {
+        "id": "w21_current_temp",
+        "origin": "added",
+        "type": "Label",
+        "file": "Views/CurrentWidget.xaml"
+      },
+      {
+        "id": "w21_current_phrase",
+        "origin": "added",
+        "type": "Label",
+        "file": "Views/CurrentWidget.xaml"
+      }
+    ],
+    "Next24HrWidget": [
+      {
+        "id": "w21_hour",
+        "origin": "added",
+        "type": "Label",
+        "file": "Views/Next24HrWidget.xaml",
+        "rule": "viewportSlot"
+      },
+      {
+        "id": "w21_hour_temp",
+        "origin": "added",
+        "type": "Label",
+        "file": "Views/Next24HrWidget.xaml",
+        "rule": "viewportSlot"
+      }
+    ],
+    "Next7DWidget": [
+      {
+        "id": "w21_day",
+        "origin": "added",
+        "type": "Label",
+        "file": "Views/Next7DWidget.xaml",
+        "rule": "viewportSlot"
+      }
+    ],
+    "w21_page_favorites": [
+      {
+        "id": "w21_page_favorites",
+        "origin": "added",
+        "type": "ContentPage",
+        "file": "Pages/FavoritesPage.xaml"
+      },
+      {
+        "id": "w21_fav_{0}",
+        "origin": "added",
+        "type": "Border",
+        "file": "Pages/FavoritesPage.xaml",
+        "rule": "boundKey",
+        "keyPath": "Name"
+      },
+      {
+        "id": "w21_search",
+        "origin": "added",
+        "type": "Label",
+        "file": "Pages/FavoritesPage.xaml"
+      }
+    ],
+    "w21_page_home": [
+      {
+        "id": "w21_page_home",
+        "origin": "added",
+        "type": "ContentPage",
+        "file": "Pages/HomePage.xaml"
+      }
+    ],
+    "w21_page_map": [
+      {
+        "id": "w21_page_map",
+        "origin": "added",
+        "type": "ContentPage",
+        "file": "Pages/MapPage.xaml"
+      },
+      {
+        "id": "w21_map_web",
+        "origin": "added",
+        "type": "WebView",
+        "file": "Pages/MapPage.xaml"
+      }
+    ],
+    "w21_page_settings": [
+      {
+        "id": "w21_page_settings",
+        "origin": "added",
+        "type": "ContentPage",
+        "file": "Pages/SettingsPage.xaml"
+      },
+      {
+        "id": "w21_settings_temp",
+        "origin": "added",
+        "type": "Label",
+        "file": "Pages/SettingsPage.xaml"
+      },
+      {
+        "id": "w21_units_imperial",
+        "origin": "added",
+        "type": "Label",
+        "file": "Pages/SettingsPage.xaml"
+      },
+      {
+        "id": "w21_check_imperial",
+        "origin": "added",
+        "type": "Image",
+        "file": "Pages/SettingsPage.xaml"
+      },
+      {
+        "id": "w21_units_metric",
+        "origin": "added",
+        "type": "Label",
+        "file": "Pages/SettingsPage.xaml"
+      },
+      {
+        "id": "w21_check_metric",
+        "origin": "added",
+        "type": "Image",
+        "file": "Pages/SettingsPage.xaml"
+      },
+      {
+        "id": "w21_units_hybrid",
+        "origin": "added",
+        "type": "Label",
+        "file": "Pages/SettingsPage.xaml"
+      },
+      {
+        "id": "w21_check_hybrid",
+        "origin": "added",
+        "type": "Image",
+        "file": "Pages/SettingsPage.xaml"
+      },
+      {
+        "id": "w21_support",
+        "origin": "added",
+        "type": "Label",
+        "file": "Pages/SettingsPage.xaml"
+      },
+      {
+        "id": "w21_theme_default",
+        "origin": "added",
+        "type": "RadioButton",
+        "file": "Pages/SettingsPage.xaml"
+      },
+      {
+        "id": "w21_theme_dark",
+        "origin": "added",
+        "type": "RadioButton",
+        "file": "Pages/SettingsPage.xaml"
+      },
+      {
+        "id": "w21_theme_light",
+        "origin": "added",
+        "type": "RadioButton",
+        "file": "Pages/SettingsPage.xaml"
+      }
+    ]
+  },
+  "violations": []
+}

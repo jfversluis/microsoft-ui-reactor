@@ -20,8 +20,24 @@ public static class RunMode
             a.Optional("wdaport") is { } p ? int.Parse(p) : null, int.Parse(a.Get("systemport", "8221")));
         var originalApp = a.Get("original");
         var portApp = a.Get("port", originalApp);
-        var originalEnv = a.Optional("original-variant") is { } ov ? new Dictionary<string, string> { ["PARITY_VARIANT"] = ov } : [];
-        var portEnv = a.Optional("port-variant") is { } pv ? new Dictionary<string, string> { ["PARITY_VARIANT"] = pv } : [];
+        IReadOnlyDictionary<string, string> originalEnv = a.Optional("original-variant") is { } ov ? new Dictionary<string, string> { ["PARITY_VARIANT"] = ov } : new Dictionary<string, string>();
+        IReadOnlyDictionary<string, string> portEnv = a.Optional("port-variant") is { } pv ? new Dictionary<string, string> { ["PARITY_VARIANT"] = pv } : new Dictionary<string, string>();
+        // V-12 (1): the clock fixture, identical for both apps (PF8). iOS and Mac Catalyst take the zone per launch through
+        // the environment; Android and Windows set it on the device before the run and restore it after.
+        var clockNote = "";
+        Action restoreClock = () => { };
+        if (a.Optional("clock-hour") is { } ch)
+        {
+            var offset = ClockFixture.OffsetHours(DateTime.UtcNow, int.Parse(ch));
+            var zone = ClockFixture.IanaZone(offset);
+            clockNote = $"clock: local hour {ch} via {zone} (offset {offset:+0;-0;0} h)";
+            if (platform is PlatformKind.Ios or PlatformKind.MacCatalyst)
+            {
+                originalEnv = new Dictionary<string, string>(originalEnv) { ["TZ"] = zone };
+                portEnv = new Dictionary<string, string>(portEnv) { ["TZ"] = zone };
+            }
+            else restoreClock = DeviceClock.Set(platform, a.Optional("udid"), zone, offset, int.Parse(ch), ref clockNote);
+        }
         // ParityFixture's negative controls are selected at launch (rev 2.7): the port is the original with one mutant.
         if (a.Optional("port-mutant") is { } pm) portEnv = new Dictionary<string, string>(portEnv) { ["PARITY_MUTANT"] = pm };
         var manifest = LoadManifest(a.Get("manifest"));
@@ -103,6 +119,8 @@ public static class RunMode
         }
 
         if (statusBar) StatusBar.Release(platform, a.Optional("udid"));
+        restoreClock();
+        if (clockNote.Length > 0) notesPrefix.Add(clockNote);
         var report = new Report(
             new(Environment.GetEnvironmentVariable("GITHUB_SHA") ?? "local", Environment.GetEnvironmentVariable("GITHUB_RUN_ID"), DateTimeOffset.UtcNow,
                 "uncalibrated", null, new Dictionary<string, string> { ["original"] = $"{originalApp} {string.Join(",", originalEnv.Values)}", ["port"] = $"{portApp} {string.Join(",", portEnv.Values)}" },

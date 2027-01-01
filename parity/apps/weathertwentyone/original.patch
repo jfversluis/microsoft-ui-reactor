@@ -1,0 +1,246 @@
+diff --git a/AppShell.xaml b/AppShell.xaml
+index 15560d9..a23f4c9 100644
+--- a/AppShell.xaml
++++ b/AppShell.xaml
+@@ -7,7 +7,7 @@
+ 
+             <Shell.FlyoutFooterTemplate>
+                 <DataTemplate>
+-                    <Grid RowDefinitions="68">
++                    <Grid AutomationId="w21_settings_footer" RowDefinitions="68">
+                         <Grid.GestureRecognizers>
+                             <TapGestureRecognizer Tapped="TapGestureRecognizer_Tapped"/>
+                         </Grid.GestureRecognizers>
+@@ -41,16 +41,16 @@
+ 
+             <!-- Phone -->
+             <TabBar x:Name="PhoneTabs">
+-                <Tab Title="Home" Icon="tab_home.png">
++                <Tab AutomationId="w21_tab_home" Title="Home" Icon="tab_home.png">
+                     <ShellContent ContentTemplate="{DataTemplate page:HomePage}"/>
+                 </Tab>
+-                <Tab Title="Favorites" Icon="tab_favorites.png">
++                <Tab AutomationId="w21_tab_favorites" Title="Favorites" Icon="tab_favorites.png">
+                     <ShellContent ContentTemplate="{DataTemplate page:FavoritesPage}"/>
+                 </Tab>
+-                <Tab Title="Map" Icon="tab_map.png">
++                <Tab AutomationId="w21_tab_map" Title="Map" Icon="tab_map.png">
+                     <ShellContent ContentTemplate="{DataTemplate page:MapPage}"/>
+                 </Tab>
+-                <Tab Title="Settings" Icon="tab_settings.png">
++                <Tab AutomationId="w21_tab_settings" Title="Settings" Icon="tab_settings.png">
+                     <ShellContent ContentTemplate="{DataTemplate page:SettingsPage}"/>
+                 </Tab>
+             </TabBar>
+@@ -59,7 +59,7 @@
+ 
+             <Shell.ItemTemplate>
+                 <DataTemplate x:DataType="FlyoutItem">
+-                    <Grid WidthRequest="44" HeightRequest="68"
++                    <Grid AutomationId="{Binding Title, StringFormat='w21_fly_{0}'}" WidthRequest="44" HeightRequest="68"
+                           ColumnDefinitions="44" RowDefinitions="68">
+                         <Image Source="{Binding FlyoutIcon}"
+                                VerticalOptions="Center"
+diff --git a/Pages/FavoritesPage.xaml b/Pages/FavoritesPage.xaml
+index a8e4a52..401629d 100644
+--- a/Pages/FavoritesPage.xaml
++++ b/Pages/FavoritesPage.xaml
+@@ -7,12 +7,13 @@
+              xmlns:ios="clr-namespace:Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific;assembly=Microsoft.Maui.Controls"
+              SafeAreaEdges="Container"
+              Title="Favorites"
++             AutomationId="w21_page_favorites"
+              Shell.NavBarIsVisible="{OnIdiom True, Desktop=False}"
+              x:Class="WeatherTwentyOne.Pages.FavoritesPage"
+              x:DataType="vm:FavoritesViewModel">
+     <ContentPage.Resources>
+         <DataTemplate x:Key="FavTemplate">
+-            <Border Padding="0"
++            <Border Padding="0" AutomationId="{Binding Name, StringFormat='w21_fav_{0}'}"
+                     StrokeShape="RoundRectangle 20"
+                     x:DataType="c:Location"
+                     BackgroundColor="{AppThemeBinding Light={StaticResource LightGray}, Dark={StaticResource Background_Mid}}">
+@@ -142,7 +143,7 @@
+                        VerticalOptions="Center"
+                        HeightRequest="22"
+                        WidthRequest="22" />
+-                <Label Text="Search"
++                <Label AutomationId="w21_search" Text="Search"
+                        TextColor="#637989"
+                        FontSize="18"
+                        WidthRequest="240"
+diff --git a/Pages/HomePage.xaml b/Pages/HomePage.xaml
+index 2f7c7bc..0b93157 100644
+--- a/Pages/HomePage.xaml
++++ b/Pages/HomePage.xaml
+@@ -6,6 +6,7 @@
+     xmlns:vm="clr-namespace:WeatherTwentyOne.ViewModels"
+     xmlns:ios="clr-namespace:Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific;assembly=Microsoft.Maui.Controls"
+     SafeAreaEdges="Container"
++    AutomationId="w21_page_home"
+     Title="{OnIdiom 'St. Louis, Missouri USA', Desktop=''}"
+     Shell.NavBarIsVisible="{OnPlatform True, MacCatalyst=False}"
+     x:Class="WeatherTwentyOne.Pages.HomePage"
+diff --git a/Pages/MapPage.xaml b/Pages/MapPage.xaml
+index ed58926..9f15b97 100644
+--- a/Pages/MapPage.xaml
++++ b/Pages/MapPage.xaml
+@@ -4,6 +4,7 @@
+     xmlns:m="clr-namespace:WeatherTwentyOne.Models"
+     xmlns:v="clr-namespace:WeatherTwentyOne.Views"
+     Title="Wind Map"
++    AutomationId="w21_page_map"
+     Shell.NavBarIsVisible="{OnIdiom True, Desktop=False}"
+     x:Class="WeatherTwentyOne.Pages.MapPage">
+ 
+@@ -13,7 +14,7 @@
+         RowDefinitions="*">
+ 
+         <!-- Main content -->
+-        <WebView
++        <WebView AutomationId="w21_map_web"
+             Source="https://embed.windy.com" />
+ 
+         <!-- Widget panel -->
+diff --git a/Pages/SettingsPage.xaml b/Pages/SettingsPage.xaml
+index 8ea8807..461b34f 100644
+--- a/Pages/SettingsPage.xaml
++++ b/Pages/SettingsPage.xaml
+@@ -1,4 +1,4 @@
+-<?xml version="1.0" ?><ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui" xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml" xmlns:local="clr-namespace:WeatherTwentyOne.Resources.Styles" xmlns:am="clr-namespace:Microsoft.Maui.ApplicationModel;assembly=Microsoft.Maui.Essentials" xmlns:v="clr-namespace:WeatherTwentyOne.Views" xmlns:vm="clr-namespace:WeatherTwentyOne.ViewModels" xmlns:ios="clr-namespace:Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific;assembly=Microsoft.Maui.Controls" SafeAreaEdges="Container" Title="Settings" Shell.NavBarIsVisible="{OnIdiom True, Desktop=False}" x:Class="WeatherTwentyOne.Pages.SettingsPage" x:DataType="vm:SettingsViewModel">
++<?xml version="1.0" ?><ContentPage AutomationId="w21_page_settings" xmlns="http://schemas.microsoft.com/dotnet/2021/maui" xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml" xmlns:local="clr-namespace:WeatherTwentyOne.Resources.Styles" xmlns:am="clr-namespace:Microsoft.Maui.ApplicationModel;assembly=Microsoft.Maui.Essentials" xmlns:v="clr-namespace:WeatherTwentyOne.Views" xmlns:vm="clr-namespace:WeatherTwentyOne.ViewModels" xmlns:ios="clr-namespace:Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific;assembly=Microsoft.Maui.Controls" SafeAreaEdges="Container" Title="Settings" Shell.NavBarIsVisible="{OnIdiom True, Desktop=False}" x:Class="WeatherTwentyOne.Pages.SettingsPage" x:DataType="vm:SettingsViewModel">
+ 
+     <ContentPage.Resources>
+         <ControlTemplate x:Key="ThemeRadioTemplate">
+@@ -45,7 +45,7 @@
+             <VerticalStackLayout Spacing="8">
+                 <VerticalStackLayout Spacing="8">
+                     <Image HeightRequest="115" Aspect="AspectFit" Source="fluent_weather_moon_16_filled.png"/>
+-                    <Label Text="{Binding Temperature}" HorizontalOptions="Center" class="Title1"/>
++                    <Label AutomationId="w21_settings_temp" Text="{Binding Temperature}" HorizontalOptions="Center" class="Title1"/>
+                     <Border HeightRequest="30" VerticalOptions="Start" HorizontalOptions="Center" Padding="15,0" Stroke="Transparent" BackgroundColor="{StaticResource Primary}">
+                         <Border.StrokeShape>
+                             <RoundRectangle CornerRadius="60"/>
+@@ -60,9 +60,9 @@
+                     <Grid.GestureRecognizers>
+                         <TapGestureRecognizer Command="{Binding SelectUnits}" CommandParameter="imperial"/>
+                     </Grid.GestureRecognizers>
+-                    <Label Grid.Row="0" Text="Imperial" class="Subhead"/>
++                    <Label AutomationId="w21_units_imperial" Grid.Row="0" Text="Imperial" class="Subhead"/>
+                     <Label Grid.Row="1" Text="˚F / mph / miles / inches" class="SubContent"/>
+-                    <Image x:Name="Imperial" Grid.RowSpan="2" Aspect="Center" IsVisible="{Binding IsImperial}" Source="checkmark_icon.png" HorizontalOptions="End" VerticalOptions="Center"/>
++                    <Image AutomationId="w21_check_imperial" x:Name="Imperial" Grid.RowSpan="2" Aspect="Center" IsVisible="{Binding IsImperial}" Source="checkmark_icon.png" HorizontalOptions="End" VerticalOptions="Center"/>
+ 
+                 </Grid>
+                 <BoxView class="HRule"/>
+@@ -71,9 +71,9 @@
+                     <Grid.GestureRecognizers>
+                         <TapGestureRecognizer Command="{Binding SelectUnits}" CommandParameter="metric"/>
+                     </Grid.GestureRecognizers>
+-                    <Label Grid.Row="0" Text="Metric" class="Subhead"/>
++                    <Label AutomationId="w21_units_metric" Grid.Row="0" Text="Metric" class="Subhead"/>
+                     <Label Grid.Row="1" Text="˚C / kmh / km / millimeters / milibars" class="SubContent"/>
+-                    <Image x:Name="Metric" Grid.RowSpan="2" Aspect="Center" IsVisible="{Binding IsMetric}" Source="checkmark_icon.png" HorizontalOptions="End" VerticalOptions="Center"/>
++                    <Image AutomationId="w21_check_metric" x:Name="Metric" Grid.RowSpan="2" Aspect="Center" IsVisible="{Binding IsMetric}" Source="checkmark_icon.png" HorizontalOptions="End" VerticalOptions="Center"/>
+                 </Grid>
+                 <BoxView class="HRule"/>
+ 
+@@ -81,15 +81,15 @@
+                     <Grid.GestureRecognizers>
+                         <TapGestureRecognizer Command="{Binding SelectUnits}" CommandParameter="hybrid"/>
+                     </Grid.GestureRecognizers>
+-                    <Label Grid.Row="0" Text="Hybrid" class="Subhead"/>
++                    <Label AutomationId="w21_units_hybrid" Grid.Row="0" Text="Hybrid" class="Subhead"/>
+                     <Label Grid.Row="1" Text="˚C / mph / miles / millimeters / millibars" class="SubContent"/>
+-                    <Image x:Name="Hybrid" Grid.RowSpan="2" Aspect="Center" IsVisible="{Binding IsHybrid}" Source="checkmark_icon.png" HorizontalOptions="End" VerticalOptions="Center"/>
++                    <Image AutomationId="w21_check_hybrid" x:Name="Hybrid" Grid.RowSpan="2" Aspect="Center" IsVisible="{Binding IsHybrid}" Source="checkmark_icon.png" HorizontalOptions="End" VerticalOptions="Center"/>
+                 </Grid>
+                 <BoxView class="HRule"/>
+ 
+                 <Label Text="More" class="SectionTitle"/>
+ 
+-                <Label Grid.Row="0" Text="Support" class="Subhead">
++                <Label AutomationId="w21_support" Grid.Row="0" Text="Support" class="Subhead">
+                     <Label.GestureRecognizers>
+                         <TapGestureRecognizer Tapped="OnSupportTapped"/>
+                     </Label.GestureRecognizers>
+@@ -106,7 +106,7 @@
+                                 <Setter Property="ControlTemplate" Value="{StaticResource ThemeRadioTemplate}"/>
+                             </Style>
+                         </StackLayout.Resources>
+-                        <RadioButton Value="{x:Static am:AppTheme.Unspecified}" IsChecked="True" CheckedChanged="RadioButton_CheckedChanged">
++                        <RadioButton AutomationId="w21_theme_default" Value="{x:Static am:AppTheme.Unspecified}" IsChecked="True" CheckedChanged="RadioButton_CheckedChanged">
+                             <RadioButton.Content>
+                                 <Grid RowDefinitions="*">
+                                     <Image VerticalOptions="Center" HorizontalOptions="Center" WidthRequest="50" HeightRequest="50" Margin="0,-8,0,0"><Image.Source><FontImageSource FontFamily="FontAwesome" Glyph="{x:Static local:IconFont.Mobile}" Color="{StaticResource MidGray}" Size="42"/></Image.Source></Image>
+@@ -114,7 +114,7 @@
+                                 </Grid>
+                             </RadioButton.Content>
+                         </RadioButton>
+-                        <RadioButton Value="{x:Static am:AppTheme.Dark}" CheckedChanged="RadioButton_CheckedChanged">
++                        <RadioButton AutomationId="w21_theme_dark" Value="{x:Static am:AppTheme.Dark}" CheckedChanged="RadioButton_CheckedChanged">
+                             <RadioButton.Content>
+                                 <Grid RowDefinitions="*">
+                                     <Image VerticalOptions="Center" HorizontalOptions="Center" WidthRequest="50" HeightRequest="50" Margin="0,-8,0,0"><Image.Source><FontImageSource FontFamily="FontAwesome" Glyph="{x:Static local:IconFont.Lightbulb}" Color="Black" Size="42"/></Image.Source></Image>
+@@ -122,7 +122,7 @@
+                                 </Grid>
+                             </RadioButton.Content>
+                         </RadioButton>
+-                        <RadioButton Value="{x:Static am:AppTheme.Light}" CheckedChanged="RadioButton_CheckedChanged">
++                        <RadioButton AutomationId="w21_theme_light" Value="{x:Static am:AppTheme.Light}" CheckedChanged="RadioButton_CheckedChanged">
+                             <RadioButton.Content>
+                                 <Grid RowDefinitions="*">
+                                     <Image VerticalOptions="Center" HorizontalOptions="Center" WidthRequest="50" HeightRequest="50" Margin="0,-8,0,0"><Image.Source><FontImageSource FontFamily="FontAwesome" Glyph="{x:Static local:IconFont.Lightbulb}" Color="White" Size="42"/></Image.Source></Image>
+diff --git a/Views/CurrentWidget.xaml b/Views/CurrentWidget.xaml
+index d850a2e..04c4700 100644
+--- a/Views/CurrentWidget.xaml
++++ b/Views/CurrentWidget.xaml
+@@ -16,6 +16,7 @@
+ 
+     <Label
+         Text="52℉"
++        AutomationId="w21_current_temp"
+         HorizontalOptions="Center"
+         class="Title1" />
+ 
+@@ -30,6 +31,7 @@
+         </Border.StrokeShape>
+         <Label
+                     Text="Clear"
++                    AutomationId="w21_current_phrase"
+                     TextColor="{StaticResource White}"
+                     HorizontalOptions="Center"
+                     FontSize="18"/>
+diff --git a/Views/Next24HrWidget.xaml b/Views/Next24HrWidget.xaml
+index 80c5f9e..c80b183 100644
+--- a/Views/Next24HrWidget.xaml
++++ b/Views/Next24HrWidget.xaml
+@@ -21,6 +21,7 @@
+                     <StackLayout>
+                         <Label
+                             Text="{Binding DateTime, StringFormat='{0:h tt}'}"
++                            AutomationId="w21_hour"
+                             class="Small"
+                             HorizontalOptions="Center"/>
+                         <Image
+@@ -30,6 +31,7 @@
+                             HorizontalOptions="Center"/>
+                         <Label
+                             Text="{Binding Temperature.Minimum.Value, StringFormat='{0:F0}°'}"
++                            AutomationId="w21_hour_temp"
+                             class="Subhead"
+                             HorizontalOptions="Center"/>
+                     </StackLayout>
+diff --git a/Views/Next7DWidget.xaml b/Views/Next7DWidget.xaml
+index 8b4ca56..11a865d 100644
+--- a/Views/Next7DWidget.xaml
++++ b/Views/Next7DWidget.xaml
+@@ -24,7 +24,7 @@
+             <BindableLayout.ItemTemplate>
+                 <DataTemplate x:DataType="m:Forecast">
+                     <VerticalStackLayout>
+-                        <Label Text="{Binding DateTime, StringFormat='{0:ddd}'}" class="Subhead"
++                        <Label AutomationId="w21_day" Text="{Binding DateTime, StringFormat='{0:ddd}'}" class="Subhead"
+                                HeightRequest="34" HorizontalOptions="Center"/>
+                         <Label Text="{Binding Temperature.Maximum.Value, StringFormat='{0:F0}°'}" class="Subhead"
+                                HeightRequest="34" HorizontalOptions="Center"/>
