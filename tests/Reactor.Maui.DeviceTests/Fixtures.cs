@@ -78,6 +78,8 @@ public static partial class Fixtures
         .. SessionEndCharacterizationFixtures(),
         .. WindowObserverFixtures(),
         .. InputInFlightFixtures(),
+        .. EntryAutocapFixtures(),
+        .. EntryParityFixtures(),
         .. WindowsGateFixtures(),
         .. WindowsDesktopFixtures(),
         .. CarouselWindowsFixtures(),
