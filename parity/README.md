@@ -40,13 +40,26 @@ dotnet run --project tools/Reactor.Parity -- run --platform <p> --original <app>
 # Thresholds from the original against itself (§4): N sessions, all pairs, every tolerance; or --captures <dir> offline
 dotnet run --project tools/Reactor.Parity -- calibrate --platform <p> --original <app> --flows … --manifest … --n 10 --out out/cal
 
+# Every negative control of an app (mutants.json): each against the original, its target oracle alone (§5.3)
+dotnet run --project tools/Reactor.Parity -- controls --platform <p> --original <app> --flows … --manifest … \
+  --mutants parity/apps/<app>/mutants/mutants.json --mutant-apps <dir> --default-thresholds parity/thresholds/floors.json --out out/controls
+
+# The legs' reports merged into one (§11); --gate checks the exact expected checkpoint set (§9 item 3)
+dotnet run --project tools/Reactor.Parity -- report --in legs --out merged [--gate --expect app:platform:flows.dll,… --exit <worst>]
+
 # Two PNGs → the comparator's numbers (and --out diff.png)
 dotnet run --project tools/Reactor.Parity -- diff --a a.png --b b.png --tol 0
 ```
 
 `run` options: `--oracles text,state,…` (a negative control's ablation; pixels only when named), `--known-missing
 parity/fixture/known-missing.json` (ids a port can't declare yet, reported not failed; ports only), `--harness-launch`
-(Windows: start the exe and attach by window handle, PR4), `--bundle` (iOS/Android/Mac app id).
+(Windows: start the exe and attach by window handle, PR4), `--bundle` (iOS/Android/Mac app id), `--clock-hour <h>`
+(V-12: the app's local hour on a target — `TZ` per launch on Apple, `persist.sys.timezone` on Android, a `tzutil`
+zone on Windows), `--port-mutant <name>` (ParityFixture's launch-selected negative controls).
+
+Flow steps beyond taps and checkpoints: `Back()`, `Tab(title)` and `Flyout(index, id)` (the platform's own navigation
+chrome, where MAUI doesn't carry an AutomationId onto it), `WaitForPage()` (after a navigation: wait until a manifest
+page shows, never failing, so a navigation mutant reaches the next checkpoint).
 
 `parity/observability.json` is the field × role × platform matrix V-2 decided, each cell citing its run.
 
@@ -55,12 +68,12 @@ parity/fixture/known-missing.json` (ids a port can't declare yet, reported not f
 | Path | What |
 |---|---|
 | `parity/originals/maui-samples` | submodule, pinned (A1); CI fetches it sparsely *outside* the repo (`parity/ci/fetch-original.sh`) so the fork's build files don't leak in (PA5) |
-| `parity/apps/calculator/` | `app.json`, `original.patch` (AutomationIds only), `manifest.json` (from `patch-check`), `flows/`, `mutants/` (NC-text, NC-missing-id, NC-missing-page-id, NC-enabled) |
-| `parity/apps/weathertwentyone/` | the same; item keys `Name` (favourites) and `Title` (flyout items); the clock fixture (`clockHour`, V-12) |
+| `parity/apps/calculator/` | `app.json`, `original.patch` (AutomationIds only), `manifest.json` (from `patch-check`), `flows/`, `mutants/` (NC-text, NC-missing-id, NC-missing-page-id, NC-enabled, NC-offset-win) |
+| `parity/apps/weathertwentyone/` | the same; item keys `Name` (favourites) and `Title` (flyout items); the clock fixture (`clockHour`, V-12); mutants NC-selected-radio, NC-selected-tab, NC-nav-tab, NC-item-missing, NC-chrome-win |
 
 CI tags in `parity.yml`: `[run:apps-android]`, `[run:apps-windows]` (each app: PC, calibration, negative controls) and `[run:apple]`
-(ParityFixture and Calculator on iOS and Mac Catalyst).
-`controls`, `report` (merging) and `doctor` are not built yet.
+(ParityFixture and both apps on iOS and Mac Catalyst); the `report` job merges whatever legs ran, and `[gate]` turns
+on gate mode. A mutant with `"platforms"` is built and run only there. `doctor` is not built yet.
 
 ## CI
 
