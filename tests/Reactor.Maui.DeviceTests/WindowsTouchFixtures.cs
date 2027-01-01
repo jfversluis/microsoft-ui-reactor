@@ -28,12 +28,13 @@ public static partial class Fixtures
     private static Task PinchCollectionsMidGesture(FixtureContext c, ElementHandlerRegistry registry) => WinOnly();
 #else
     /// <summary>
-    /// The touch injector's process (the flake ledger, round 3): full collections, back to back for 600 ms once the pinch
-    /// is under way, pause every managed thread in this app, as the collections that landed in the Windows suite's
-    /// gestures did (7 of its last 13 failures, the driver's own gap check). The frames come from another process, so
-    /// the pinch is one (began once, ended once) and the driver's largest gap stays under its 300 ms premise. Positive
-    /// control: the collections' pause inside the gesture, 500 ms or more. With REACTOR_TOUCH_INJECTOR=inprocess (the
-    /// mutant) the injecting thread is paused too, and the driver fails its premise.
+    /// The touch injector's process (the flake ledger, round 3): one full collection of 400 ms or more once the pinch is
+    /// under way pauses every managed thread in this app, as the collections that landed in the Windows suite's gestures
+    /// did (7 of its last 13 failures, the driver's own gap check; 300-900 ms each there). A ballast of small objects
+    /// makes a collection that long here. The frames come from another process, so the pinch is one (began once, ended
+    /// once) and the driver's largest gap stays under its 300 ms premise. Positive control: that collection's pause, 400 ms
+    /// or more. With REACTOR_TOUCH_INJECTOR=inprocess (the mutant) the injecting thread is paused too, and the driver
+    /// fails its premise.
     /// </summary>
     private static async Task PinchCollectionsMidGesture(FixtureContext c, ElementHandlerRegistry registry)
     {
@@ -45,6 +46,18 @@ public static partial class Fixtures
         var native = view.Handler?.PlatformView as Microsoft.UI.Xaml.UIElement ?? throw new CheckFailedException("the view has no WinUI element");
         var root = native.XamlRoot?.Content ?? throw new CheckFailedException("the view's XAML root has no content");
         var center = DesktopPlatform.Frame(view).Center;
+        // A ballast that makes one full collection last 400 ms or more (more small objects until it does, at most 40 M).
+        var ballast = new List<object[]>();
+        var collectMs = 0.0;
+        while (collectMs < 450 && ballast.Count < 20)
+        {
+            var chunk = new object[2_000_000];
+            for (var i = 0; i < chunk.Length; i++) chunk[i] = new object();
+            ballast.Add(chunk);
+            var timed = Clock.StartNew();
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+            collectMs = timed.Elapsed.TotalMilliseconds;
+        }
         var pause = 0.0;
         var gesture = WinTouch.Gestures;
         using var observing = new CancellationTokenSource();
@@ -57,8 +70,7 @@ public static partial class Fixtures
                 await Task.Delay(1);
             }
             var before = GC.GetTotalPauseDuration();
-            var clock = Clock.StartNew();
-            while (clock.ElapsedMilliseconds < 600) GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
             pause = (GC.GetTotalPauseDuration() - before).TotalMilliseconds;
         });
         string? driver = null;
@@ -75,11 +87,16 @@ public static partial class Fixtures
             observing.Cancel();
             await collecting;
         }
+        var chunks = ballast.Count;
+        GC.KeepAlive(ballast);
+        // Freed here, not in the next fixture's time.
+        ballast.Clear();
+        GC.Collect();
         await c.WaitFor(() => updates.Any(u => u.Phase == GesturePhase.Ended), "the pinch to end", 4000);
         await c.Settle(300);
         var phases = string.Join("", updates.Select(u => u.Phase.ToString()[0]));
-        Note($"collections paused the app {pause:0} ms inside the gesture; frames at most {WinTouch.LastMaxGapMs:0} ms apart, injected {WinTouch.LastInjector}; phases {phases}");
-        Check(pause >= 500, $"the collections paused the app {pause:0} ms inside the gesture (positive control)");
+        Note($"a ballast of {chunks * 2} M objects, a collection {collectMs:0} ms before the gesture; one {pause:0} ms inside it; frames at most {WinTouch.LastMaxGapMs:0} ms apart, injected {WinTouch.LastInjector}; phases {phases}");
+        Check(pause >= 400, $"a collection paused the app {pause:0} ms inside the gesture (positive control)");
         Check(driver is null, driver ?? "");
         Check(updates.Count(u => u.Phase == GesturePhase.Began) == 1 && updates.Count(u => u.Phase == GesturePhase.Ended) == 1,
             $"one pinch, began once and ended once: phases {phases}");
