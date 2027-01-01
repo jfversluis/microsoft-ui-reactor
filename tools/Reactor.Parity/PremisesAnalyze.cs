@@ -234,7 +234,8 @@ public static partial class PremisesAnalyze
                 var k = probes.Where(p => p.GetProperty("injection").GetString() == kind).ToList();
                 var cleanOk = k.Count(p => p.GetProperty("clean").ValueKind == JsonValueKind.Null);
                 var caught = k.Count(p => p.GetProperty("detected").ValueKind != JsonValueKind.Null);
-                md.AppendLine($"- {kind}: clean observations with nothing reported {cleanOk}/{k.Count}; injection detected {caught}/{k.Count}");
+                var shown = k.Count(p => !(p.GetProperty("injectedOutput").GetString() ?? "").Contains("NOT found", StringComparison.Ordinal));
+                md.AppendLine($"- {kind}: clean observations with nothing reported {cleanOk}/{k.Count}; injection shown {shown}/{k.Count}; detected {caught}/{k.Count}");
                 foreach (var p in k.Take(2)) md.AppendLine($"  - e.g. clean `{p.GetProperty("clean")}`, after injection `{p.GetProperty("detected")}`");
             }
             md.AppendLine();

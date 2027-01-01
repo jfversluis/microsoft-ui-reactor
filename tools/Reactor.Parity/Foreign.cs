@@ -89,9 +89,35 @@ public static partial class Foreign
             (PlatformKind.MacCatalyst, "foreground") => Run("open", "-a TextEdit"),
             (PlatformKind.MacCatalyst, "alert") => Run("sh", "-c \"osascript -e 'tell application \\\"System Events\\\" to display dialog \\\"parity V-5\\\" giving up after 20' >/dev/null 2>&1 &\""),
             (_, "foreground") => Run("cmd", "/c start notepad"),
-            _ => Run("powershell", "-NoProfile -Command \"Start-Process powershell -ArgumentList '-NoProfile','-Command','Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show(\\\"parity V-5\\\")'\""),
+            _ => WindowsAlert(),
         };
     }
+
+    const string AlertTitle = "parity V-5";
+
+    /// <summary>A message box owned by another process, top-most (the first attempt, a WPF MessageBox from a detached
+    /// powershell with nested quoting, never appeared). The script is a file, the box a WinForms MessageBox with
+    /// ServiceNotification (top-most, on the interactive desktop); whether it showed is checked by its window title.</summary>
+    static string WindowsAlert()
+    {
+        var script = Path.Combine(Path.GetTempPath(), "parity-v5-alert.ps1");
+        File.WriteAllText(script, "Add-Type -AssemblyName System.Windows.Forms\n"
+            + $"[System.Windows.Forms.MessageBox]::Show('An alert from another process', '{AlertTitle}', 'OK', 'Information', 'Button1', 'ServiceNotification') | Out-Null\n");
+        Process.Start(new ProcessStartInfo("powershell", $"-NoProfile -ExecutionPolicy Bypass -File \"{script}\"") { UseShellExecute = false, CreateNoWindow = true });
+        for (int i = 0; i < 20; i++)
+        {
+            if (OperatingSystem.IsWindows() && FindWindowW(null, AlertTitle) != IntPtr.Zero) return "alert window shown";
+            Thread.Sleep(500);
+        }
+        return "alert window NOT found";
+    }
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool PostMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial IntPtr FindWindowW(string? lpClassName, string lpWindowName);
 
     /// <summary>Undoes an injection so the next one starts clean.</summary>
     public static void Clear(PlatformKind p, string? udid)
@@ -101,7 +127,9 @@ public static partial class Foreign
             case PlatformKind.Android: Run("adb", $"{(udid is null ? "" : $"-s {udid} ")}shell input keyevent KEYCODE_BACK"); break;
             case PlatformKind.MacCatalyst: Run("osascript", "-e \"tell application \\\"TextEdit\\\" to quit saving no\""); Run("pkill", "-f \"display dialog\""); break;
             case PlatformKind.Windows:
-                foreach (var name in new[] { "notepad", "Notepad" }) foreach (var pr in Process.GetProcessesByName(name)) { try { pr.Kill(); } catch { } }
+                foreach (var pr in Process.GetProcessesByName("notepad").Concat(Process.GetProcessesByName("powershell").Where(pr => pr.MainWindowTitle == AlertTitle)))
+                { try { pr.Kill(); } catch { } }
+                if (OperatingSystem.IsWindows() && FindWindowW(null, AlertTitle) is var h && h != IntPtr.Zero) PostMessageW(h, 0x0010 /* WM_CLOSE */, IntPtr.Zero, IntPtr.Zero);
                 break;
         }
     }
