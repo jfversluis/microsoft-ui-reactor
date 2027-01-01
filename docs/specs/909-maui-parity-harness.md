@@ -5,7 +5,7 @@ iOS, Android, Mac Catalyst and Windows. Phase 5 builds the machine that produces
 drives the original and the port with **one script**, compares what each shows (text, control states, navigation,
 semantics, pixels) and writes a report a reviewer can read. It stacks on 4g-3's head (`d00b3b5f5`).
 
-**Status: revision 2.6 (approved at 2.3; 2.4 is a docs update from PR #39's review, §0.6; 2.5 records the orchestrator's decisions on 5-1's first premise results, §0.7; 2.6 records the page-id rule, §0.8; 2.7 records 5-1 implementation choices, §0.9). 5-1 (the harness skeleton and the premises) is in progress.** Revision 0 (`407cbbeef`) was reviewed in
+**Status: revision 2.6 (approved at 2.3; 2.4 is a docs update from PR #39's review, §0.6; 2.5 records the orchestrator's decisions on 5-1's first premise results, §0.7; 2.6 records the page-id rule, §0.8; 2.7 records 5-1 implementation choices, §0.9; 2.8 records 5-1's first results after the pause, §0.10). 5-1 (the harness skeleton and the premises) is in progress.** Revision 0 (`407cbbeef`) was reviewed in
 round 1 (R1–R18, m1–m11; §0.1); revision 1 (`fbb984aab`) in round 2, where both families confirmed R4–R7, R9, R10,
 R12, R13 and R18 resolved and asked for a small revision 2 (T1–T13 and minors; §0.2). §2 is the characterization
 (step 1 of the gate); §2.7 is the field × platform × role observability matrix, read from the probe's recorded page
@@ -174,6 +174,19 @@ minors; the orchestrator's decisions are applied as follows.
 | 3 | Flows carry a **diagnostic** flag: the fixture's `settle-control` (PC-st), its looping animation started by a button so the normal flows settle; diagnostic flows never enter calibration and run only when named | §4.1's corpus rule made mechanical | §4.1, §5.2 |
 | 4 | ParityFixture grew a **Nav** tab (a `NavigationPage`/`NavigationStack` with two levels and a modal; NC-nav-back, NC-nav-pop, NC-nav-modal) and an **Extras** tab (an unkeyed list named by viewport slots, PI4.2, for NC-item-reorder) | V-10 and the slot rule need something to observe | §5.1 |
 | 5 | The harness reinstalls each app per session (`enforceAppInstall`, PA4) | the original and a Calculator mutant share an id and version, so the drivers skipped the install and the "port" was the original (Android's NC-text "survived" twice that way) | PA4 |
+
+### 0.10 Revision 2.8 (5-1 results after the pause; no rule weakened)
+
+| # | Finding (5-1) | Change | Where |
+|---|---|---|---|
+| 1 | NC-role and NC-role-alias survived on Windows and Android: no role cell was ever in the observability matrix, so the role oracle compared nothing (run 53173525539) | The role is the source's own element type on every driver and needs no V-2 flip: every element record carries it. An element whose role differs between the apps reports the role alone; its other fields are not comparable across roles and are not reported as harness errors. Headless test on the recorded Windows source | PO5, §5.4 |
+| 2 | PO4's chrome fields were `not observed` everywhere, so NC-nav-back (Windows, Android) and NC-nav-modal (Windows) could not be caught | V-10 on Windows and Android: **title** (the command bar's title text / the app bar's toolbar TextView), **back** (`NavigationViewBackButton` / the toolbar's "Navigate up" button), **tab** (the selected `NavigationViewItem`, one `SelectionItem.IsSelected` read / the selected item of the top or bottom tabs by `content-desc`); **modal depth has no trace** in either tree (a modal replaces the window's content) and stays `not observed`, reported in coverage; NC-nav-modal is caught there by title, back and tab. Windows: all three NC-nav caught (run 53179472509). Apple: from the nav flow's recorded sources | PO4, §5.3, V-10 |
+| 3 | NC-range-stepper (1 → 2) was 0 px on Windows: no platform shows a stepper's value | The mutant starts the stepper at its **minimum**, where the disabled minus is visible (caught, 862 px, Windows); an **interior stepper value change is uncovered on every platform**, a standing coverage record | §5.3 |
+| 4 | V-5 on Windows: the system alert (a `ServiceNotification` message box from another process) was shown 10/10 but never took the foreground, so the foreground detector saw it 0/10 (run 53171677888) | V-5's own fail branch: the Windows detector also reports any visible, uncloaked window of another process above the app's in z-order and over its visible frame. Re-measured: alert 10/10, foreground 10/10, clean 10/10 nothing (run 53177356863) | PR3, V-5 |
+| 5 | The port can't declare the TabbedPage's id until PR #40 (`fx_tabs`, known missing); on Android that id surfaces as a **page** id, so every checkpoint failed on `pages` | A known-missing id excuses a page id only when it is the whole `pages` difference; anything else in `pages` still fails; a port that now declares it makes the entry stale (headless test) | PI3a, PI1a |
+| 6 | MAUI doesn't carry a Shell `Tab`'s AutomationId onto Android's bottom-navigation item (WeatherTwentyOne, run 53176329519) | Flows get a **Tab(title)** chrome step, like Back: the platform's own tab item by its title. The Tab ids stay in the manifest and are compared where they surface | PF2 |
+| 7 | Calibration exited 0 with a flow that failed in all ten sessions (WeatherTwentyOne's favorites) | A calibration counts only when every flow finished in every session; flow errors are listed in `calibration.json` and fail it | §4, V-14 |
+| 8 | V-12 on Windows: `Set-Date` read back the target, but the app launched after it rendered the real hour and the runner's clock ended 8 h ahead (the VM's time sync undid the move; run 53179472509) | Windows takes V-12 (1)'s `tzutil` route: a fixed-offset, no-DST system zone per offset, restored after the run. Android's `persist.sys.timezone` route rendered the target hour in both apps (run 53176329519) | V-12 |
 
 ## 1. The phase
 
@@ -531,14 +544,18 @@ a field whose cell says **read**.
   title text; back: a back affordance present; tab: the selected tab's id or title; modal: the modal depth }`,
   compared exactly after every step that can navigate. Each field's source per driver is set by V-10's
   characterization (Shell tabs and selection, title, back affordance, modal depth, multi-level back); until then a
-  field is `not observed`. Navigation mutants (§5.3) must each be caught on every platform by at least one observed
+  field is `not observed`. Measured (rev 2.8): Windows and Android observe title, back and tab from MAUI's own
+  navigation chrome (§0.10 #2); modal depth is `not observed` on both. Navigation mutants (§5.3) must each be caught on every platform by at least one observed
   field.
 - **PO5. Roles** (R11): a normalized role per manifest element (`text`, `button`, `entry`, `switch`, `checkbox`,
   `slider`, `radio`, `tab`, `list-item`, `image`, `page`, …) from F2 through the normalizer's table, compared exactly.
   The platform's own mapping is the same for both apps (D2, D4–D6). **Native-role aliases** (T2, §2.7 F2): where a
   platform maps two MAUI controls to one native role (iOS: `Switch` and `CheckBox`; Mac Catalyst: `CheckBox` and
   `Button` apart from its value), the role oracle can't tell them apart there; the alias is listed per platform, and a
-  role mutant between aliased controls is caught on that platform by pixels only (stated in §5.3).
+  role mutant between aliased controls is caught on that platform by pixels only (stated in §5.3). **Rev 2.8:** the
+  role is read from every source without a V-2 flip and compared as the **native** role itself (the stricter form: a
+  different native class for the same MAUI control is a role difference); an element whose role differs reports the
+  role alone (§0.10 #1).
 - **PO6. Range values** (R11, m1, T6): F9 compared exactly as the platform reports it (`30%`, `0.3`, the UIA range
   value, and on Android the raw native progress) where V-2 shows it observed. **Read precision** is per platform (Y3):
   V-2 measures it (iOS reports whole percents, `30%`; Mac Catalyst a decimal; Android the raw progress; Windows the
@@ -827,7 +844,7 @@ control shape (T1), so a failure names one cause; **its full gate run must exit 
 | NC-selected-radio | WeatherTwentyOne Settings: another theme radio button checked at launch; ParityFixture: the same on its radio group | state (F7 on the radio role) |
 | NC-selected-tab | WeatherTwentyOne: another tab selected at launch (phone) / flyout item (desktop) | state (F7 on the tab role) and navigation (tab) |
 | NC-range-slider | ParityFixture: the slider's initial value 0.3 → 0.4 | range (F9 on the slider role; Android's raw progress included) |
-| NC-range-stepper | ParityFixture: the stepper's initial value 1 → 2 | **pixels** (rev 2.5: F9 on the stepper role is observed on no platform) |
+| NC-range-stepper | ParityFixture: the stepper starts at its minimum (0) instead of 1 (rev 2.8) | **pixels** (rev 2.5: F9 on the stepper role is observed on no platform; only the bound, a disabled minus, is visible; an interior value change is **uncovered**) |
 | NC-range-small | ParityFixture: the slider's value changed by an amount **sized per platform** (Y3): above that platform's read precision (V-2; iOS: at least 1 %) and below one pixel of thumb travel in that capture profile, pixel identity of the thumb verified per profile | range on every platform where such an amount exists; where none exists (the precision is coarser than a pixel of travel), sub-precision changes are reported **uncovered** for that platform |
 | NC-role-alias | ParityFixture: a `Switch` replaced by a `CheckBox` with the same id and state | role where F2 distinguishes them; on iOS (and Mac Catalyst, if aliased there) **pixels only**, stated (T2) |
 | NC-role | ParityFixture: a `Button` replaced by a `Label` with the same id and text | role, on every platform (each distinguishes them) |
@@ -839,7 +856,7 @@ control shape (T1), so a failure names one cause; **its full gate run must exit 
 | NC-nav-tab | WeatherTwentyOne: the Favorites tab shows the Settings page | navigation (pages) |
 | NC-nav-back | ParityFixture: the pushed page with `NavigationPage.HasBackButton = false` | navigation (back) |
 | NC-nav-pop | ParityFixture: the second level's back goes to the root (`PopToRootAsync`) | navigation (pages after `Back`) |
-| NC-nav-modal | ParityFixture: the stack's page pushed modally instead | navigation (modal) |
+| NC-nav-modal | ParityFixture: the stack's page pushed modally instead | navigation (modal where observed; on Windows and Android, where modal depth has no trace, title, back and tab, rev 2.8) |
 | NC-pixels L1–L4 | §4's ladder | pixels, each branch |
 | NC-input-style | ParityFixture: the entry's border colour changed (Δ 32), checkpoint with the entry focused and the caret strip masked | pixels (PX4.3 keeps the border compared) |
 | NC-chrome-win | Windows: the navigation bar's background colour changed | pixels (PX1's client area includes chrome) |
