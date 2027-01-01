@@ -462,16 +462,25 @@ internal sealed class DirectViewHost : Grid
 /// peer were collected before that commit, its native would still be alive (its release queued for a later turn) and
 /// MAUI's safe-area walk from the view (<c>UIView.Superview</c>) couldn't marshal it: the exception lands in AppKit's
 /// commit observer on Mac Catalyst, which spins (CI: CollectionView_Nested_InnerListsLeaveTheOuterRows [direct]).
+/// The removed views themselves are held too: MAUI's items controllers reach their view through a weak reference, and a
+/// removed inner list collected before that commit threw from its controller's layout
+/// (<c>StructuredItemsViewController2.ViewWillLayoutSubviews</c> reads <c>ItemsView.Header</c>; flake ledger, round 3).
 /// </summary>
 internal static class ReleasedPeers
 {
-    private static List<Foundation.NSObject>? s_held;
+    private static List<object>? s_held;
 
     public static void Hold(IView view)
     {
         if (view.Handler?.PlatformView is not UIKit.UIView native) return;
         var first = s_held is null;
         (s_held ??= []).Add(native);
+        if (!ReleasedPeersSeams.NoViewHold)
+        {
+            s_held.Add(view);
+            if (view is IVisualTreeElement tree)
+                foreach (var descendant in tree.GetVisualTreeDescendants()) s_held.Add(descendant);
+        }
         try
         {
             if (native.Superview is { } host) s_held.Add(host);
@@ -485,6 +494,12 @@ internal static class ReleasedPeers
         CoreFoundation.DispatchQueue.MainQueue.DispatchAsync(static () =>
             CoreFoundation.DispatchQueue.MainQueue.DispatchAsync(static () => s_held = null));
     }
+}
+
+/// <summary>Test seam: the mutant of the released views' hold (the nested-list NRE's control).</summary>
+internal static class ReleasedPeersSeams
+{
+    internal static bool NoViewHold { get; set; }
 }
 #endif
 
