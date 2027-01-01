@@ -326,6 +326,25 @@ public class EffectTests
     }
 
     [Fact]
+    public void ARender_LeavesTheRenderScopeItFound()
+    {
+        // Upstream sync 2 (#1871): BeginRender records the scope a component renders under in the core's
+        // thread-static ContextScope.Current, which WinUI's built-in strings read. A MAUI render entered
+        // from inside another render must hand the outer one its scope back.
+        var outer = new ContextScope();
+        ContextScope.Current = outer;
+        try
+        {
+            new TestHost().Render(Component<EffectParent, EffectProps>(new(1, new Probe(), () => true)));
+            Assert.Same(outer, ContextScope.Current);
+        }
+        finally
+        {
+            ContextScope.Current = null;
+        }
+    }
+
+    [Fact]
     public void Effects_RunAfterCommit_ChildrenFirst_AndReRunOnlyWhenDependenciesChange()
     {
         var probe = new Probe();

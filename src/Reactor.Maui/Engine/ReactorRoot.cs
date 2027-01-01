@@ -860,6 +860,9 @@ public sealed partial class ReactorRoot
         var pushed = PushProviders(node);
         var outer = _owner.Rendering;
         _owner.Rendering = node;
+        // The core's thread-static render scope, which BeginRender sets: restored, so a render entered from
+        // another one (another root, or another renderer) doesn't leave this root's scope behind.
+        var outerScope = ContextScope.Current;
         try
         {
             var host = new KernelHost();
@@ -874,6 +877,7 @@ public sealed partial class ReactorRoot
         finally
         {
             _owner.Rendering = outer;
+            ContextScope.Current = outerScope;
             if (pushed > 0) _contextScope.Pop(pushed);
         }
 
@@ -960,6 +964,7 @@ public sealed partial class ReactorRoot
         // right after the render, so a change raised while the children render and mount isn't missed, and
         // what a render acquired is released even when the render is discarded. The component's own effects
         // still run after the commit (RunEffects).
+        public readonly void BeginAttempt() { }
         public readonly void FlushEffects(RenderContext context) => context.FlushRenderEffects();
         public readonly bool UnderBoundary => true;
         public readonly bool IsPropagating(Exception error) => false;
