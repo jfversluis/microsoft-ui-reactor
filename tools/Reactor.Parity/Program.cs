@@ -33,7 +33,9 @@ switch (mode)
         return ControlsMode.Run(rest);
     case "patch-check":
         return PatchCheckMode.Run(rest);
-    case "report" or "doctor":
+    case "report":
+        return ReportMode.Run(rest);
+    case "doctor":
         Console.Error.WriteLine($"'{mode}' is not built yet (spec 909 5-1).");
         return 2;
     default:

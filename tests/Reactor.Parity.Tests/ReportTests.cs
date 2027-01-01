@@ -75,3 +75,52 @@ public class ControlVerdictTests
         Assert.Equal(ControlOutcome.Caught, ControlVerdict.Judge(R([Cp(Oracle.Text, true, px)]), Oracle.Pixels).Outcome);
     }
 }
+
+public class ReportMergeTests
+{
+    static CheckpointReport Cp(string app, string platform, string flow, string cp, bool passed) =>
+        new(app, platform, flow, cp, [new OracleRow(Oracle.Text, passed, passed ? [] : [new Difference(Oracle.Text, "x", "Text", "a", "b", "value")])],
+            new PixelEvidence($"{flow}/original/{cp}.png", $"{flow}/port/{cp}.png", $"{flow}/{cp}.diff.png", new DiffResult(false, 0, 1, 0, 0, 0), new Thresholds(0, 1, 1, 1), new PixelVerdict(true, false, false, false, false)));
+
+    static Report Leg(string app, string platform, params CheckpointReport[] cps) =>
+        new(new ReportHeader("c", null, DateTimeOffset.UnixEpoch, "p", null, new Dictionary<string, string>(), new Dictionary<string, string> { ["notes"] = "" }),
+            [new MatrixCell(app, platform, cps.All(c => c.Passed) ? CellStatus.Passed : CellStatus.Failed)], [], cps, [], []);
+
+    [Fact] // images rebased onto the merged report; one matrix cell per app × platform, failed if any leg failed
+    public void MergeRebasesImagesAndKeepsEveryLeg()
+    {
+        var root = global::System.IO.Path.GetFullPath("merge-out");
+        var a = new ReportMerge.Leg(Leg("calc", "Windows", Cp("calc", "Windows", "f", "one", true)), global::System.IO.Path.Combine(root, "..", "legs", "calc-windows"));
+        var b = new ReportMerge.Leg(Leg("calc", "Android", Cp("calc", "Android", "f", "one", false)), global::System.IO.Path.Combine(root, "..", "legs", "calc-android"));
+        var m = ReportMerge.Merge([a, b], root, "sha", "1");
+        Assert.Equal(2, m.Checkpoints.Count);
+        Assert.Equal("../legs/calc-windows/f/original/one.png", m.Checkpoints[0].Pixels!.Original);
+        Assert.Equal([CellStatus.Failed, CellStatus.Passed], m.Matrix.OrderBy(c => c.Platform).Select(c => c.Status));
+    }
+
+    [Fact] // gate mode: a missing checkpoint, a duplicate and an unexpected one each fail it; the exact set passes.
+           // Mutants: expected keys ignored; duplicates allowed.
+    public void TheGateWantsExactlyTheExpectedCheckpoints()
+    {
+        CheckpointKey K(string cp) => new("calc", "Windows", "f", cp);
+        var ok = Leg("calc", "Windows", Cp("calc", "Windows", "f", "one", true), Cp("calc", "Windows", "f", "two", true));
+        Assert.True(ReportMerge.Gate(ok, [K("one"), K("two")], new HashSet<CheckpointKey>(), 0).Passed);
+        Assert.Contains(ReportMerge.Gate(ok, [K("one"), K("two"), K("three")], new HashSet<CheckpointKey>(), 0).Problems, p => p.StartsWith("missing: ", StringComparison.Ordinal));
+        var dup = Leg("calc", "Windows", Cp("calc", "Windows", "f", "one", true), Cp("calc", "Windows", "f", "one", true));
+        Assert.False(ReportMerge.Gate(dup, [K("one")], new HashSet<CheckpointKey>(), 0).Passed);
+        Assert.False(ReportMerge.Gate(ok, [K("one")], new HashSet<CheckpointKey>(), 0).Passed);
+        Assert.False(ReportMerge.Gate(ok, [K("one"), K("two")], new HashSet<CheckpointKey>(), 1).Passed); // the exit code disagrees
+    }
+
+    [Fact] // expected checkpoints come from the flows, per idiom, diagnostic flows excluded
+    public void ExpectedCheckpointsComeFromTheFlows()
+    {
+        var flows = new[]
+        {
+            new DiscoveredFlow("a", false, f => f.Launch().On(Idiom.Phone, p => p.Checkpoint("phone")).On(Idiom.Desktop, d => d.Checkpoint("desk")).Build()),
+            new DiscoveredFlow("diag", true, f => f.Launch().Checkpoint("x").Build()),
+        };
+        Assert.Equal(["a/desk"], ReportMerge.Expected("app", PlatformKind.Windows, flows).Select(k => $"{k.Flow}/{k.Checkpoint}"));
+        Assert.Equal(["a/phone"], ReportMerge.Expected("app", PlatformKind.Android, flows).Select(k => $"{k.Flow}/{k.Checkpoint}"));
+    }
+}

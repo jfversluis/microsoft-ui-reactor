@@ -19,6 +19,8 @@ public static class RunMode
         Sessions.Target T(string app) => new(server, app, bundle, a.Optional("udid"), a.Optional("wdaurl"),
             a.Optional("wdaport") is { } p ? int.Parse(p) : null, int.Parse(a.Get("systemport", "8221")));
         var originalApp = a.Get("original");
+        // ParityFixture against another of its variants is a renderer comparison, not PC5: named apart in the report
+        var appName = a.Optional("app-name") ?? (a.Optional("original-variant") is { } ov0 && a.Optional("port-variant") is { } pv0 && ov0 != pv0 ? $"fixture-{pv0}" : "fixture");
         var portApp = a.Get("port", originalApp);
         IReadOnlyDictionary<string, string> originalEnv = a.Optional("original-variant") is { } ov ? new Dictionary<string, string> { ["PARITY_VARIANT"] = ov } : new Dictionary<string, string>();
         IReadOnlyDictionary<string, string> portEnv = a.Optional("port-variant") is { } pv ? new Dictionary<string, string> { ["PARITY_VARIANT"] = pv } : new Dictionary<string, string>();
@@ -105,7 +107,7 @@ public static class RunMode
                     DiffImage.Render(oi, pi, thresholds.Tol).SavePng(diffPath);
                     px = new(Path.GetRelativePath(outRoot, oc.Screenshot), Path.GetRelativePath(outRoot, pc.Screenshot), Path.GetRelativePath(outRoot, diffPath), diff, thresholds, PixelDiff.Judge(diff, thresholds));
                 }
-                var cp = new CheckpointReport(a.Get("app-name", "fixture"), platform.ToString(), name, oc.Observation.Checkpoint, oracles, px);
+                var cp = new CheckpointReport(appName, platform.ToString(), name, oc.Observation.Checkpoint, oracles, px);
                 failed |= !cp.Passed;
                 checkpoints.Add(cp);
             }
@@ -118,7 +120,7 @@ public static class RunMode
             new(Environment.GetEnvironmentVariable("GITHUB_SHA") ?? "local", Environment.GetEnvironmentVariable("GITHUB_RUN_ID"), DateTimeOffset.UtcNow,
                 "uncalibrated", null, new Dictionary<string, string> { ["original"] = $"{originalApp} {string.Join(",", originalEnv.Values)}", ["port"] = $"{portApp} {string.Join(",", portEnv.Values)}" },
                 new Dictionary<string, string> { ["platform"] = platform.ToString(), ["notes"] = string.Join(" | ", notes), ["statusBar"] = statusBar ? string.Join(" | ", notesPrefix) : "not normalized (--no-status-bar)" }),
-            [new(a.Get("app-name", "fixture"), platform.ToString(), failed ? CellStatus.Failed : CellStatus.Passed)],
+            [new(appName, platform.ToString(), failed ? CellStatus.Failed : CellStatus.Passed)],
             coverage.GroupBy(c => (c.Platform, c.Subject, c.Kind))
                 .Select(g => new CoverageEntry(g.Key.Platform, g.Key.Subject, g.Key.Kind, $"{g.Count()} checkpoint(s), e.g. {g.First().Detail}"))
                 .OrderBy(c => c.Subject, StringComparer.Ordinal).ToList(), checkpoints, [], []);

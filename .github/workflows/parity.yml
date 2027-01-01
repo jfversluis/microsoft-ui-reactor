@@ -335,3 +335,48 @@ jobs:
         with:
           name: ${{ matrix.app }}-windows
           path: out/
+
+  # §11: the legs' reports merged into one (images rebased); with [gate], checked against every app × platform × flow ×
+  # checkpoint the flows declare (§9 item 3). Runs after whichever legs this push triggered.
+  report:
+    name: Merged report
+    needs: [fixture-windows, fixture-android, app-android, apple-runs, app-windows]
+    if: always() && (contains(needs.*.result, 'success') || contains(needs.*.result, 'failure'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/download-artifact@v4
+        with:
+          path: legs
+      - name: Merge (and gate)
+        shell: bash
+        run: |
+          dotnet build tools/Reactor.Parity/Reactor.Parity.csproj -c Release -nologo -v:q
+          H=tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll
+          rm -rf legs/parity-headless
+          if [ "${{ contains(github.event.head_commit.message, '[gate]') }}" = true ]; then
+            for a in calculator weathertwentyone; do dotnet build parity/apps/$a/flows/Flows.csproj -c Release -nologo -v:q; done
+            dotnet build parity/fixture/flows/FixtureFlows.csproj -c Release -nologo -v:q
+            fx=$(ls parity/fixture/flows/bin/Release/net11.0/FixtureFlows.dll)
+            expect=""
+            for p in ios android maccatalyst windows; do
+              expect="$expect,fixture:$p:$fx"
+              for a in calculator weathertwentyone; do expect="$expect,$a:$p:$(ls parity/apps/$a/flows/bin/Release/net11.0/Flows.dll)"; done
+            done
+            worst=$(grep -rhoE 'exit -?[0-9]+' legs --include=summary.txt | awk '{print ($2<0?-$2:$2)}' | sort -n | tail -1)
+            dotnet $H report --in legs --out merged --gate --expect "${expect#,}" --exit "${worst:-0}" || echo "::error::the gate failed"
+          else
+            dotnet $H report --in legs --out merged || echo "::warning::some merged checkpoints failed"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parity-report
+          path: |
+            merged/
+            legs/**/*.png
+            legs/**/report.*
