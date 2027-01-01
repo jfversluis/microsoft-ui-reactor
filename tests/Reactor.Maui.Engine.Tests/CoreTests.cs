@@ -267,8 +267,64 @@ public sealed class ConditionalHook : Component<HookOrderProps>
     }
 }
 
+public sealed class ObservedValue : global::System.ComponentModel.INotifyPropertyChanged
+{
+    private int _value;
+
+    public int Value
+    {
+        get => _value;
+        set
+        {
+            _value = value;
+            PropertyChanged?.Invoke(this, new(nameof(Value)));
+        }
+    }
+
+    public event global::System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+}
+
+public sealed record ObservedProps(ObservedValue Source, Probe Probe);
+
+public sealed class ObservingParent : Component<ObservedProps>
+{
+    public override Element Render()
+    {
+        var source = UseObservable(Props.Source);
+        Props.Probe.CountRender("parent");
+        return new BoxElement(new TextElement($"value {source.Value}"), Component<ChangingChild, ObservedProps>(Props));
+    }
+}
+
+public sealed class ChangingChild : Component<ObservedProps>
+{
+    public override Element Render()
+    {
+        // Its effect runs after the commit, before its parent's (deepest first): a change the parent's
+        // subscription must see.
+        UseEffect(() => Props.Source.Value = 1, Array.Empty<object>());
+        return new TextElement("child");
+    }
+}
+
 public class EffectTests
 {
+    [Fact]
+    public void ABuiltInSubscription_IsInPlaceBeforeTheChildrenMount_AndSeesTheirChanges()
+    {
+        // Upstream sync 2 (issue #1918, WinUI's rule): UseObservable subscribes right after the render
+        // (UseRenderEffect), not after the commit, so a child's effect, which runs before its parent's
+        // here, reaches it. After the commit the parent would subscribe too late and show "value 0".
+        var probe = new Probe();
+        var source = new ObservedValue();
+        var host = new TestHost().Render(Component<ObservingParent, ObservedProps>(new(source, probe)));
+        host.Scheduler.Drain();
+
+        Assert.Equal(1, source.Value);
+        Assert.Equal("value 1", host.RootView!.Children[0].Text);
+        Assert.Equal(2, probe.Renders["parent"]);
+    }
+
     [Fact]
     public void Effects_RunAfterCommit_ChildrenFirst_AndReRunOnlyWhenDependenciesChange()
     {

@@ -956,7 +956,11 @@ public sealed partial class ReactorRoot
             return rendered;
         }
 
-        public readonly void FlushEffects(RenderContext context) { }
+        // Upstream sync 2 (issue #1918, WinUI's rule): the built-in hooks' UseRenderEffect subscriptions run
+        // right after the render, so a change raised while the children render and mount isn't missed, and
+        // what a render acquired is released even when the render is discarded. The component's own effects
+        // still run after the commit (RunEffects).
+        public readonly void FlushEffects(RenderContext context) => context.FlushRenderEffects();
         public readonly bool UnderBoundary => true;
         public readonly bool IsPropagating(Exception error) => false;
         public readonly void OnRethrow(Exception error) { }
