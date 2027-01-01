@@ -35,6 +35,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                     case EndFocusStep e: Find(e.NeutralId).Click(); break;
                     case BackStep when p is PlatformKind.Android or PlatformKind.Ios: d.Navigate().Back(); break;
                     case TabStep t: TabItem(t.Title).Click(); break;
+                    case FlyoutStep fl: FlyoutItem(fl).Click(); break;
                     case BackStep when p is PlatformKind.Windows: Find("NavigationViewBackButton").Click(); break;
                     // UIKit's navigation-bar back button has the identifier BackButton; Mac2 has no W3C back.
                     case BackStep when p is PlatformKind.MacCatalyst: Find("BackButton").Click(); break;
@@ -65,6 +66,13 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
 
     readonly Stopwatch _clock = Stopwatch.StartNew();
     TimeSpan Elapsed() => _clock.Elapsed;
+
+    IWebElement FlyoutItem(FlyoutStep fl)
+    {
+        if (fl.Id is not null && d.FindElements(Sessions.ById(p, fl.Id)) is { Count: 1 } byId) return byId[0];
+        if (p == PlatformKind.Windows && d.FindElements(Sessions.ById(p, "navItem")) is var items && items.Count > fl.Index) return items[fl.Index];
+        throw new NoSuchElementException($"no flyout item {fl.Index}{(fl.Id is null ? "" : $" ('{fl.Id}')")} on {p}");
+    }
 
     IWebElement TabItem(string title)
     {

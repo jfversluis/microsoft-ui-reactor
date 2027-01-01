@@ -10,7 +10,9 @@ public static class WeatherFlows
 {
     static FlowBuilder Go(FlowBuilder f, string tab) => f
         .On(Idiom.Phone, p => p.Tab(char.ToUpperInvariant(tab[0]) + tab[1..]))
-        .On(Idiom.Desktop, d => tab == "settings" ? d.Tap("w21_settings_footer") : d.Tap($"w21_fly_{tab}"));
+        .On(Idiom.Desktop, d => tab == "settings" ? d.Tap("w21_settings_footer") : d.Flyout(Array.IndexOf(FlyoutOrder, tab), $"w21_fly_{tab}"));
+
+    static readonly string[] FlyoutOrder = ["home", "favorites", "map"];
 
     [Flow("home")]
     public static void Home(FlowBuilder f) => f

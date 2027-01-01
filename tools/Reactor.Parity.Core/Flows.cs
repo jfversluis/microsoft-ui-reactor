@@ -46,6 +46,9 @@ public sealed record BackStep : Step;
 /// <summary>A tap on the platform's own tab or Shell-tab item by its title: chrome, like Back, where MAUI doesn't carry
 /// the Tab's AutomationId onto the native item (Android's bottom navigation, 5-1 run 53176329519).</summary>
 public sealed record TabStep(string Title) : Step;
+/// <summary>A Shell flyout item: its template's id where the platform carries it, else the platform's own n-th flyout item
+/// (Windows' NavigationViewItems expose neither the template's content nor the item's title, 5-1 run 53185450139).</summary>
+public sealed record FlyoutStep(int Index, string? Id) : Step;
 public sealed record EndFocusStep(string NeutralId) : Step;
 public sealed record SetThemeStep(Theme Theme) : Step;
 public sealed record RotateStep(Orientation Orientation) : Step;
@@ -80,6 +83,7 @@ public sealed class FlowBuilder
     public FlowBuilder Swipe(string id, SwipeDirection direction) => Add(new SwipeStep(Id(id), direction));
     public FlowBuilder ScrollTo(string containerId, string itemId) => Add(new ScrollToStep(Id(containerId), Id(itemId)));
     public FlowBuilder Back() => Add(new BackStep());
+    public FlowBuilder Flyout(int index, string? id = null) => Add(new FlyoutStep(index, id is null ? null : Id(id)));
     public FlowBuilder Tab(string title) => title.Contains('\'') ? throw new ArgumentException("a tab title with a quote", nameof(title)) : Add(new TabStep(title));
     public FlowBuilder EndFocus(string neutralId) => Add(new EndFocusStep(Id(neutralId)));
     public FlowBuilder SetTheme(Theme theme) => Add(new SetThemeStep(theme));
