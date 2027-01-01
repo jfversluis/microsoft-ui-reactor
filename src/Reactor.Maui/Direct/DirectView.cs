@@ -91,7 +91,8 @@ public abstract class DirectView : IView, IVisualTreeElement, IToolTipElement
     /// </summary>
     internal static Action<DirectView, object?>? HandlerChangedHook { get; set; }
 
-    public string AutomationId { get; internal set; } = "";
+    // Null unless declared, as MAUI's views (PR #39 L1: an empty one is an empty accessibilityIdentifier on Apple).
+    public string AutomationId { get; internal set; } = null!;
     public LayoutAlignment HorizontalLayoutAlignment { get; private set; } = LayoutAlignment.Fill;
     public LayoutAlignment VerticalLayoutAlignment { get; private set; } = LayoutAlignment.Fill;
     public Thickness Margin { get; private set; }
