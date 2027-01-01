@@ -74,8 +74,10 @@ foreach (var line in commands.GetConsumingEnumerable())
     }
     try
     {
-        state.Write(0, id);
+        // Press time and release cleared before the id changes: the app never reads the previous gesture's times as this one's.
+        state.Write(8, 0L);
         state.Write(16, 0L);
+        state.Write(0, id);
         Frame(frames[0], InjectedInputPointerOptions.PointerDown | Contact | InjectedInputPointerOptions.New);
         times[0] = Stopwatch.GetTimestamp();
         state.Write(8, times[0]);
