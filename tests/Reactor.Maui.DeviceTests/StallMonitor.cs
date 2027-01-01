@@ -1,0 +1,110 @@
+using System.Diagnostics;
+
+namespace Reactor.Maui.DeviceTests;
+
+/// <summary>
+/// The runner's stall witness: while a fixture runs, a background thread posts a no-op to the main thread and measures
+/// how long each one waits (the UI thread's latency), a second thread measures how late its own 10 ms sleeps wake (the
+/// whole process or the machine stalling), and both note the garbage collector's pause time and collections around
+/// each sample. A fixture's line names its longest main-thread wait and what the process was doing meanwhile, so a
+/// failure can be read against a stall, and a stall against its cause.
+/// </summary>
+internal sealed class StallMonitor : IDisposable
+{
+    private readonly Thread _ui;
+    private readonly Thread _ticker;
+    private volatile bool _stop;
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly Lock _gate = new();
+    private Stall _worstUi;
+    private Stall _worstTick;
+    private readonly long _pauseAtStart = (long)GC.GetTotalPauseDuration().TotalMilliseconds;
+    private readonly int[] _countsAtStart = [GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2)];
+    private readonly long _heapAtStart = GC.GetTotalMemory(false);
+    private int _uiStalls;
+
+    /// <summary>A wait of at least this long counts as a stall.</summary>
+    internal const int StallMs = 200;
+
+    /// <summary>One wait: when it began (ms into the fixture), how long, and the GC's pause time and collections within it.</summary>
+    internal readonly record struct Stall(double AtMs, double Ms, double GcPauseMs, int Gen0, int Gen1, int Gen2);
+
+    public StallMonitor()
+    {
+        _ui = new Thread(ProbeUi) { IsBackground = true, Name = "stall monitor (UI)", Priority = ThreadPriority.AboveNormal };
+        _ticker = new Thread(ProbeTicks) { IsBackground = true, Name = "stall monitor (ticks)", Priority = ThreadPriority.AboveNormal };
+        _ui.Start();
+        _ticker.Start();
+    }
+
+    private static (double Pause, int G0, int G1, int G2) Gc() =>
+        (GC.GetTotalPauseDuration().TotalMilliseconds, GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2));
+
+    private Stall Measure(double at, double ms, (double Pause, int G0, int G1, int G2) before)
+    {
+        var after = Gc();
+        return new Stall(at, ms, after.Pause - before.Pause, after.G0 - before.G0, after.G1 - before.G1, after.G2 - before.G2);
+    }
+
+    private void ProbeUi()
+    {
+        while (!_stop)
+        {
+            var done = new ManualResetEventSlim();
+            var before = Gc();
+            var at = _clock.Elapsed.TotalMilliseconds;
+            Microsoft.Maui.ApplicationModel.MainThread.BeginInvokeOnMainThread(done.Set);
+            // Bounded: a main thread that never answers is the supervisor's hang, not this witness's.
+            done.Wait(30_000);
+            var ms = _clock.Elapsed.TotalMilliseconds - at;
+            var stall = Measure(at, ms, before);
+            lock (_gate)
+            {
+                if (ms >= StallMs) _uiStalls++;
+                if (ms > _worstUi.Ms) _worstUi = stall;
+            }
+            Thread.Sleep(16);
+        }
+    }
+
+    private void ProbeTicks()
+    {
+        while (!_stop)
+        {
+            var before = Gc();
+            var at = _clock.Elapsed.TotalMilliseconds;
+            Thread.Sleep(10);
+            var late = _clock.Elapsed.TotalMilliseconds - at - 10;
+            var stall = Measure(at, late, before);
+            lock (_gate)
+            {
+                if (late > _worstTick.Ms) _worstTick = stall;
+            }
+        }
+    }
+
+    /// <summary>The fixture's line, or null when its main thread never waited <see cref="StallMs"/> or longer.</summary>
+    public string? Summary(bool always = false)
+    {
+        Stall ui, tick;
+        int stalls;
+        lock (_gate)
+        {
+            (ui, tick, stalls) = (_worstUi, _worstTick, _uiStalls);
+        }
+        if (!always && ui.Ms < StallMs && tick.Ms < StallMs) return null;
+        var pause = GC.GetTotalPauseDuration().TotalMilliseconds - _pauseAtStart;
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        var main = string.Create(culture, $"main thread's longest wait {ui.Ms:0} ms at {ui.AtMs / 1000:0.0} s (GC pause {ui.GcPauseMs:0} ms, collections {ui.Gen0}/{ui.Gen1}/{ui.Gen2}), waits of {StallMs} ms or more {stalls}");
+        var background = string.Create(culture, $"a background thread's latest wake {tick.Ms:0} ms late at {tick.AtMs / 1000:0.0} s (GC pause {tick.GcPauseMs:0} ms)");
+        var gc = string.Create(culture, $"the fixture's GC pause {pause:0} ms, collections {GC.CollectionCount(0) - _countsAtStart[0]}/{GC.CollectionCount(1) - _countsAtStart[1]}/{GC.CollectionCount(2) - _countsAtStart[2]}, heap {_heapAtStart / 1048576.0:0} → {GC.GetTotalMemory(false) / 1048576.0:0} MB");
+        return $"{main}; {background}; {gc}";
+    }
+
+    public void Dispose()
+    {
+        _stop = true;
+        _ui.Join(1000);
+        _ticker.Join(1000);
+    }
+}

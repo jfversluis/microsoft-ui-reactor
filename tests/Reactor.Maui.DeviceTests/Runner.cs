@@ -207,6 +207,8 @@ public static class Runner
             Console.WriteLine($"REACTOR-FIXTURE-START {i + 1} {fixture.TimeoutSeconds} {fixture.Name}");
             var context = new FixtureContext(window);
             var clock = Stopwatch.StartNew();
+            var stalls = new StallMonitor();
+            string? stallWitness = null;
             string? failure = null;
             string? skipped = null;
             try
@@ -231,6 +233,9 @@ public static class Runner
             }
             finally
             {
+                // The fixture's own time only: the teardown's waits are the runner's.
+                stalls.Dispose();
+                stallWitness = stalls.Summary(always: failure is not null);
                 // A dialog left on screen would hold back every later fixture's dialogs: close it first.
                 if (NativeDialogs.Count(window) > 0 && !await NativeDialogs.CloseAll(window))
                     failure ??= $"teardown: a native dialog could not be closed: {NativeDialogs.Describe(window)}";
@@ -303,6 +308,7 @@ public static class Runner
                 Emit($"not ok {i + 1} - {fixture.Name}");
                 foreach (var line in failure.Split('\n')) Emit("#   " + line.TrimEnd());
             }
+            if (stallWitness is not null) Emit($"# stall witness, {fixture.Name}: {stallWitness}");
         }
 
         if (fixtures.Count == 0)
@@ -319,6 +325,7 @@ public static class Runner
         if (WinNative.RestoreClientAreaAnimation() is { } motion) Emit($"# teardown: animation effects restored to {motion}");
         WinNative.RestoreAppsUseLightTheme();
 #endif
+        Emit(FormattableString.Invariant($"# the run's GC: pause {GC.GetTotalPauseDuration().TotalMilliseconds:0} ms, collections {GC.CollectionCount(0)}/{GC.CollectionCount(1)}/{GC.CollectionCount(2)}, heap {GC.GetTotalMemory(false) / 1048576.0:0} MB, committed {GC.GetGCMemoryInfo().TotalCommittedBytes / 1048576.0:0} MB, server {System.Runtime.GCSettings.IsServerGC}, latency {System.Runtime.GCSettings.LatencyMode}"));
         Emit($"# passed {fixtures.Count - (from - 1) - failures - skips}, skipped {skips}, failed {failures}");
         Emit($"{DoneMarker} exit={(failures == 0 ? 0 : 1)}");
         try
