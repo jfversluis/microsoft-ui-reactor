@@ -9,7 +9,7 @@ namespace Microsoft.UI.Reactor.Parity;
 /// controls.json; exits 0 only when every mutant is caught.</summary>
 public static class ControlsMode
 {
-    sealed record MutantSpec(string Name, string Oracle, string? Mutant, string? Flow, string? Change, Dictionary<string, string>? Aliased);
+    sealed record MutantSpec(string Name, string Oracle, string? Mutant, string? Flow, string? Change, Dictionary<string, string>? Aliased, List<string>? Platforms);
 
     static readonly string[] Own = ["mutants", "mutant-apps", "out", "only"];
 
@@ -21,7 +21,9 @@ public static class ControlsMode
         var only = a.Optional("only")?.Split(',').ToHashSet(StringComparer.OrdinalIgnoreCase);
         var results = new List<object>();
         var allCaught = true;
-        foreach (var m in mutants.Where(m => only is null || only.Contains(m.Name)))
+        // a platform-scoped mutant (NC-chrome-win, NC-offset-win) runs only where it applies (§5.3)
+        foreach (var m in mutants.Where(m => (only is null || only.Contains(m.Name))
+            && (m.Platforms is null || m.Platforms.Any(p => string.Equals(p, platform.ToString(), StringComparison.OrdinalIgnoreCase)))))
         {
             var oracleName = m.Aliased?.FirstOrDefault(kv => string.Equals(kv.Key, platform.ToString(), StringComparison.OrdinalIgnoreCase)).Value ?? m.Oracle;
             var oracle = Enum.Parse<Oracle>(oracleName, ignoreCase: true);

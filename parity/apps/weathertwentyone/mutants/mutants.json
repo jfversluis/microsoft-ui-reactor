@@ -1,0 +1,38 @@
+[
+  {
+    "name": "NC-selected-radio",
+    "patch": "nc-selected-radio.patch",
+    "oracle": "state",
+    "flow": "settings",
+    "change": "the Light theme radio button checked at launch instead of the default one (F7 on the radio role)"
+  },
+  {
+    "name": "NC-selected-tab",
+    "patch": "nc-selected-tab.patch",
+    "oracle": "navigation",
+    "flow": "home",
+    "change": "the Favorites tab (phone) / flyout item (desktop) selected at launch"
+  },
+  {
+    "name": "NC-nav-tab",
+    "patch": "nc-nav-tab.patch",
+    "oracle": "navigation",
+    "flow": "favorites",
+    "change": "the Favorites tab and flyout item show the Settings page"
+  },
+  {
+    "name": "NC-item-missing",
+    "patch": "nc-item-missing.patch",
+    "oracle": "text",
+    "flow": "favorites",
+    "change": "the first favourite shown left out of the list (a keyed item's missing id, PI5)"
+  },
+  {
+    "name": "NC-chrome-win",
+    "patch": "nc-chrome-win.patch",
+    "oracle": "pixels",
+    "flow": "home",
+    "platforms": ["windows"],
+    "change": "the Shell flyout pane's background colour changed (PX1's client area includes the chrome)"
+  }
+]

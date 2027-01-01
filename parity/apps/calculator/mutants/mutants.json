@@ -22,5 +22,15 @@
     "patch": "nc-missing-page-id.patch",
     "oracle": "navigation",
     "change": "calc_page's AutomationId removed (a page id: compared by the navigation oracle's pages field, rev 2.6 PI1a)"
+  },
+  {
+    "name": "NC-offset-win",
+    "patch": "nc-offset-win.patch",
+    "oracle": "pixels",
+    "flow": "arithmetic",
+    "platforms": [
+      "windows"
+    ],
+    "change": "the whole content offset 2 px down (TranslationY); PX1's client-area origin is the window's, so pixels must catch it (V-9)"
   }
 ]

@@ -5,7 +5,14 @@ set -euo pipefail
 app=$1; sub=$2; proj=$3; tfm=$4; out=$5
 mkdir -p "$out"
 # tr: Windows' Python prints CRLF, and a trailing CR ends up in the patch file name.
-python3 -c "import json,sys; [print(m['name'], m['patch']) for m in json.load(open(sys.argv[1]))]" "$app/mutants/mutants.json" | tr -d '\r' |
+# a mutant scoped to platforms ("platforms": [...]) is built only for a TFM of one of them
+python3 -c "
+import json,sys
+t=sys.argv[2]
+for m in json.load(open(sys.argv[1])):
+    ps=m.get('platforms')
+    if ps is None or any(p.lower() in t for p in ps): print(m['name'], m['patch'])
+" "$app/mutants/mutants.json" "$tfm" | tr -d '\r' |
 while read -r name patch; do
   dir="$out/$name"; rm -rf "$dir"; mkdir -p "$dir"; cp -R "$sub" "$dir/src"
   git -C "$dir/src" apply --directory="$proj" "$(pwd)/$app/mutants/$patch" < /dev/null

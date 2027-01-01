@@ -1,0 +1,22 @@
+diff --git a/Pages/SettingsPage.xaml b/Pages/SettingsPage.xaml
+index 461b34f..cb1f9d0 100644
+--- a/Pages/SettingsPage.xaml
++++ b/Pages/SettingsPage.xaml
+@@ -106,7 +106,7 @@
+                                 <Setter Property="ControlTemplate" Value="{StaticResource ThemeRadioTemplate}"/>
+                             </Style>
+                         </StackLayout.Resources>
+-                        <RadioButton AutomationId="w21_theme_default" Value="{x:Static am:AppTheme.Unspecified}" IsChecked="True" CheckedChanged="RadioButton_CheckedChanged">
++                        <RadioButton AutomationId="w21_theme_default" Value="{x:Static am:AppTheme.Unspecified}" CheckedChanged="RadioButton_CheckedChanged">
+                             <RadioButton.Content>
+                                 <Grid RowDefinitions="*">
+                                     <Image VerticalOptions="Center" HorizontalOptions="Center" WidthRequest="50" HeightRequest="50" Margin="0,-8,0,0"><Image.Source><FontImageSource FontFamily="FontAwesome" Glyph="{x:Static local:IconFont.Mobile}" Color="{StaticResource MidGray}" Size="42"/></Image.Source></Image>
+@@ -122,7 +122,7 @@
+                                 </Grid>
+                             </RadioButton.Content>
+                         </RadioButton>
+-                        <RadioButton AutomationId="w21_theme_light" Value="{x:Static am:AppTheme.Light}" CheckedChanged="RadioButton_CheckedChanged">
++                        <RadioButton AutomationId="w21_theme_light" Value="{x:Static am:AppTheme.Light}" IsChecked="True" CheckedChanged="RadioButton_CheckedChanged">
+                             <RadioButton.Content>
+                                 <Grid RowDefinitions="*">
+                                     <Image VerticalOptions="Center" HorizontalOptions="Center" WidthRequest="50" HeightRequest="50" Margin="0,-8,0,0"><Image.Source><FontImageSource FontFamily="FontAwesome" Glyph="{x:Static local:IconFont.Lightbulb}" Color="White" Size="42"/></Image.Source></Image>

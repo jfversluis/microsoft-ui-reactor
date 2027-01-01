@@ -1,0 +1,13 @@
+diff --git a/AppShell.xaml b/AppShell.xaml
+index 5334957..d90ad29 100644
+--- a/AppShell.xaml
++++ b/AppShell.xaml
+@@ -2,7 +2,7 @@
+  xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+  xmlns:page="clr-namespace:WeatherTwentyOne.Pages"
+  x:Class="WeatherTwentyOne.AppShell" 
+-            FlyoutWidth="68" FlyoutBackgroundColor="{StaticResource Background_Mid}"
++            FlyoutWidth="68" FlyoutBackgroundColor="DarkRed"
+             FlyoutBehavior="{OnIdiom Phone=Disabled, Default=Locked}">
+ 
+             <Shell.FlyoutFooterTemplate>

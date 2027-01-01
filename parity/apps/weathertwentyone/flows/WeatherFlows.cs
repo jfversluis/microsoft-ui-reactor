@@ -14,20 +14,27 @@ public static class WeatherFlows
 
     static readonly string[] FlyoutOrder = ["home", "favorites", "map"];
 
+    // A checkpoint follows each navigation once a page shows (WaitForPage), before any page-specific wait, so a
+    // navigation mutant (NC-nav-tab, NC-selected-tab) reaches it and fails the navigation oracle instead of the flow.
     [Flow("home")]
     public static void Home(FlowBuilder f) => f
         .Launch()
+        .WaitForPage()
+        .Checkpoint("launched")
         .WaitFor("w21_current_temp")
         .Expect("w21_current_temp", Text("52℉"))
         .Checkpoint("home");
 
     [Flow("favorites")]
     public static void Favorites(FlowBuilder f) => Go(f.Launch().WaitFor("w21_current_temp"), "favorites")
+        .WaitForPage()
+        .Checkpoint("favorites")
         .WaitFor("w21_search")
-        .Checkpoint("favorites");
+        .Checkpoint("search");
 
     [Flow("settings")]
     public static void Settings(FlowBuilder f) => Go(f.Launch().WaitFor("w21_current_temp"), "settings")
+        .WaitForPage()
         .WaitFor("w21_units_metric")
         .Checkpoint("settings")
         .Tap("w21_units_metric")

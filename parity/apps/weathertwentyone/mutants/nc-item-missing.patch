@@ -1,0 +1,13 @@
+diff --git a/ViewModels/FavoritesViewModel.cs b/ViewModels/FavoritesViewModel.cs
+index 4893f2e..34c8013 100644
+--- a/ViewModels/FavoritesViewModel.cs
++++ b/ViewModels/FavoritesViewModel.cs
+@@ -35,7 +35,7 @@ public class FavoritesViewModel : INotifyPropertyChanged
+     private void UpdateFavorites(IEnumerable<Location> locations)
+     {
+         favorites = new ObservableCollection<Location>();
+-        for (int i = locations.Count() - 1; i >= 0; i--)
++        for (int i = locations.Count() - 2; i >= 0; i--)
+         {
+             favorites.Add(locations.ElementAt(i));
+         }

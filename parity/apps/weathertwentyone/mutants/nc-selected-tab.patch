@@ -1,0 +1,17 @@
+diff --git a/AppShell.xaml.cs b/AppShell.xaml.cs
+index 14ec637..2b28aeb 100644
+--- a/AppShell.xaml.cs
++++ b/AppShell.xaml.cs
+@@ -9,7 +9,12 @@ public partial class AppShell : Shell
+         InitializeComponent();
+ 
+         if (DeviceInfo.Idiom == DeviceIdiom.Phone)
++        {
+             CurrentItem = PhoneTabs;
++            PhoneTabs.CurrentItem = PhoneTabs.Items[1];
++        }
++        else
++            CurrentItem = Items[1];
+     }
+ 
+     async void TapGestureRecognizer_Tapped(object sender, EventArgs e)

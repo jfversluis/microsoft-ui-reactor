@@ -27,15 +27,16 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                 switch (step)
                 {
                     case LaunchStep: break; // the session launched the app (PF6)
-                    case TapStep t: Find(t.Id).Click(); break;
+                    case TapStep t: _pagesBefore = Pages(); Find(t.Id).Click(); break;
+                    case WaitForPageStep: notes.AddRange(WaitForPage()); break;
                     case TypeStep t: Find(t.Id).SendKeys(t.Text); break;
                     case ClearStep c: Find(c.Id).Clear(); break;
                     case WaitForStep w: Find(w.Id, 30); break;
                     case EndFocusStep when p == PlatformKind.MacCatalyst: Sessions.MacKey(d, Sessions.MacEscape); Thread.Sleep(300); break;
                     case EndFocusStep e: Find(e.NeutralId).Click(); break;
                     case BackStep when p is PlatformKind.Android or PlatformKind.Ios: d.Navigate().Back(); break;
-                    case TabStep t: TabItem(t.Title).Click(); break;
-                    case FlyoutStep fl: FlyoutItem(fl).Click(); break;
+                    case TabStep t: _pagesBefore = Pages(); TabItem(t.Title).Click(); break;
+                    case FlyoutStep fl: _pagesBefore = Pages(); FlyoutItem(fl).Click(); break;
                     case BackStep when p is PlatformKind.Windows: Find("NavigationViewBackButton").Click(); break;
                     // UIKit's navigation-bar back button has the identifier BackButton; Mac2 has no W3C back.
                     case BackStep when p is PlatformKind.MacCatalyst: Find("BackButton").Click(); break;
@@ -66,6 +67,26 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
 
     readonly Stopwatch _clock = Stopwatch.StartNew();
     TimeSpan Elapsed() => _clock.Elapsed;
+
+    string? _pagesBefore;
+
+    string Pages() => manifest.PagesPresent(SourceParser.Parse(p, d.PageSource, appPackage)).Value ?? "";
+
+    IEnumerable<string> WaitForPage(int seconds = 30)
+    {
+        var until = DateTime.UtcNow.AddSeconds(seconds);
+        string now;
+        while ((now = Pages()).Length == 0 || now == _pagesBefore)
+        {
+            if (DateTime.UtcNow > until)
+            {
+                yield return now.Length == 0 ? $"no manifest page shown within {seconds} s" : $"pages unchanged ({now}) after {seconds} s";
+                break;
+            }
+            Thread.Sleep(250);
+        }
+        _pagesBefore = null;
+    }
 
     IWebElement FlyoutItem(FlyoutStep fl)
     {

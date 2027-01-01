@@ -55,6 +55,10 @@ public sealed record RotateStep(Orientation Orientation) : Step;
 public sealed record ResizeStep(int Width, int Height) : Step;
 public sealed record AnswerSystemPromptStep(string Kind, string Choice) : Step;
 public sealed record WaitForStep(string Id) : Step;
+/// <summary>Waits until a manifest page id (PI1a) is shown — a different one from before the last navigating step, when
+/// there was one — and never fails: a page that doesn't change is the navigation oracle's to report at the next
+/// checkpoint, so a navigation mutant reaches it instead of stopping the flow (NC-nav-tab, NC-selected-tab).</summary>
+public sealed record WaitForPageStep : Step;
 public sealed record ExpectStep(string Id, Expectation Expectation) : Step;
 public sealed record CheckpointStep(string Name, IReadOnlyList<string> Masks) : Step;
 
@@ -91,6 +95,7 @@ public sealed class FlowBuilder
     public FlowBuilder Resize(int width, int height) => Add(new ResizeStep(width, height));
     public FlowBuilder AnswerSystemPrompt(string kind, string choice) => Add(new AnswerSystemPromptStep(kind, choice));
     public FlowBuilder WaitFor(string id) => Add(new WaitForStep(Id(id)));
+    public FlowBuilder WaitForPage() => Add(new WaitForPageStep());
     public FlowBuilder Expect(string id, Expectation expectation) => Add(new ExpectStep(Id(id), expectation));
 
     public FlowBuilder Checkpoint(string name, params string[] masks)

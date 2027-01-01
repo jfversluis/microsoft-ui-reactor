@@ -1,0 +1,22 @@
+diff --git a/AppShell.xaml b/AppShell.xaml
+index 5334957..a370e18 100644
+--- a/AppShell.xaml
++++ b/AppShell.xaml
+@@ -30,7 +30,7 @@
+                 <ShellContent ContentTemplate="{DataTemplate page:HomePage}"/>
+             </FlyoutItem>
+             <FlyoutItem Title="Favorites" Style="{StaticResource FavFlyout}">
+-                <ShellContent ContentTemplate="{DataTemplate page:FavoritesPage}"/>
++                <ShellContent ContentTemplate="{DataTemplate page:SettingsPage}"/>
+             </FlyoutItem>
+             <FlyoutItem Title="Map" Style="{StaticResource MapFlyout}">
+                 <ShellContent ContentTemplate="{DataTemplate page:MapPage}"/>
+@@ -45,7 +45,7 @@
+                     <ShellContent ContentTemplate="{DataTemplate page:HomePage}"/>
+                 </Tab>
+                 <Tab AutomationId="w21_tab_favorites" Title="Favorites" Icon="tab_favorites.png">
+-                    <ShellContent ContentTemplate="{DataTemplate page:FavoritesPage}"/>
++                    <ShellContent ContentTemplate="{DataTemplate page:SettingsPage}"/>
+                 </Tab>
+                 <Tab AutomationId="w21_tab_map" Title="Map" Icon="tab_map.png">
+                     <ShellContent ContentTemplate="{DataTemplate page:MapPage}"/>
