@@ -154,8 +154,8 @@ public class ReportMergeTests
             FlowFailures = [new FlowFailure("fixture", "MacCatalyst", "theme", "original", "skipped-step", "3:SetTheme")],
         };
         Assert.NotEmpty(GateChecks.Failures(r, []));
-        Assert.Empty(GateChecks.Failures(r, [new GateChecks.SkipEntry("fixture", "macCatalyst", "theme", "SetTheme", "Mac2 can't switch the appearance")]));
-        Assert.NotEmpty(GateChecks.Failures(r, [new GateChecks.SkipEntry("fixture", "macCatalyst", "theme", "Resize", "other")]));
+        Assert.Empty(GateChecks.Failures(r, [new GateChecks.SkipEntry("fixture", "macCatalyst", "theme", "SetTheme", "Mac2 can't switch the appearance", "owner")]));
+        Assert.NotEmpty(GateChecks.Failures(r, [new GateChecks.SkipEntry("fixture", "macCatalyst", "theme", "Resize", "other", "owner")]));
     }
 
     [Fact] // H4: the gate wants every applicable control of every expected app × platform exactly once, as required

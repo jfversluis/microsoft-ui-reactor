@@ -131,6 +131,7 @@
     "oracle": "navigation",
     "flow": "nav",
     "expect": "Inconclusive",
-    "change": "navigation unchanged, but the nav flow's first action fails (the push button's id renamed): no capture may be taken, so the control must stay Inconclusive, never Caught (rev 3.1, H2)"
+    "change": "navigation unchanged, but the nav flow's first action fails (the push button's id renamed): no capture may be taken, so the control must stay Inconclusive, never Caught (rev 3.1, H2)",
+    "expectFailure": "port-error"
   }
 ]

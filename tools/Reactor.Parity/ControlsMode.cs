@@ -47,7 +47,7 @@ public static class ControlsMode
             // runs, so a platform that starts observing it makes the record stale); or what it declares (H2's no-op
             // control must stay Inconclusive).
             var required = m.Required(platform.ToString());
-            var outcome = GateChecks.Outcome(verdict.Outcome, required);
+            var outcome = File.Exists(reportPath) ? GateChecks.Outcome(verdict.Outcome, m, platform.ToString(), ReportWriter.Read(reportPath)) : GateChecks.Outcome(verdict.Outcome, required);
             allCaught &= GateChecks.AsRequired(outcome, required);
             results.Add(new { m.Name, oracle = oracle.ToString(), outcome, required, verdict.Detail, exit, m.Change });
             Console.WriteLine($"{m.Name} ({oracle}): {outcome} — {verdict.Detail}");

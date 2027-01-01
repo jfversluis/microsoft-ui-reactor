@@ -53,33 +53,45 @@ public static class ReportMode
                 .Select(l => new RetryRecord(Path.GetRelativePath(outDir, f), "runner-agent-tcc-dialog (watcher)", 0, l))).ToList();
         merged = merged with { Retries = [.. merged.Retries, .. dismissals] };
         var inventoryPath = a.Get("skips", "parity/skip-inventory.json");
-        var inventory = File.Exists(inventoryPath) ? JsonSerializer.Deserialize<List<GateChecks.SkipEntry>>(File.ReadAllText(inventoryPath), ReportWriter.Json)! : [];
-        ReportWriter.Write(merged, outDir);
+        var inventory = File.Exists(inventoryPath) ? GateChecks.LoadSkips(File.ReadAllText(inventoryPath)) : [];
 
-        var failures = GateChecks.Failures(merged, inventory);
+        // Rev 3.2: ParityFixture's renderer-variant legs (fixture-direct, fixture-controls) are characterization: their
+        // differences are renderer findings for the backlog, listed, never a verdict
+        static bool Characterization(string app) => app.StartsWith("fixture-", StringComparison.Ordinal);
+        var verdictApps = merged.Matrix.Select(m => m.App).Concat(merged.FlowFailures.Select(f => f.App)).Where(x => !Characterization(x)).ToHashSet(StringComparer.Ordinal);
+        var findings = merged.Checkpoints.Count(c => Characterization(c.App) && !c.Passed) + merged.FlowFailures.Count(f => Characterization(f.App));
+        var failures = GateChecks.Failures(merged, inventory, verdictApps);
+        foreach (var f in merged.FlowFailures)
+            if (GateChecks.Inventoried(f, inventory) is { } inv)
+                merged = merged with { Coverage = [.. merged.Coverage, new CoverageEntry(f.Platform, $"{f.App}/{f.Flow}: {inv.Step}", CoverageKind.SkippedStep, $"{inv.Reason} (approved by {inv.ApprovedBy})")] };
+        ReportWriter.Write(merged, outDir);
         var controlsOff = controls.Where(c => !c.AsRequired).Select(c => $"control {c.App}/{c.Platform}/{c.Name}: {c.Outcome}, must be {c.Required}").ToList();
         Console.WriteLine($"merged {legs.Count} report(s): {merged.Checkpoints.Count(c => c.Passed)}/{merged.Checkpoints.Count} checkpoints passed; "
-            + $"{failures.Count} flow failure(s)/failed cell(s); {controls.Count - controlsOff.Count}/{controls.Count} controls as required; {losses.Count} named coverage loss(es)");
+            + $"{failures.Count} flow failure(s)/failed cell(s); {controls.Count - controlsOff.Count}/{controls.Count} controls as required; {losses.Count} named coverage loss(es); "
+            + $"{findings} renderer-variant finding(s) (characterization, not a verdict)");
         if (a.Optional("gate") is null)
         {
             foreach (var p in failures.Concat(controlsOff)) Console.Error.WriteLine(p);
-            return merged.Checkpoints.All(c => c.Passed) && failures.Count == 0 && controlsOff.Count == 0 ? 0 : 1;
+            return merged.Checkpoints.Where(c => !Characterization(c.App)).All(c => c.Passed) && failures.Count == 0 && controlsOff.Count == 0 ? 0 : 1;
         }
 
         var expected = new List<CheckpointKey>();
         var expectedControls = new List<GateChecks.ExpectedControls>();
+        var registryProblems = new List<string>();
         foreach (var e in a.Get("expect").Split(',', StringSplitOptions.RemoveEmptyEntries))
         {
             var parts = e.Split(':', 3);
             var platform = Sessions.ParsePlatform(parts[1]);
             var flows = FlowDiscovery.Discover(Assembly.LoadFrom(Path.GetFullPath(parts[2])));
             expected.AddRange(ReportMerge.Expected(parts[0], platform, flows));
-            var mutantsPath = parts[0] == "fixture" ? "parity/fixture/mutants.json" : $"parity/apps/{parts[0]}/mutants/mutants.json";
-            if (File.Exists(mutantsPath)) expectedControls.Add(new(parts[0], platform.ToString(), GateChecks.LoadMutants(File.ReadAllText(mutantsPath))));
+            // J3: every gated app's registry must load; a missing one is a gate failure, never an app without controls
+            try { expectedControls.Add(new(parts[0], platform.ToString(), GateChecks.LoadRegistry(".", parts[0]))); }
+            catch (Exception ex) when (ex is FileNotFoundException or InvalidDataException) { registryProblems.Add(ex.Message); }
         }
         var apps = expected.Select(k => k.App).ToHashSet(StringComparer.Ordinal);
+        registryProblems.AddRange(GateChecks.MandatoryApps.Where(m => !apps.Contains(m)).Select(m => $"{m}: a mandatory control app is not in --expect (J3)"));
         var verdict = ReportMerge.Gate(merged, expected, new HashSet<CheckpointKey>(), int.Parse(a.Get("exit", "0")));
-        var extra = new List<string>();
+        var extra = new List<string>(registryProblems.Distinct());
         extra.AddRange(GateChecks.Failures(merged, inventory, apps));
         extra.AddRange(GateChecks.Controls(expectedControls, controls));
         if (!File.Exists(lossesPath)) extra.Add($"{lossesPath} is missing: the named coverage losses are part of the gate (H4)");

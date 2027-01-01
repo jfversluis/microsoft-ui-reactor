@@ -47,6 +47,8 @@ public static class RunMode
             : Enum.GetValues<Oracle>().ToHashSet();
         if (!enabled.Contains(Oracle.Pixels)) thresholds = null;
         var known = a.Optional("known-missing") is { } kmPath ? KnownMissing.Load(File.ReadAllText(kmPath)) : [];
+        var skipsPath = a.Get("skips", "parity/skip-inventory.json");
+        var skipInventory = File.Exists(skipsPath) ? GateChecks.LoadSkips(File.ReadAllText(skipsPath)) : [];
         var flows = FlowDiscovery.Discover(Assembly.LoadFrom(Path.GetFullPath(a.Get("flows"))));
         var only = a.Optional("flow");
 
@@ -65,6 +67,9 @@ public static class RunMode
             FlowRunner.Result Side(string side, string app, IReadOnlyDictionary<string, string> env)
             {
                 var dir = Path.Combine(outRoot, name, side);
+                // PR1 (rev 3.2, J4): light before every launch, applied and read back, so no theme carries over
+                try { DeviceTheme.EnsureLaunchTheme(platform, a.Optional("udid")); }
+                catch (ThemeException ex) { return new(name, [], [], [], $"theme: {ex.Message}"); }
                 OpenQA.Selenium.Appium.AppiumDriver d;
                 try { d = Sessions.Create(platform, T(app), env, maximize: true); }
                 catch (Exception ex) { return new(name, [], [], [], $"session: {ex.GetType().Name}: {ex.Message.Split('\n')[0]}"); }
@@ -75,11 +80,11 @@ public static class RunMode
                 }
                 finally { Sessions.Close(d); }
             }
-            // PK4 (rev 3.1, H3): only an allowlisted foreign window at an observation is retried, at most twice, with the app
-            // still alive, and never once an assertion was observed in any attempt — a failed expectation, an unsettled
-            // capture, or (on the port) a difference in what it captured before the sighting. The flag persists: a retry
-            // never erases it. Each retry is a ledger record in the report (PK5).
-            FlowRunner.Result Retried(string side, string app, IReadOnlyDictionary<string, string> env, Func<FlowRunner.Result, bool> differs)
+            // PK4 (rev 3.1 H3, rev 3.2 J2): only an allowlisted foreign window at an observation is retried, at most twice,
+            // with the app still alive, and only when no assertion was observed in the attempt: no failed expectation, no
+            // unsettled capture and — on the port — every enabled oracle, pixels included, passing on the captures it
+            // completed. Each retry is a ledger record in the report (PK5).
+            FlowRunner.Result Retried(string side, string app, IReadOnlyDictionary<string, string> env, Func<FlowRunner.Result, bool> oraclesFail)
             {
                 for (var attempt = 0; ; attempt++)
                 {
@@ -87,29 +92,32 @@ public static class RunMode
                     if (r.Error is not { } e || !e.StartsWith(nameof(ForeignWindowException), StringComparison.Ordinal)) return r;
                     var c = Taxonomy.Classify(new ErrorEvent(e, Phase.Observe, e.Contains("dialog in UserNotificationCenter", StringComparison.Ordinal) ? "UserNotificationCenter" : null),
                         new AppState(r.AppAlive == true, false));
-                    var assertion = r.AssertionObserved || differs(r);
-                    if (!Taxonomy.MayRetry(c, attempt, assertion)) return r;
+                    if (!FlowEvaluation.MayRetry(c, attempt, r.Outcome, oraclesFail(r))) return r;
                     retries.Add(new($"{name}/{side}", c.Signature?.Name ?? c.Reason, attempt + 1, e));
                     notes.Add($"{name}/{side}: retried after infrastructure ({c.Reason}): {e}");
                 }
             }
             var original = Retried("original", originalApp, originalEnv, _ => false);
-            // PF7: expectations are validated on the original; a failure there is a flow defect, before any comparison.
-            if (original.Error is not null || original.FailedExpectations.Count > 0 || original.Unsettled.Count > 0)
+            // PF7: the original must run clean — a failure there is a flow defect, before any comparison (J1: structured).
+            var originalFailures = FlowEvaluation.SideFailures(appName, platform.ToString(), name, "original", original.Outcome);
+            failures.AddRange(originalFailures);
+            if (originalFailures.Any(f => f.Kind == "flow-defect"))
             {
-                var why = original.Error ?? (original.FailedExpectations.Count > 0 ? string.Join("; ", original.FailedExpectations) : $"unsettled: {string.Join(", ", original.Unsettled)}");
-                notes.Add($"{name}: flow defect on the original: {why}");
-                Fail(name, "original", "flow-defect", why);
+                notes.Add($"{name}: flow defect on the original: {string.Join("; ", originalFailures.Select(f => f.Detail))}");
                 continue;
             }
-            foreach (var sk in original.Skipped) Fail(name, "original", "skipped-step", sk);
             ObservationComparer.Result Cmp(Observer.Capture oc, Observer.Capture pc) =>
                 ObservationComparer.Compare(oc.Observation, pc.Observation, manifest.Comparable(oc.Observation, pc.Observation), enabled);
-            bool PortDiffers(FlowRunner.Result r) => r.Captures.Any(pc => original.Captures.FirstOrDefault(oc => oc.Observation.Checkpoint == pc.Observation.Checkpoint) is { } oc
-                && KnownMissing.Apply(Cmp(oc, pc).Differences, platform.ToString(), known, []).Remaining.Count > 0);
-            var port = Retried("port", portApp, portEnv, PortDiffers);
-            if (port.Error is not null) { notes.Add($"{name}: port: {port.Error}"); Fail(name, "port", port.Diverged is null ? "port-error" : "navigation-diverged", port.Error); }
-            foreach (var sk in port.Skipped) Fail(name, "port", "skipped-step", sk);
+            bool OraclesFail(FlowRunner.Result r) => FlowEvaluation.AnyOracleFails(
+                r.Captures.Select(pc => (pc, oc: original.Captures.FirstOrDefault(oc => oc.Observation.Checkpoint == pc.Observation.Checkpoint)))
+                    .Where(x => x.oc is not null)
+                    .Select(x => new CapturePair(x.oc!.Observation, x.pc.Observation, () => RgbaImage.Load(x.oc.Screenshot), () => RgbaImage.Load(x.pc.Screenshot))),
+                manifest, enabled, thresholds, platform.ToString(), known);
+            var port = Retried("port", portApp, portEnv, OraclesFail);
+            if (port.Error is not null) notes.Add($"{name}: port: {port.Error}");
+            // J1: every port failure is structured — an intermediate failed expectation fails the flow even when every
+            // checkpoint afterwards matches
+            failures.AddRange(FlowEvaluation.SideFailures(appName, platform.ToString(), name, "port", port.Outcome));
             notes.AddRange(original.Notes.Select(n => $"{name}/original: {n}"));
             notes.AddRange(port.Notes.Select(n => $"{name}/port: {n}"));
             foreach (var oc in original.Captures)
@@ -137,7 +145,6 @@ public static class RunMode
                     px = new(Path.GetRelativePath(outRoot, oc.Screenshot), Path.GetRelativePath(outRoot, pc.Screenshot), Path.GetRelativePath(outRoot, diffPath), diff, thresholds, PixelDiff.Judge(diff, thresholds));
                 }
                 var unsettled = port.Unsettled.Contains(oc.Observation.Checkpoint);
-                if (unsettled) Fail(name, "port", "unsettled", oc.Observation.Checkpoint);
                 checkpoints.Add(new CheckpointReport(appName, platform.ToString(), name, oc.Observation.Checkpoint, oracles, px)
                 {
                     Reached = port.Diverged != oc.Observation.Checkpoint,
@@ -145,7 +152,14 @@ public static class RunMode
                 });
             }
         }
-        var failed = failures.Count > 0 || checkpoints.Any(c => !c.Passed);
+        // PR1 (J4): the launch theme restored at teardown
+        try { DeviceTheme.EnsureLaunchTheme(platform, a.Optional("udid")); }
+        catch (ThemeException ex) { failures.Add(new(appName, platform.ToString(), "<teardown>", "device", "theme", ex.Message)); }
+        // an inventoried, approved skip is coverage, not a failure (rev 3.2): it doesn't fail the cell
+        foreach (var f in failures)
+            if (GateChecks.Inventoried(f, skipInventory) is { } inv)
+                coverage.Add(new(platform.ToString(), $"{f.Flow}: {inv.Step}", CoverageKind.SkippedStep, $"{inv.Reason} (approved by {inv.ApprovedBy})"));
+        var failed = failures.Any(f => GateChecks.Inventoried(f, skipInventory) is null) || checkpoints.Any(c => !c.Passed);
 
         if (statusBar) StatusBar.Release(platform, a.Optional("udid"));
         restoreClock();
@@ -153,7 +167,7 @@ public static class RunMode
         var report = new Report(
             new(Environment.GetEnvironmentVariable("GITHUB_SHA") ?? "local", Environment.GetEnvironmentVariable("GITHUB_RUN_ID"), DateTimeOffset.UtcNow,
                 "uncalibrated", null, new Dictionary<string, string> { ["original"] = $"{originalApp} {string.Join(",", originalEnv.Values)}", ["port"] = $"{portApp} {string.Join(",", portEnv.Values)}" },
-                new Dictionary<string, string> { ["platform"] = platform.ToString(), ["configuration"] = GateChecks.ConfigurationOf(originalApp), ["portConfiguration"] = GateChecks.ConfigurationOf(portApp), ["winInput"] = platform == PlatformKind.Windows ? Environment.GetEnvironmentVariable("PARITY_WIN_INPUT") ?? "mouse" : "n/a", ["notes"] = string.Join(" | ", notes), ["statusBar"] = statusBar ? string.Join(" | ", notesPrefix) : "not normalized (--no-status-bar)" }),
+                new Dictionary<string, string> { ["platform"] = platform.ToString(), ["configuration"] = GateChecks.ConfigurationOf(originalApp), ["portConfiguration"] = GateChecks.ConfigurationOf(portApp), ["theme"] = DeviceTheme.Fingerprint(platform), ["winInput"] = platform == PlatformKind.Windows ? Environment.GetEnvironmentVariable("PARITY_WIN_INPUT") ?? "mouse" : "n/a", ["notes"] = string.Join(" | ", notes), ["statusBar"] = statusBar ? string.Join(" | ", notesPrefix) : "not normalized (--no-status-bar)" }),
             [new(appName, platform.ToString(), failed ? CellStatus.Failed : CellStatus.Passed)],
             coverage.GroupBy(c => (c.Platform, c.Subject, c.Kind))
                 .Select(g => new CoverageEntry(g.Key.Platform, g.Key.Subject, g.Key.Kind, $"{g.Count()} checkpoint(s), e.g. {g.First().Detail}"))

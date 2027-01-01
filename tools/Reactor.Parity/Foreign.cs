@@ -38,7 +38,7 @@ public static partial class Foreign
                     if (front != appId) return $"frontmost {front}";
                     // rev 3.1 (H3): the dialog's owner and its text, so only the runner agent's prompt ("hosted-compute-")
                     // can match PK1's allowlist; an app-named prompt is an assertion
-                    var dialogs = Run("osascript", MacDialogScript.SelectMany(line => new[] { "-e", line })).Trim();
+                    var dialogs = Run("osascript", MacDialogScript(appId).SelectMany(line => new[] { "-e", line })).Trim();
                     return dialogs.Length > 0 && !dialogs.StartsWith("execution error", StringComparison.Ordinal) ? $"dialog in {dialogs}" : null;
                 }
                 default:
@@ -136,12 +136,13 @@ public static partial class Foreign
 
     /// <summary>Bounded: an injected window (a message box, notepad) can inherit the output pipe and keep it open, so the
     /// output is read asynchronously and the wait is capped (the first Windows V-5 run hung on ReadToEnd).</summary>
-    // every visible process's dialog windows, as "<process>: <its static texts> ; " (rev 3.1, H3)
-    static readonly string[] MacDialogScript =
+    // every visible process's dialog windows, as "<process>: <its static texts> ; " (rev 3.1, H3) — but the app's own:
+    // an in-app alert is behaviour, compared by the oracles (PK3; rev 3.2)
+    static string[] MacDialogScript(string appId) =>
     [
         "set out to \"\"",
         "tell application \"System Events\"",
-        "repeat with p in (every process whose visible is true)",
+        $"repeat with p in (every process whose visible is true and bundle identifier is not \"{appId.Replace("\"", "", StringComparison.Ordinal)}\")",
         "repeat with w in (windows of p)",
         "try",
         "if subrole of w is \"AXDialog\" then set out to out & (name of p) & \": \" & ((value of every static text of w) as text) & \" ; \"",
@@ -159,6 +160,22 @@ public static partial class Foreign
         var psi = new ProcessStartInfo(file);
         foreach (var a in args) psi.ArgumentList.Add(a);
         return Run(psi);
+    }
+
+    /// <summary>The exit code and the output (rev 3.2, J4: a theme switch must succeed, not just print).</summary>
+    internal static (int Exit, string Output) RunWithExit(string file, IEnumerable<string> args)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo(file) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+            foreach (var a in args) psi.ArgumentList.Add(a);
+            using var proc = Process.Start(psi)!;
+            var stdout = proc.StandardOutput.ReadToEndAsync();
+            var stderr = proc.StandardError.ReadToEndAsync();
+            if (!proc.WaitForExit(30000)) { try { proc.Kill(entireProcessTree: true); } catch { } return (-1, "timed out after 30 s"); }
+            return (proc.ExitCode, stdout.Result + stderr.Result);
+        }
+        catch (Exception ex) { return (-1, "error: " + ex.Message); }
     }
 
     static string Run(ProcessStartInfo psi)

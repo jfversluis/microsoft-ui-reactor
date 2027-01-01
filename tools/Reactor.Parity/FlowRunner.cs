@@ -30,6 +30,8 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
         /// <summary>H3: an assertion was observed in this attempt (a failed expectation or an unsettled capture); it
         /// persists across retries — a flow with one is never retried.</summary>
         public bool AssertionObserved => FailedExpectations.Count > 0 || Unsettled.Count > 0;
+
+        public SideOutcome Outcome => new(Error, FailedExpectations, Unsettled, Skipped, Diverged);
     }
 
     public TimeSpan SettleBound { get; init; } = TimeSpan.FromSeconds(10);
@@ -66,20 +68,19 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                     case BackStep when p is PlatformKind.Windows: Find("NavigationViewBackButton").Click(); break;
                     // UIKit's navigation-bar back button has the identifier BackButton; Mac2 has no W3C back.
                     case BackStep when p is PlatformKind.MacCatalyst: Find("BackButton").Click(); break;
-                    case SetThemeStep th when p == PlatformKind.Android:
+                    case SetThemeStep th when ThemeControl.Controlled(p):
                     {
-                        // PF3 (rev 3.1, H5): uimode, then the app relaunched, so it starts in that theme
-                        var mode = th.Theme == Theme.Dark ? "yes" : "no";
-                        Foreign.Run("adb", $"{(Foreign.DeviceUdid is { } u ? $"-s {u} " : "")}shell cmd uimode night {mode}");
-                        d.ExecuteScript("mobile: terminateApp", new Dictionary<string, object> { ["appId"] = appPackage });
-                        d.ExecuteScript("mobile: activateApp", new Dictionary<string, object> { ["appId"] = appPackage });
+                        // PF3 (rev 3.2, J4): the switch must succeed and read back, else the step fails
+                        ThemeControl.Apply(p, th.Theme, DeviceTheme.Ops(p, Foreign.DeviceUdid)!);
+                        if (p == PlatformKind.Android)
+                        {
+                            // relaunched, so the app starts in that theme
+                            d.ExecuteScript("mobile: terminateApp", new Dictionary<string, object> { ["appId"] = appPackage });
+                            d.ExecuteScript("mobile: activateApp", new Dictionary<string, object> { ["appId"] = appPackage });
+                        }
                         Thread.Sleep(1500);
                         break;
                     }
-                    case SetThemeStep th when p == PlatformKind.Ios:
-                        d.ExecuteScript("mobile: setAppearance", new Dictionary<string, object> { ["style"] = th.Theme == Theme.Dark ? "dark" : "light" });
-                        Thread.Sleep(1000);
-                        break;
                     case ExpectStep x:
                     {
                         var actual = ReadField(x.Id, x.Expectation.Field);

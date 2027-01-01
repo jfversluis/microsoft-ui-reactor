@@ -39,6 +39,9 @@ public static class CalibrateMode
                 foreach (var (name, build) in FlowDiscovery.Select(flows, null))
                 {
                     OpenQA.Selenium.Appium.AppiumDriver d;
+                    // PR1 (J4): light before every launch, verified
+                    try { DeviceTheme.EnsureLaunchTheme(platform, a.Optional("udid")); }
+                    catch (ThemeException ex) { Fail($"{name} #{i}: theme: {ex.Message}"); continue; }
                     try { d = Sessions.Create(platform, target, env, maximize: true); }
                     catch (Exception ex) { Fail($"{name} #{i}: session: {ex.Message.Split('\n')[0]}"); continue; }
                     try
@@ -52,6 +55,8 @@ public static class CalibrateMode
                     finally { Sessions.Close(d); }
                 }
             restoreClock();
+            try { DeviceTheme.EnsureLaunchTheme(platform, a.Optional("udid")); }
+            catch (ThemeException ex) { Fail($"teardown: theme: {ex.Message}"); }
         }
 
         // captures/<flow>/<NN>/<checkpoint>.png → checkpoint "<flow>/<checkpoint>"

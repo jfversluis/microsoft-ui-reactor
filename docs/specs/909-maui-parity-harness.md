@@ -5,7 +5,7 @@ iOS, Android, Mac Catalyst and Windows. Phase 5 builds the machine that produces
 drives the original and the port with **one script**, compares what each shows (text, control states, navigation,
 semantics, pixels) and writes a report a reviewer can read. It stacks on 4g-3's head (`d00b3b5f5`).
 
-**Status: revision 2.6 (approved at 2.3; 2.4 is a docs update from PR #39's review, §0.6; 2.5 records the orchestrator's decisions on 5-1's first premise results, §0.7; 2.6 records the page-id rule, §0.8; 2.7 records 5-1 implementation choices, §0.9; 2.8 records 5-1's first results after the pause, §0.10; 2.9 adds Windows input normalization and the Android theme finding, §0.11; 3.0 answers the rev 2.5 → 2.9 diff review, §0.12; 3.1 closes the harness-enforcement gaps of its diff check, §0.13). 5-1 (the harness skeleton and the premises) is in progress.** Revision 0 (`407cbbeef`) was reviewed in
+**Status: revision 2.6 (approved at 2.3; 2.4 is a docs update from PR #39's review, §0.6; 2.5 records the orchestrator's decisions on 5-1's first premise results, §0.7; 2.6 records the page-id rule, §0.8; 2.7 records 5-1 implementation choices, §0.9; 2.8 records 5-1's first results after the pause, §0.10; 2.9 adds Windows input normalization and the Android theme finding, §0.11; 3.0 answers the rev 2.5 → 2.9 diff review, §0.12; 3.1 closes the harness-enforcement gaps of its diff check, §0.13; 3.2 closes four more, §0.14). 5-1 (the harness skeleton and the premises) is in progress.** Revision 0 (`407cbbeef`) was reviewed in
 round 1 (R1–R18, m1–m11; §0.1); revision 1 (`fbb984aab`) in round 2, where both families confirmed R4–R7, R9, R10,
 R12, R13 and R18 resolved and asked for a small revision 2 (T1–T13 and minors; §0.2). §2 is the characterization
 (step 1 of the gate); §2.7 is the field × platform × role observability matrix, read from the probe's recorded page
@@ -220,6 +220,16 @@ minors; the orchestrator's decisions are applied as follows.
 | H5 | *Unsettled* was a note; unsupported steps were silent coverage; PF3 claimed Android `SetTheme` | An unsettled capture **fails its checkpoint** (and calibration); an unsupported step is a `skipped-step` flow failure the gate rejects unless `parity/skip-inventory.json` names it (app, platform, flow, step, reason); `SetTheme` is implemented on Android (`uimode`, then the app terminated and activated) and iOS (`mobile: setAppearance`); on Windows and Mac Catalyst it is a skipped step | PF3, PF5 |
 | H6 | ParityFixture's evidence was a Debug build | Every gate leg builds ParityFixture, the originals and their mutants in **Release** (P-11); each report records both apps' configuration and gate mode rejects anything but Release | PA5, §9 |
 | minor | `WaitForPage` validated pages without the identifier set; Android `EndFocus` | `WaitForPage` computes the current page exactly as the observer does (on iOS with the JSON source's identifier set); Android `EndFocus` taps the neutral element and hides the keyboard until V-7's Android sub-premise selects its route | PF2, V-7 |
+
+### 0.14 Revision 3.2 (the rev 3.1 diff check: J1–J4 and the non-blocking items)
+
+| # | Gap (rev 3.1) | Change | Where |
+|---|---|---|---|
+| J1 | A port's failed `Expect` was a note: a mid-flow failure followed by an equal final checkpoint passed | Every port expectation failure is a structured failure (`expectation`), whatever the checkpoints after it show; the original's stays a flow defect (PF7). Headless regression: an intermediate port expectation failure with a passing final checkpoint fails the merge and the gate | PF7, §11 |
+| J2 | A retry could erase a pixel-only failure | A retry is allowed only when **every enabled oracle, pixels included** (judged with the run's thresholds), passes on the captures the attempt completed; otherwise the attempt is the flow's result. Headless: a pixel mismatch, then an allowlisted sighting → no retry, and the port error stands | PK4 |
+| J3 | A missing `mutants.json` dropped an app's control obligation | The control registries of ParityFixture, Calculator and WeatherTwentyOne are **required**: gate mode loads each through one loader, and a missing or empty registry, or a mandatory app absent from `--expect`, fails (tested through the loader, on the repository and on a bare directory) | §9 item 4 |
+| J4 | `SetTheme` could silently no-op or persist into the next flow | The switch's command must exit 0 and its **read-back must show the theme** (Android `cmd uimode night`, the simulator's `simctl ui … appearance`), else the step fails; **light is applied and read back before every launch and at teardown** (PR1), in `run` and `calibrate`; the launch theme is in every report's fingerprint. Headless: a failing command, a switch that doesn't take, and a theme left from the previous flow | PF3, PR1, PX7 |
+| n-b | Inventoried skips; the Mac detector; renderer-variant legs; NC-noop-action | An inventoried skip needs an **approver** (PO10), doesn't fail its cell and is listed under coverage; the Mac detector leaves out the app's own windows (an in-app alert is behaviour); the **renderer-variant legs** (ParityFixture XAML vs direct / Controls) are **characterization**: their differences are renderer findings for the backlog, listed and counted in the report, never a verdict, and excluded from the gate's worst exit; NC-noop-action must be Inconclusive **because of a port error** (`expectFailure`), else `InconclusiveOtherCause` | PF3, PK3, §11, §5.3 |
 
 ## 1. The phase
 
@@ -483,9 +493,10 @@ a field whose cell says **read**.
   that arrived on a validated page other than the one it names — captures the flow's next checkpoint, as a
   **diagnostic** capture: compared, never reached, never passing, evidence for the navigation oracle only (H2). Any
   other failure captures nothing. **A step a platform can't perform** is a `skipped-step` failure unless the skip
-  inventory (`parity/skip-inventory.json`) names it (H5). `SetTheme` (rev 3.1): on Android `uimode` is switched and
-  the app terminated and activated, so it launches in that theme; on iOS `mobile: setAppearance`; on Windows and Mac
-  Catalyst it is a skipped step.
+  inventory (`parity/skip-inventory.json`) names it (H5). `SetTheme` (rev 3.1, 3.2): on Android `cmd uimode night`
+  and the app terminated and activated, so it launches in that theme; on iOS the simulator's `simctl ui … appearance`;
+  the command must exit 0 and the read-back must show the theme, else the step fails (J4); on Windows and Mac Catalyst it
+  is a skipped step.
 - **PF4. One script, both apps, four platforms.** The same compiled flow runs against both apps; a branch on platform
   or idiom (`f.On(Idiom.Phone, …)`) is the same for both by construction.
 - **PF5. A checkpoint settles before it observes** (mask-aware, R12): the page source, restricted to manifest ids
@@ -747,7 +758,9 @@ a field whose cell says **read**.
 
 ### 3.7 Resets and device handling (PR, revision 1)
 
-- **PR1. App-scoped reset adapters** (R13), one per platform, run before every `Launch`: iOS: terminate, then
+- **PR1. App-scoped reset adapters** (R13), one per platform, run before every `Launch` — and, where the harness
+  controls the theme (Android, iOS; rev 3.2, J4), **light applied and read back** before every launch and at
+  teardown, so no theme carries from one flow into the next; the launch theme is recorded in the report's fingerprint: iOS: terminate, then
   `xcrun simctl uninstall <udid> <bundle>` and reinstall (the app's container goes with it; the simulator and its WDA
   are untouched); Android: `am force-stop` and `pm clear <package>`; Mac Catalyst: terminate, then remove the app's
   container (`~/Library/Containers/<bundle>`), its preferences (`defaults delete <bundle>`) and saved state;
@@ -804,12 +817,14 @@ a field whose cell says **read**.
   A sighting makes that checkpoint an error; the flow is retried only when PK1's allowlist names it (the runner agent's
   prompt, `runner-agent-dialog-at-observation`, which requires the dialog's **text** to name the requester
   `hosted-compute-` — rev 3.1, H3), never its assertions (PK4), and only with the app still alive. A dialog whose text
-  names the app is the app's (this rule's first paragraph): an assertion. The Mac watcher answers only the runner
+  names the app is the app's (this rule's first paragraph): an assertion. On Mac Catalyst the detector leaves out the
+  app's own windows altogether (rev 3.2): an in-app alert is behaviour, compared by the oracles. The Mac watcher answers only the runner
   agent's prompt, and each answer is a dismissal in the report (PK5).
 - **PK4. Never retry an observed assertion.** A flow that has produced any assertion failure (a comparison, an
   `Expect`, *unsettled*, *missing id*) is never retried, even if an infrastructure error follows; the flag persists
-  across attempts (rev 3.1): on the port, what an attempt already captured is compared before any retry, and a
-  difference there is an observed assertion. Retries: at most 2
+  across attempts (rev 3.1, 3.2): on the port, what an attempt already captured is compared before any retry under
+  **every enabled oracle, pixels included** (judged with the run's thresholds), and a failure there is an observed
+  assertion (J2). Retries: at most 2
   per flow per platform, from a fresh session and a reset launch, never resuming mid-flow; a flow that passes on a
   retry is *passed after retry* in the report.
 - **PK5. A durable ledger** (R18). Every retry and every dismissal writes an immutable JSON record (run, job,
@@ -925,7 +940,7 @@ control shape (T1), so a failure names one cause; **its full gate run must exit 
 | NC-nav-tab | WeatherTwentyOne: the Favorites tab shows the Settings page | navigation (pages) |
 | NC-nav-back | ParityFixture: the pushed page with `NavigationPage.HasBackButton = false` | navigation (back) |
 | NC-nav-pop | ParityFixture: the second level's back goes to the root (`PopToRootAsync`) | navigation (pages after `Back`) |
-| NC-noop-action | ParityFixture: navigation unchanged; the nav flow's action fails (the push button's id renamed) (rev 3.1, H2) | **Inconclusive** (no capture after a failed action; a catch here would mean a failed action counted as evidence) |
+| NC-noop-action | ParityFixture: navigation unchanged; the nav flow's action fails (the push button's id renamed) (rev 3.1, H2) | **Inconclusive, because of a port error** (`expectFailure`, rev 3.2; no capture after a failed action; a catch would mean a failed action counted as evidence) |
 | NC-nav-modal | ParityFixture: the stack's page pushed modally instead | navigation (modal where observed; on Windows and Android, where modal depth has no trace, title, back and tab, rev 2.8) |
 | NC-pixels L1–L4 | §4's ladder | pixels, each branch |
 | NC-input-style | ParityFixture: the entry's border colour changed (Δ 32), checkpoint with the entry focused and the caret strip masked | pixels (PX4.3 keeps the border compared); **on Android** (rev 3.0, S3; no kept focus there) on the unfocused checkpoint |
@@ -949,6 +964,7 @@ control shape (T1), so a failure names one cause; **its full gate run must exit 
 | patch-check | the real patches pass; PA3's smuggling fixtures fail; the manifest and coverage lists emitted | a check that greps added lines |
 | Navigation chrome and focus (rev 3.0) | recorded level-1 sources per platform (Windows, Android, iOS): title, back and tab read; NC-nav-back's port differs on back alone; NC-nav-modal's port loses title, back and tabs; Shell bottom tabs name the selected tab; Windows' focused manifest element (PO7) | back always true; tab read from the wrong container; HasKeyboardfocus ignored |
 | Report merge and gate (rev 3.0, 3.1) | legs merged with images rebased; gate mode wants exactly the flows' checkpoints per idiom (missing, duplicate, unexpected and a disagreeing exit code each fail); named coverage losses and control verdicts listed; **rev 3.1:** a step failure with every checkpoint passing, a flow error after the last checkpoint and a Failed cell each fail (H1); a skipped step fails unless inventoried (H5); the exact control set — missing, duplicate, undeclared, none run, wrong outcome (H4); Debug evidence rejected (H6); a diagnostic or unsettled capture never passes and is evidence for navigation only (H2) | flow failures ignored; duplicates allowed; expected keys ignored; a diagnostic capture counted for every oracle |
+| Flow evaluation and theme (rev 3.2) | a port's intermediate failed expectation with an equal final checkpoint fails (J1); a pixel-only mismatch before an allowlisted sighting forbids the retry and the port error stands, and without pixels enabled the same pair passes (J2); the three control registries load through the loader, a missing or empty one throws (J3); a failing theme command, a switch that doesn't take and a theme left dark are each rejected, and the launch reset restores light (J4); an inventoried skip needs an approver; an expected Inconclusive needs its failure kind | expectations as notes; pixels left out of the retry check; a missing registry read as no controls; the read-back skipped; no reset between flows |
 | Error taxonomy | each allowlisted signature in and out of its phase and owner; the runner agent's prompt seen at an observation is infrastructure only when its text names `hosted-compute-`, an app-named UserNotificationCenter dialog, a dead app and another phase are assertions, and an observed assertion is never retried (rev 3.1); an app crash under a driver error → assertion; an app dialog → assertion; an unknown error → assertion; no retry after an assertion | unknown errors retried; owner ignored |
 | Ledger | records appended immutably; the recurrence rule over a synthetic history | overwritten records |
 | Gate verdict | cardinality (every app × platform × flow × checkpoint once), PC and NC evidence present, current and of this profile; a missing platform; a stale control; an ingested Android bundle missing a PR6 field | a missing platform passes |
@@ -1028,7 +1044,8 @@ Phase 5 passes when, **in CI** (Android by PR6's contract if V-14 fails; Mac Cat
 4. Every mutant of §5.3 fails as required on every platform it applies to, with the ablation, and its full gate run
    exits non-zero. Gate mode (rev 3.1, H1, H4, H6) checks the exact control set per app × platform (each applicable
    mutant once, as required), rejects any structured flow failure or Failed cell outside the skip inventory, requires
-   `parity/coverage-losses.json`, and accepts Release evidence only; its exit is the job's.
+   `parity/coverage-losses.json`, and accepts Release evidence only; its exit is the job's. The control registries of
+   ParityFixture, Calculator and WeatherTwentyOne are required: a missing or empty one fails (rev 3.2, J3).
 5. The reports for (3) and (4) are attached to the PR (§11).
 6. Every 5-1 premise below has passed, or the design has been revised and re-reviewed for the one that didn't.
 7. pr-review (both families) and verification rounds as for every phase.
@@ -1145,8 +1162,11 @@ driver exposes it. Phase 6 designs the startup, memory and scrolling comparison 
 - **Exceptions:** approved differences, masks and coverage records used, each with its approval; stale entries.
 - **Retries and dismissals** (PK5) with their ledger records — the flow retries and the Mac watcher's answers (rev
   3.1) — and the recurrence status (PK6).
-- **Flow failures** (rev 3.1, H1): every structured flow failure (app, platform, flow, side, kind, detail); any of them,
-  and any Failed matrix cell, fails the merged report and the gate, except a skipped step the skip inventory names.
+- **Flow failures** (rev 3.1, H1): every structured flow failure (app, platform, flow, side, kind, detail; a port's
+  failed expectation included, rev 3.2), any of them and any Failed matrix cell fails the merged report and the gate,
+  except a skipped step the skip inventory names with an approver — listed under coverage instead.
+- **Renderer findings** (rev 3.2): ParityFixture's XAML vs direct / Controls legs are characterization; their
+  differences are listed and counted for the renderer backlog, never a verdict, and their exits are not the gate's.
 - Images are PNG files beside the HTML.
 
 ## 12. Questions: decided in review round 1
