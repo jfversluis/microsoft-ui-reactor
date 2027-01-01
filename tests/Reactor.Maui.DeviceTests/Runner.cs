@@ -154,6 +154,40 @@ public sealed class FixtureContext(Window window)
     }
 }
 
+/// <summary>
+/// Windows: the garbage collector's full collections at fixture boundaries, not inside fixtures (the flake ledger, round 3).
+/// A full collection in the WinUI test app pauses every thread for 300–900 ms (the runtime's GC events: most of the run's
+/// 40–50 s of pause, with a 55 MB heap), and the ones that landed inside a timing-sensitive fixture (a carousel's
+/// animated scroll, a touch gesture) were the Windows default suite's one-different-fixture failures. Each fixture runs
+/// in the low-latency mode, in which the runtime doesn't start a full collection of its own (one the allocator or
+/// memory pressure asks for); the runner collects fully after the fixture's teardown, and the touch drivers start their no-GC regions without a full collection. A fixture's own GC.Collect (a
+/// collection oracle) still runs where the fixture asks. REACTOR_GC_DISCIPLINE=0 turns it off (the mutant).
+/// </summary>
+internal static class GcDiscipline
+{
+#if WINDOWS
+    private static readonly bool s_on = Environment.GetEnvironmentVariable("REACTOR_GC_DISCIPLINE") != "0";
+#else
+    private static readonly bool s_on = false;
+#endif
+
+    public static bool On => s_on;
+
+    public static void FixtureStarts()
+    {
+        if (s_on) System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.LowLatency;
+    }
+
+    public static void FixtureEnded()
+    {
+        if (!s_on) return;
+        System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.Interactive;
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+    }
+}
+
 /// <summary>Runs the fixtures one by one and reports TAP on stdout and in a file.</summary>
 public static class Runner
 {
@@ -222,6 +256,7 @@ public static class Runner
             Console.WriteLine($"REACTOR-FIXTURE-START {i + 1} {fixture.TimeoutSeconds} {fixture.Name}");
             var context = new FixtureContext(window);
             var clock = Stopwatch.StartNew();
+            GcDiscipline.FixtureStarts();
             var stalls = new StallMonitor();
             string? stallWitness = null;
             string? failure = null;
@@ -305,6 +340,8 @@ public static class Runner
                     failure ??= "teardown: restoring portrait failed: " + ex.Message;
                 }
             }
+            // Between fixtures: this fixture's garbage (and its teardown's) collected here, not in the next fixture.
+            GcDiscipline.FixtureEnded();
             // Checked after teardown: unmounting runs effect cleanups, which can fail too.
             if (failure is null && context.UnhandledErrors.Count > 0) failure = "unhandled render error: " + context.UnhandledErrors[0];
 
@@ -340,7 +377,7 @@ public static class Runner
         if (WinNative.RestoreClientAreaAnimation() is { } motion) Emit($"# teardown: animation effects restored to {motion}");
         WinNative.RestoreAppsUseLightTheme();
 #endif
-        Emit($"# the run's GC events: {GcEvents.Describe(0)}");
+        Emit($"# the run's GC events (GC discipline {(GcDiscipline.On ? "on" : "off")}): {GcEvents.Describe(0)}");
         Emit(FormattableString.Invariant($"# the run's GC: pause {GC.GetTotalPauseDuration().TotalMilliseconds:0} ms, collections {GC.CollectionCount(0)}/{GC.CollectionCount(1)}/{GC.CollectionCount(2)}, heap {GC.GetTotalMemory(false) / 1048576.0:0} MB, committed {GC.GetGCMemoryInfo().TotalCommittedBytes / 1048576.0:0} MB, server {System.Runtime.GCSettings.IsServerGC}, latency {System.Runtime.GCSettings.LatencyMode}"));
         Emit($"# passed {fixtures.Count - (from - 1) - failures - skips}, skipped {skips}, failed {failures}");
         Emit($"{DoneMarker} exit={(failures == 0 ? 0 : 1)}");
