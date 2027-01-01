@@ -30,12 +30,12 @@ jobs:
           $src = Get-Content -Raw $f
           $anchor = '                    Check(h, check, expected, observed);'
           if (-not $src.Contains($anchor)) { throw 'anchor missing' }
-          Set-Content -NoNewline $f $src.Replace($anchor, '                    Check(h, check, null, observed);')
+          [IO.File]::WriteAllText((Resolve-Path $f), $src.Replace($anchor, '                    Check(h, check, null, observed);'))
           $reg = 'tests/Reactor.AppTests.Host/SelfTest/SelfTestFixtureRegistry.cs'
           $r = Get-Content -Raw $reg
           $line = '        ("Lifecycle_RerenderDepthCap", static harness => new ComponentLifecycleCharacterization.RerenderDepthCap(harness)),'
           if (-not $r.Contains($line)) { throw 'registry line missing' }
-          Set-Content -NoNewline $reg $r.Replace($line + "`n", '').Replace($line + "`r`n", '')
+          [IO.File]::WriteAllText((Resolve-Path $reg), $r.Replace($line + "`n", '').Replace($line + "`r`n", ''))
           git --no-pager diff --stat
       - name: Build host (Debug x64)
         run: dotnet build tests/Reactor.AppTests.Host/Reactor.AppTests.Host.csproj -c Debug -p:Platform=x64
