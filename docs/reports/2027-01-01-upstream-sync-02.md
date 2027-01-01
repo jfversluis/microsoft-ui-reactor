@@ -128,13 +128,47 @@ The default was to adopt upstream's behaviour on MAUI, for parity.
 | | Upstream change | MAUI | Test |
 | --- | --- | --- | --- |
 | D1 | #1918/#1959 built-in subscriptions (`UseRenderEffect`) run right after the render | **Adopted** (`284a439d0`): MAUI's kernel host flushes render effects after the render | Engine test `ABuiltInSubscription_IsInPlaceBeforeTheChildrenMount_AndSeesTheirChanges`; without the flush it sees 0 |
-| D2 | #1918/#1959 a nested component's effects after the commit, in render order (parent first) | **Kept MAUI's order**: after the commit, deepest first, as React. **Lead decision needed** (§9) | the conformance suites pin only what both guarantee (spec 901 §13.7) |
+| D2 | #1918/#1959 a nested component's effects after the commit, in render order (parent first) | **Adopted, in the shared core** (lead's decision, §4.1): MAUI runs them in WinUI's order, from the core's `EffectQueue` both renderers use | `NeutralEffectOrderTests` (core); MAUI engine `Effects_RunAfterTheNativeCommit_InRenderOrder_AParentBeforeItsChildren` and two updated tests |
 | D3 | #1929 only the component that set state renders | Already MAUI's behaviour (spec 901 §13.7) | existing conformance + engine tests |
 | D4 | #1929 an unchanged element instance skips its render unless a context it reads changed | Already MAUI's: its engine returns before the gate for an unchanged element that isn't dirty; the arm stays WinUI-side | existing |
 | D5 | #1929/#1962 dirty-only walk over the same children array | In the core's diff; MAUI's host answers "no context, no full walk", so its output is unchanged | `09b179d6f`: 2 neutral tests (the dirty-only pass visits only the dirty children and returns them; a new array walks all), mutation-checked |
-| D6 | #2021 keyed reorders move panel children in place (no Unloaded/Loaded, focus kept) | The core's diff already issues a move; MAUI's `ChildHost` implements it as remove + insert, because MAUI's `Layout` has no move. **Not adopted** on MAUI: a keyed reorder still detaches the moved platform views there. Follow-up: a MAUI move that keeps focus (platform-specific), tracked in §9 | none new |
+| D6 | #2021 keyed reorders move panel children in place (no Unloaded/Loaded, focus kept) | The core's diff already issues a move; MAUI's `ChildHost` implements it as remove + insert, because MAUI's `Layout` has no move. **Not adopted** on MAUI, functionally correct: a keyed reorder still detaches and reattaches the moved platform views. Phase-9 follow-up (lead's decision) | none new |
 | D7 | #2020 skip diagnostic work when nothing listens | Adopted through the shared kernel host on WinUI; MAUI's engine has no such diagnostics | — |
 | D8 | #1926 render-purity analyzers REACTOR_STATE_002–008 | **Adopted**: they ship in the MAUI package too and apply to MAUI components (§2.2 item 10). STATE_006/008 needed the base-type lookup (§2.2 item 7) to fire at all | the `mur check` rule tests, green on Windows CI |
+
+### 4.1 D2: one effect order, in the core
+
+Lead's decision: effect order is core semantics, so the renderers must not diverge; MAUI adopts WinUI's (upstream's)
+order. The order used to live in each renderer: WinUI queued a component in its kernel host right after its render
+and ran the queue in that order; MAUI queued it after its children had reconciled and sorted the queue by depth,
+deepest first. It now lives in `Reactor.Core`:
+
+- `EffectQueue<TEntry>` (`src/Reactor.Core/Engine/EffectQueue.cs`): `BeginRender(node)` starts a render attempt and
+  retires the node's earlier entry; `ShouldQueue`/`TryAdd` queue a render that is the node's latest and left effects
+  pending; `IsCurrent(index)` says whether an entry is its node's latest. `ComponentNode` gains `Renders` and
+  `QueuedEffect` (moved from WinUI's derived node).
+- WinUI's `Reconciler.Effects.cs` keeps upstream's loop, failure delivery and recorded boundary, theme and contexts;
+  its list, its attempt numbering and its "latest entry" test are now the core's (12 lines; the selftest
+  lifecycle goldens pin the order).
+- MAUI's kernel host begins the attempt in `BeginAttempt` and queues the component in `FlushEffects`, right after the
+  render and before `ReconcileChildren`, as WinUI's does; `RunEffects` runs the current entries in queue order after
+  the native commit. MAUI's root has no render function of its own, so WinUI's "host root last" has no MAUI
+  counterpart.
+
+Tests: `NeutralEffectOrderTests` drives the shared kernel with a host that queues the way both renderers do (render
+order with a parent first and siblings in order; a component that renders again runs once, at its latest place; a
+render that schedules nothing isn't queued), and the "latest place" case fails with `IsCurrent` always true.
+The MAUI engine test renders a three-level tree and checks the order and that each effect sees its own native view
+under the root; it, the updated `Effects_RunAfterCommit_ParentFirst_…` and
+`Effects_RunInRenderOrder_WhenAMemoizedComponentSeparatesThem` (which pinned deepest first before) fail with the
+order reversed.
+
+Nothing in the MAUI renderer relied on deepest first. The MAUI components that use effects (`UseSystemBackButton`,
+`UseWindowLifecycle`, `UseResource`, dialogs, title bars, navigation hosts) attach to a window or start work, in
+any order; the system-back order is computed explicitly (depth, then mount sequence) at the time of the back, not
+by effect order; refs are set at mount, and the carousel controller and the wrapper slots use no component effects.
+The one test that pinned deepest first was the engine test above. Headless suites after the change: MAUI 2721/2721,
+engine 95/95, wrappers 149/149; device suites in §7.2.
 
 The fork's own WinUI behaviours that upstream now changes:
 
@@ -327,18 +361,14 @@ adds.
 For scale, upstream's own drift since sync 1 (7d7284f9 → 3cc7e955, JIT stocks, same runner type): reconcile −37%,
 skip-floor reconcile −96%, allocation per render −60%, Gen0 −19%. The stack keeps all of it.
 
-## 9. Open items for the lead
+## 9. Open items and the lead's decisions
 
-1. **D2, effect order across components.** WinUI now runs nested effects after the commit parent first (upstream);
-   MAUI runs them deepest first (React's order). Both are after the commit, so the observable difference is only the
-   order between components. Options: (a) keep each renderer's order (this branch; spec 901 §13.7 documents it);
-   (b) make MAUI parent first, for parity with WinUI, against React's order and the existing MAUI contract; (c) propose
-   deepest first upstream.
-2. **D6, MAUI keyed reorder.** MAUI still detaches moved children (no `Layout.Move`). A focus-keeping move is
-   platform work; proposed as a follow-up issue.
-3. **Release tooling** (#1878 `Publish-GitHubRelease.ps1`, `ReleaseChecks.ps1`, `release-notes.template.md`) lists
-   upstream's three packages, not the fork's `Microsoft.UI.Reactor.Core`. Not changed here: it would change those
-   scripts' test counts, and the fork doesn't release through them yet. Needed before the fork publishes a release.
+1. **D2, effect order across components: decided, MAUI adopts WinUI's order** (§4.1).
+2. **D6, MAUI keyed reorder: a phase-9 follow-up** (lead's decision). MAUI still detaches and reattaches moved
+   children (no `Layout.Move`), which is functionally correct; a focus-keeping in-place move is platform work.
+3. **Release tooling: a phase-9 release-readiness item** (lead's decision). #1878's `Publish-GitHubRelease.ps1`,
+   `ReleaseChecks.ps1` and `release-notes.template.md` list upstream's three packages, not the fork's
+   `Microsoft.UI.Reactor.Core`; they must before the fork publishes a release.
 4. **Deep chains** (§4): upstream's Debug stack limit; the fixture's host chain is 120 levels now. An upstream issue is
    worth filing.
 5. **The iPhone simulator** was replaced, and Android ran on a new API 36 AVD (§7.2).

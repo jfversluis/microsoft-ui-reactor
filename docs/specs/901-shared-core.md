@@ -382,7 +382,7 @@ against the code, the two walks differ in more than types:
 | Anchors | a `Border` per component; per-native state (attached DP, dictionaries keyed by `UIElement`) | none: a retained `Node` tree, natives flattened into the nearest host |
 | Re-render | a root pass per batch; `SelfTriggered` marks the path through skippable ancestors | a dirty-node list, rendered parents first |
 | Context | a traversal scope (`ContextScope`), consumers compare their last value | providers keep subscriber sets |
-| Effects | flushed right after each component's `Render()`, before its children mount | after the commit, deepest first |
+| Effects | flushed right after each component's `Render()`, before its children mount | after the commit, deepest first (both after the commit, in render order, since sync 2, §13.8) |
 
 Replacing WinUI's walk would rewrite about 14.5k lines of traversal under a no-behavior-change rule.
 2b instead extracts what makes a component a component, so both renderers get the same semantics
@@ -749,7 +749,7 @@ defensible and WinUI's can't change without breaking apps:
 | | WinUI | MAUI |
 |---|---|---|
 | A render error outside every boundary | an in-tree fallback in the component's place; the app keeps running | the root unmounts, then `UnhandledException` is raised (or the error rethrown), as React does |
-| When effects run | after the commit, in render order, a parent before its children, and the host's root render function last (upstream #1918, sync 2, §13.8; before it, right after the component's own render) | after the commit, deepest first, as React's `useEffect` does |
+| When effects run | after the commit, in render order, a parent before its children (the core's `EffectQueue`; upstream #1918, sync 2, §13.8; before it, right after the component's own render), and the host's root render function last | the same, from the same queue (sync 2; before it, deepest first). MAUI's root has no render function of its own |
 | Built-in subscriptions (`UseRenderEffect`: `UseObservable`, `UseExternalStore`, `UseCollection`, …) | right after the component's render | right after the component's render (sync 2) |
 | Duplicate sibling keys | a diagnostic; the diff continues and matches them to the wrong controls | `InvalidOperationException` before anything changes |
 
@@ -761,8 +761,8 @@ What both renderers guarantee is in the conformance suite (`Conformance_Lifecycl
 - a boundary shows its fallback for an error below it, runs the failed subtree's cleanups, leaves
   its siblings and their state alone, and retries its child when it re-renders.
 
-An app or library that depends on the order of effects across components, or on what an
-unhandled error does, depends on its renderer. Duplicate keys throw on MAUI because the shared diff
+An app or library that depends on what an unhandled error does depends on its renderer. The order of
+effects across components is shared since sync 2 (§13.8). Duplicate keys throw on MAUI because the shared diff
 would otherwise move one child's state to another silently; WinUI keeps reporting them, since
 throwing would break apps that render with them today. The hook-count check (§13.3) is MAUI-only for the
 same reason: turning it on for WinUI would throw in apps that call hooks conditionally today.
@@ -781,11 +781,20 @@ MAUI already did:
   on the dirty path are visited. Its host contract gains `MayHaveChangedContext`, `ShouldDeclineSkip(control,
   skipped)`, `NeedsFullWalkWhenSkipped` and `CountDirtyOnlyPass`; MAUI answers `false` and no-op, so its behaviour is
   unchanged (it skips every unchanged child either way).
-- **Effects after the commit** (#1918). WinUI queues a nested component's effects and runs them after the pass, in
-  render order with a parent before its children (the host's root render function last); MAUI runs them after the commit, deepest first, as before. The
-  cross-component order therefore still differs (the table above). The core gains `UseRenderEffect` for built-in hooks
-  that subscribe to an outside source or acquire during render; both renderers' kernel hosts flush those right after
-  the render (`FlushRenderEffects`), MAUI's since this sync.
+- **Effects after the commit, in one order** (#1918/#1959). A component's effects run after the commit, in the order
+  the components rendered: a parent before its children, siblings in order. The order is the core's
+  `EffectQueue<TEntry>` (`src/Reactor.Core/Engine/EffectQueue.cs`), which both renderers use. Each kernel host begins
+  a render attempt with `EffectQueue.BeginRender` (before an update installs the props) and queues the component right
+  after its render, before its output is reconciled (`IComponentRenderHost.FlushEffects`). A component that renders
+  again before the queue runs moves to its latest render's place, and its earlier entry is skipped. What an entry
+  records besides its node, and the loop that runs the queue, stay the renderer's: WinUI records the boundary, theme
+  and context values a failing effect needs and runs the queue once its host attached the new content (the host's
+  root render function last); MAUI runs it after the native commit. Lead decision D2 of sync 2: MAUI adopted this
+  order, replacing its deepest-first order (React's), so the renderers don't diverge on core semantics; nothing in
+  the MAUI renderer depended on deepest-first (`NeutralEffectOrderTests`, the MAUI engine's effect-order tests, the
+  full headless and device suites). The core also gains `UseRenderEffect` for built-in hooks that subscribe to an
+  outside source or acquire during render; both kernel hosts flush those right after the render
+  (`FlushRenderEffects`), MAUI's since this sync.
 - **The render scope** a component renders under is the core's thread-static `ContextScope.Current`, which WinUI's
   built-in strings read (#1871). MAUI restores the outer value after each render.
 - **Keyed moves** (#2021). The core's diff already moves a keyed child; WinUI's host now moves it in place

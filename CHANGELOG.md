@@ -261,7 +261,8 @@ Conventions for contributors:
 - **MAUI renderer (spec 901 §13.8).** The built-in hooks that subscribe to a source outside the tree
   (`UseObservable`, `UseObservableProperty`, `UseExternalStore`, `UseCollection`) subscribe right after
   their component renders, as on WinUI (#1918), so a change raised while the children mount isn't missed.
-  A component's own effects still run after the commit, deepest first. Upstream's render-purity analyzers
+  A component's own effects run after the commit in the order the components rendered, a parent before its
+  children, as on WinUI (#1959); they ran deepest first before. Upstream's render-purity analyzers
   (REACTOR_STATE_002–008) ship in the MAUI package too and apply to MAUI components.
 
 - **Reordering keyed children no longer raises `Unloaded` and `Loaded` on them (spec 042).** `VStack`,
