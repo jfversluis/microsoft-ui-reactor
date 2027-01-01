@@ -30,6 +30,19 @@ on:
     branches: [main]
     paths: *maui-paths
   workflow_dispatch:
+    inputs:
+      filter:
+        description: "Diagnostics: REACTOR_DEVICE_TEST_FILTER (Mac Catalyst only when set)"
+        default: ""
+      repeat:
+        description: "Diagnostics: REACTOR_DEVICE_TEST_REPEAT"
+        default: ""
+      gcms:
+        description: "Diagnostics: REACTOR_GC_STRESS_MS"
+        default: ""
+      trap:
+        description: "Diagnostics: REACTOR_MARSHALED_EXCEPTION_TRAP (1: keep AppKit's trap)"
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
@@ -41,6 +54,7 @@ permissions:
 jobs:
   build-and-test:
     name: Build and test (macOS)
+    if: github.event_name != 'workflow_dispatch' || inputs.filter == ''
     runs-on: xcode-27
     # Raised from 60: the Release build plus headless suites now take 39-60+ minutes on the hosted runner (4f-2's runs hit
     # 60 in the Release build after headless passed). Raised from 90 to 150: the hosted runner sometimes stalls inside one
@@ -189,7 +203,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [maccatalyst, ios]
+        platform: ${{ fromJSON(inputs.filter != '' && '["maccatalyst"]' || '["maccatalyst","ios"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -254,12 +268,16 @@ jobs:
           # (415 fixtures, more with 4f-2) passed it on Mac Catalyst. This only buys time: the real fix is sharding the
           # suite across jobs, a phase 9 item.
           REACTOR_DEVICE_TEST_TIMEOUT: 4200
+          REACTOR_DEVICE_TEST_FILTER: ${{ inputs.filter }}
+          REACTOR_DEVICE_TEST_REPEAT: ${{ inputs.repeat }}
+          REACTOR_GC_STRESS_MS: ${{ inputs.gcms }}
+          REACTOR_MARSHALED_EXCEPTION_TRAP: ${{ inputs.trap }}
 
       - name: Interop acceptance (spec 907 §3.5, §4.5, §5.4, a ReactorInterop=true build)
         # The third-party libraries (BlazorWebView, Syncfusion, SkiaSharp, Maps, CommunityToolkit; spec 907 §5's generated
         # wrappers of them, Wrappers_) and the multi-scene manifest two windows need are referenced only by an interop build;
         # the Mac is the one platform where both run unattended.
-        if: matrix.platform == 'maccatalyst' && !cancelled()
+        if: matrix.platform == 'maccatalyst' && !cancelled() && inputs.filter == ''
         run: |
           cp artifacts/device-tests/maccatalyst.tap artifacts/device-tests/maccatalyst-suite.tap 2>/dev/null || true
           # The suite's log, segments and hang samples: the interop run below starts a new report in the same folder.
