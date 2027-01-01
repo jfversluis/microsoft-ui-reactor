@@ -16,15 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: 'jit-stocks-a upstream 3cc7e955 vs sync2', legs: 'Headline,SkipFloor,RowMemo', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7c3e8b23975aef7cdb366b6dbe70b5650c98f55f' }
-          - { name: 'jit-stocks-b upstream 3cc7e955 vs sync2', legs: 'Headline,SkipFloor,RowMemo', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7c3e8b23975aef7cdb366b6dbe70b5650c98f55f' }
-          - { name: 'jit-workloads upstream 3cc7e955 vs sync2', legs: 'KeyedList,Flex,DataGrid', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7c3e8b23975aef7cdb366b6dbe70b5650c98f55f' }
-          - { name: 'jit-micro upstream 3cc7e955 vs sync2', legs: 'Micro', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7c3e8b23975aef7cdb366b6dbe70b5650c98f55f' }
-          - { name: 'aot-stocks upstream 3cc7e955 vs sync2', legs: 'Headline,SkipFloor', mode: aot, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7c3e8b23975aef7cdb366b6dbe70b5650c98f55f' }
-          - { name: 'aot-keyed upstream 3cc7e955 vs sync2', legs: 'KeyedList', mode: aot, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7c3e8b23975aef7cdb366b6dbe70b5650c98f55f' }
-          - { name: 'aot-flex upstream 3cc7e955 vs sync2', legs: 'Flex', mode: aot, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7c3e8b23975aef7cdb366b6dbe70b5650c98f55f' }
-          - { name: 'aot-datagrid upstream 3cc7e955 vs sync2', legs: 'DataGrid', mode: aot, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7c3e8b23975aef7cdb366b6dbe70b5650c98f55f' }
-          - { name: 'drift jit-stocks upstream 7d7284f9 vs 3cc7e955', legs: 'Headline,SkipFloor,RowMemo', mode: jit, base: '7d7284f94e64b50d72ba2beec9430415e13c949c', head: '3cc7e955f2d06a07188959367a0e2ba5de83353e' }
+          - { name: 'jit-stocks-c upstream 3cc7e955 vs sync2', legs: 'Headline,SkipFloor,RowMemo', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7c3e8b23975aef7cdb366b6dbe70b5650c98f55f' }
+          - { name: 'jit-stocks-d upstream 3cc7e955 vs sync2', legs: 'Headline,SkipFloor,RowMemo', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7c3e8b23975aef7cdb366b6dbe70b5650c98f55f' }
+          - { name: 'aot-stocks-b upstream 3cc7e955 vs sync2', legs: 'Headline,SkipFloor', mode: aot, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7c3e8b23975aef7cdb366b6dbe70b5650c98f55f' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
