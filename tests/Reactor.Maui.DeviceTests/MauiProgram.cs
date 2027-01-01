@@ -18,6 +18,8 @@ public static class MauiProgram
         // instead, so the supervisor reports a crash with this exception within seconds, not a hang 150 s later, and the
         // suite goes on at the next fixture. What an app does with such an exception is its own choice.
         MarshalDiagnostics.RecordLayouts();
+        // The nested-list NRE's mutant (flake ledger, round 3): the released views' hold off, their natives' peers still held.
+        Microsoft.UI.Reactor.Maui.Handlers.ReleasedPeersSeams.NoViewHold = Environment.GetEnvironmentVariable("REACTOR_RELEASED_VIEW_HOLD") == "0";
         ObjCRuntime.Runtime.MarshalManagedException += static (_, args) =>
         {
             Console.WriteLine("REACTOR-MARSHALED-EXCEPTION " + args.Exception.ToString().ReplaceLineEndings(" | "));

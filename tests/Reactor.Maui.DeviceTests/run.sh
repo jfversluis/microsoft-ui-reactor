@@ -73,7 +73,7 @@ case "$platform" in
       open -W -n "$app" --stderr "$segment" --env "REACTOR_DEVICE_TEST_FILTER=${REACTOR_DEVICE_TEST_FILTER:-}" \
         --env "REACTOR_DEVICE_TEST_FROM=$from" --env "REACTOR_MARSHALED_EXCEPTION_TRAP=${REACTOR_MARSHALED_EXCEPTION_TRAP:-}" \
         --env "REACTOR_DEVICE_TEST_REPEAT=${REACTOR_DEVICE_TEST_REPEAT:-}" --env "REACTOR_GC_STRESS_MS=${REACTOR_GC_STRESS_MS:-}" \
-        --env "REACTOR_MARSHAL_DIAG=${REACTOR_MARSHAL_DIAG:-}" &
+        --env "REACTOR_MARSHAL_DIAG=${REACTOR_MARSHAL_DIAG:-}" --env "REACTOR_RELEASED_VIEW_HOLD=${REACTOR_RELEASED_VIEW_HOLD:-}" &
       opener=$!
       current=""; current_since=$SECONDS; segment_since=$SECONDS; hung=""; timed_out=""; warned=""
       while kill -0 "$opener" 2>/dev/null; do
