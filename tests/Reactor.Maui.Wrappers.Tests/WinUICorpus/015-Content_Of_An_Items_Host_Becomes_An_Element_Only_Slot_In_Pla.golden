@@ -16,41 +16,6 @@ partial record ExpanderishElement : global::Microsoft.UI.Reactor.Core.Element
     public global::System.Action<global::App.Expanderish>[] Setters { get; init; }
         = global::System.Array.Empty<global::System.Action<global::App.Expanderish>>();
 
-    private sealed class __ContentSlot
-    {
-        internal static readonly global::Microsoft.UI.Xaml.DependencyProperty Owned =
-            global::Microsoft.UI.Xaml.DependencyProperty.RegisterAttached(
-                "ReactorOwnedContent", typeof(object), typeof(__ContentSlot), new global::Microsoft.UI.Xaml.PropertyMetadata(null));
-        private static readonly global::Microsoft.UI.Xaml.DependencyProperty Default =
-            global::Microsoft.UI.Xaml.DependencyProperty.RegisterAttached(
-                "ReactorDefaultContent", typeof(object), typeof(__ContentSlot), new global::Microsoft.UI.Xaml.PropertyMetadata(null));
-        private static readonly global::Microsoft.UI.Xaml.DependencyProperty Holds =
-            global::Microsoft.UI.Xaml.DependencyProperty.RegisterAttached(
-                "ReactorHoldsContent", typeof(bool), typeof(__ContentSlot), new global::Microsoft.UI.Xaml.PropertyMetadata(false));
-
-        internal static void Take(global::App.Expanderish c)
-        {
-            if ((bool)c.GetValue(Holds)) return;
-            var __local = c.ReadLocalValue(global::App.Expanderish.ContentProperty);
-            if (__local != global::Microsoft.UI.Xaml.DependencyProperty.UnsetValue) c.SetValue(Default, __local is null ? null : (object?)c.GetBindingExpression(global::App.Expanderish.ContentProperty)?.ParentBinding ?? __local);
-            c.SetValue(Holds, true);
-        }
-
-        internal static void Release(global::App.Expanderish c, bool mine)
-        {
-            if (!(bool)c.GetValue(Holds)) return;
-            var __default = c.ReadLocalValue(Default);
-            if (__default != global::Microsoft.UI.Xaml.DependencyProperty.UnsetValue) c.ClearValue(Default);
-            c.ClearValue(Holds);
-            if (!mine) return;
-            if (__default == global::Microsoft.UI.Xaml.DependencyProperty.UnsetValue
-                || __default is global::Microsoft.UI.Xaml.UIElement __u && global::Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(__u) is not null)
-                c.ClearValue(global::App.Expanderish.ContentProperty);
-            else if (__default is global::Microsoft.UI.Xaml.Data.BindingBase __binding) c.SetBinding(global::App.Expanderish.ContentProperty, __binding);
-            else c.SetValue(global::App.Expanderish.ContentProperty, __default);
-        }
-    }
-
     /// <summary>The descriptor the engine interprets for every <see cref="ExpanderishElement"/>.</summary>
     public static readonly global::Microsoft.UI.Reactor.Core.V1Protocol.Descriptor.ControlDescriptor<ExpanderishElement, global::App.Expanderish> Descriptor =
         new global::Microsoft.UI.Reactor.Core.V1Protocol.Descriptor.ControlDescriptor<ExpanderishElement, global::App.Expanderish>
@@ -61,55 +26,13 @@ partial record ExpanderishElement : global::Microsoft.UI.Reactor.Core.Element
             GetSetters = static e => e.Setters,
         }
         .OneWayConditional<bool>(static e => e.IsOpen!.Value, static (c, v) => c.IsOpen = v, static e => e.IsOpen.HasValue)
-        .ImperativeBridged(
-            mount: static (ctx, c, e) =>
-            {
-                c.ClearValue(__ContentSlot.Owned);
-                __ContentSlot.Release(c, false);
-                if (e.Content is not null)
-                {
-                    __ContentSlot.Take(c);
-                    var __child = ctx.MountChild(e.Content);
-                    c.SetValue(__ContentSlot.Owned, __child);
-                    c.Content = __child!;
-                }
-            },
-            update: static (ctx, c, __o, __n) =>
-            {
-                if (__o.Content is null && __n.Content is null) return;
-                var __owned = c.GetValue(__ContentSlot.Owned) as global::Microsoft.UI.Xaml.UIElement;
-                if (__n.Content is not null)
-                {
-                    var __next = ctx.ReconcileChild(__owned is null ? null : __o.Content, __n.Content, __owned);
-                    if (!ReferenceEquals(__owned, __next)) c.SetValue(__ContentSlot.Owned, __next);
-                    if (__next is null || !ReferenceEquals(c.GetValue(global::App.Expanderish.ContentProperty), __next))
-                    {
-                        if (__o.Content is not null && !ReferenceEquals(c.ReadLocalValue(global::App.Expanderish.ContentProperty), __owned)) __ContentSlot.Release(c, false);
-                        if (!ReferenceEquals(c.GetValue(global::App.Expanderish.ContentProperty), __next)) { __ContentSlot.Take(c); c.Content = __next!; }
-                    }
-                    return;
-                }
-                if (__owned is not null)
-                {
-                    ctx.ReconcileChild(__o.Content, null, __owned);
-                    c.ClearValue(__ContentSlot.Owned);
-                    __ContentSlot.Release(c, ReferenceEquals(c.GetValue(global::App.Expanderish.ContentProperty), __owned));
-                    return;
-                }
-                __ContentSlot.Release(c, __o.Content is not null && c.ReadLocalValue(global::App.Expanderish.ContentProperty) is null);
-            },
-            unmount: static (ctx, c) =>
-            {
-                if (c.GetValue(__ContentSlot.Owned) is global::Microsoft.UI.Xaml.UIElement __owned)
-                {
-                    c.ClearValue(__ContentSlot.Owned);
-                    ctx.Reconciler.UnmountChild(__owned);
-                    __ContentSlot.Release(c, ReferenceEquals(c.GetValue(global::App.Expanderish.ContentProperty), __owned));
-                    return;
-                }
-                if (global::Microsoft.UI.Reactor.Core.Reconciler.GetElementTag(c) is not ExpanderishElement __e) return;
-                if (__e.Content is not null) __ContentSlot.Release(c, c.ReadLocalValue(global::App.Expanderish.ContentProperty) is null);
-            });
+        .ElementSlot(new global::Microsoft.UI.Reactor.Core.V1Protocol.Descriptor.ElementSlotOptions<ExpanderishElement, global::App.Expanderish>
+        {
+            GetChild = static e => e.Content,
+            GetProperty = static () => global::App.Expanderish.ContentProperty,
+            Read = static c => c.Content,
+            Write = static (c, v) => c.Content = v!,
+        });
 
     static ExpanderishElement()
     {

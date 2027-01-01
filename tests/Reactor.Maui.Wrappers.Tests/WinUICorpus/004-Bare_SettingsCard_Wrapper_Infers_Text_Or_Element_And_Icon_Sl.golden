@@ -64,146 +64,6 @@ partial record SettingsCardElement : global::Microsoft.UI.Reactor.Core.Element
         else if (__target.Command is { IsEnabled: true } __command) global::Microsoft.UI.Reactor.Core.CommandBindings.Invoke(__command);
     };
 
-    private sealed class __HeaderContentSlot
-    {
-        internal static readonly global::Microsoft.UI.Xaml.DependencyProperty Owned =
-            global::Microsoft.UI.Xaml.DependencyProperty.RegisterAttached(
-                "ReactorOwnedHeaderContent", typeof(object), typeof(__HeaderContentSlot), new global::Microsoft.UI.Xaml.PropertyMetadata(null));
-        private static readonly global::Microsoft.UI.Xaml.DependencyProperty Default =
-            global::Microsoft.UI.Xaml.DependencyProperty.RegisterAttached(
-                "ReactorDefaultHeaderContent", typeof(object), typeof(__HeaderContentSlot), new global::Microsoft.UI.Xaml.PropertyMetadata(null));
-        private static readonly global::Microsoft.UI.Xaml.DependencyProperty Holds =
-            global::Microsoft.UI.Xaml.DependencyProperty.RegisterAttached(
-                "ReactorHoldsHeaderContent", typeof(bool), typeof(__HeaderContentSlot), new global::Microsoft.UI.Xaml.PropertyMetadata(false));
-
-        internal static void Take(global::CommunityToolkit.WinUI.Controls.SettingsCard c)
-        {
-            if ((bool)c.GetValue(Holds)) return;
-            var __local = c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderProperty);
-            if (__local != global::Microsoft.UI.Xaml.DependencyProperty.UnsetValue) c.SetValue(Default, __local is null ? null : (object?)c.GetBindingExpression(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderProperty)?.ParentBinding ?? __local);
-            c.SetValue(Holds, true);
-        }
-
-        internal static void Release(global::CommunityToolkit.WinUI.Controls.SettingsCard c, bool mine)
-        {
-            if (!(bool)c.GetValue(Holds)) return;
-            var __default = c.ReadLocalValue(Default);
-            if (__default != global::Microsoft.UI.Xaml.DependencyProperty.UnsetValue) c.ClearValue(Default);
-            c.ClearValue(Holds);
-            if (!mine) return;
-            if (__default == global::Microsoft.UI.Xaml.DependencyProperty.UnsetValue
-                || __default is global::Microsoft.UI.Xaml.UIElement __u && global::Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(__u) is not null)
-                c.ClearValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderProperty);
-            else if (__default is global::Microsoft.UI.Xaml.Data.BindingBase __binding) c.SetBinding(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderProperty, __binding);
-            else c.SetValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderProperty, __default);
-        }
-    }
-
-    private sealed class __DescriptionContentSlot
-    {
-        internal static readonly global::Microsoft.UI.Xaml.DependencyProperty Owned =
-            global::Microsoft.UI.Xaml.DependencyProperty.RegisterAttached(
-                "ReactorOwnedDescriptionContent", typeof(object), typeof(__DescriptionContentSlot), new global::Microsoft.UI.Xaml.PropertyMetadata(null));
-        private static readonly global::Microsoft.UI.Xaml.DependencyProperty Default =
-            global::Microsoft.UI.Xaml.DependencyProperty.RegisterAttached(
-                "ReactorDefaultDescriptionContent", typeof(object), typeof(__DescriptionContentSlot), new global::Microsoft.UI.Xaml.PropertyMetadata(null));
-        private static readonly global::Microsoft.UI.Xaml.DependencyProperty Holds =
-            global::Microsoft.UI.Xaml.DependencyProperty.RegisterAttached(
-                "ReactorHoldsDescriptionContent", typeof(bool), typeof(__DescriptionContentSlot), new global::Microsoft.UI.Xaml.PropertyMetadata(false));
-
-        internal static void Take(global::CommunityToolkit.WinUI.Controls.SettingsCard c)
-        {
-            if ((bool)c.GetValue(Holds)) return;
-            var __local = c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.DescriptionProperty);
-            if (__local != global::Microsoft.UI.Xaml.DependencyProperty.UnsetValue) c.SetValue(Default, __local is null ? null : (object?)c.GetBindingExpression(global::CommunityToolkit.WinUI.Controls.SettingsCard.DescriptionProperty)?.ParentBinding ?? __local);
-            c.SetValue(Holds, true);
-        }
-
-        internal static void Release(global::CommunityToolkit.WinUI.Controls.SettingsCard c, bool mine)
-        {
-            if (!(bool)c.GetValue(Holds)) return;
-            var __default = c.ReadLocalValue(Default);
-            if (__default != global::Microsoft.UI.Xaml.DependencyProperty.UnsetValue) c.ClearValue(Default);
-            c.ClearValue(Holds);
-            if (!mine) return;
-            if (__default == global::Microsoft.UI.Xaml.DependencyProperty.UnsetValue
-                || __default is global::Microsoft.UI.Xaml.UIElement __u && global::Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(__u) is not null)
-                c.ClearValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.DescriptionProperty);
-            else if (__default is global::Microsoft.UI.Xaml.Data.BindingBase __binding) c.SetBinding(global::CommunityToolkit.WinUI.Controls.SettingsCard.DescriptionProperty, __binding);
-            else c.SetValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.DescriptionProperty, __default);
-        }
-    }
-
-    private sealed class __HeaderIconSlot
-    {
-        internal static readonly global::Microsoft.UI.Xaml.DependencyProperty Owned =
-            global::Microsoft.UI.Xaml.DependencyProperty.RegisterAttached(
-                "ReactorOwnedHeaderIcon", typeof(object), typeof(__HeaderIconSlot), new global::Microsoft.UI.Xaml.PropertyMetadata(null));
-        private static readonly global::Microsoft.UI.Xaml.DependencyProperty Default =
-            global::Microsoft.UI.Xaml.DependencyProperty.RegisterAttached(
-                "ReactorDefaultHeaderIcon", typeof(object), typeof(__HeaderIconSlot), new global::Microsoft.UI.Xaml.PropertyMetadata(null));
-        private static readonly global::Microsoft.UI.Xaml.DependencyProperty Holds =
-            global::Microsoft.UI.Xaml.DependencyProperty.RegisterAttached(
-                "ReactorHoldsHeaderIcon", typeof(bool), typeof(__HeaderIconSlot), new global::Microsoft.UI.Xaml.PropertyMetadata(false));
-
-        internal static void Take(global::CommunityToolkit.WinUI.Controls.SettingsCard c)
-        {
-            if ((bool)c.GetValue(Holds)) return;
-            var __local = c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderIconProperty);
-            if (__local != global::Microsoft.UI.Xaml.DependencyProperty.UnsetValue) c.SetValue(Default, __local is null ? null : (object?)c.GetBindingExpression(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderIconProperty)?.ParentBinding ?? __local);
-            c.SetValue(Holds, true);
-        }
-
-        internal static void Release(global::CommunityToolkit.WinUI.Controls.SettingsCard c, bool mine)
-        {
-            if (!(bool)c.GetValue(Holds)) return;
-            var __default = c.ReadLocalValue(Default);
-            if (__default != global::Microsoft.UI.Xaml.DependencyProperty.UnsetValue) c.ClearValue(Default);
-            c.ClearValue(Holds);
-            if (!mine) return;
-            if (__default == global::Microsoft.UI.Xaml.DependencyProperty.UnsetValue
-                || __default is global::Microsoft.UI.Xaml.UIElement __u && global::Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(__u) is not null)
-                c.ClearValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderIconProperty);
-            else if (__default is global::Microsoft.UI.Xaml.Data.BindingBase __binding) c.SetBinding(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderIconProperty, __binding);
-            else c.SetValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderIconProperty, __default);
-        }
-    }
-
-    private sealed class __ActionIconSlot
-    {
-        internal static readonly global::Microsoft.UI.Xaml.DependencyProperty Owned =
-            global::Microsoft.UI.Xaml.DependencyProperty.RegisterAttached(
-                "ReactorOwnedActionIcon", typeof(object), typeof(__ActionIconSlot), new global::Microsoft.UI.Xaml.PropertyMetadata(null));
-        private static readonly global::Microsoft.UI.Xaml.DependencyProperty Default =
-            global::Microsoft.UI.Xaml.DependencyProperty.RegisterAttached(
-                "ReactorDefaultActionIcon", typeof(object), typeof(__ActionIconSlot), new global::Microsoft.UI.Xaml.PropertyMetadata(null));
-        private static readonly global::Microsoft.UI.Xaml.DependencyProperty Holds =
-            global::Microsoft.UI.Xaml.DependencyProperty.RegisterAttached(
-                "ReactorHoldsActionIcon", typeof(bool), typeof(__ActionIconSlot), new global::Microsoft.UI.Xaml.PropertyMetadata(false));
-
-        internal static void Take(global::CommunityToolkit.WinUI.Controls.SettingsCard c)
-        {
-            if ((bool)c.GetValue(Holds)) return;
-            var __local = c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.ActionIconProperty);
-            if (__local != global::Microsoft.UI.Xaml.DependencyProperty.UnsetValue) c.SetValue(Default, __local is null ? null : (object?)c.GetBindingExpression(global::CommunityToolkit.WinUI.Controls.SettingsCard.ActionIconProperty)?.ParentBinding ?? __local);
-            c.SetValue(Holds, true);
-        }
-
-        internal static void Release(global::CommunityToolkit.WinUI.Controls.SettingsCard c, bool mine)
-        {
-            if (!(bool)c.GetValue(Holds)) return;
-            var __default = c.ReadLocalValue(Default);
-            if (__default != global::Microsoft.UI.Xaml.DependencyProperty.UnsetValue) c.ClearValue(Default);
-            c.ClearValue(Holds);
-            if (!mine) return;
-            if (__default == global::Microsoft.UI.Xaml.DependencyProperty.UnsetValue
-                || __default is global::Microsoft.UI.Xaml.UIElement __u && global::Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(__u) is not null)
-                c.ClearValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.ActionIconProperty);
-            else if (__default is global::Microsoft.UI.Xaml.Data.BindingBase __binding) c.SetBinding(global::CommunityToolkit.WinUI.Controls.SettingsCard.ActionIconProperty, __binding);
-            else c.SetValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.ActionIconProperty, __default);
-        }
-    }
-
     /// <summary>The descriptor the engine interprets for every <see cref="SettingsCardElement"/>.</summary>
     public static readonly global::Microsoft.UI.Reactor.Core.V1Protocol.Descriptor.ControlDescriptor<SettingsCardElement, global::CommunityToolkit.WinUI.Controls.SettingsCard> Descriptor =
         global::Microsoft.UI.Reactor.Core.CommandBindings.BindCommand(
@@ -236,232 +96,36 @@ partial record SettingsCardElement : global::Microsoft.UI.Reactor.Core.Element
             mount:   static (ctx, c, e) => __GetEventOwner(c).Active = true,
             update:  static (ctx, c, o, n) => { },
             unmount: static (ctx, c) => __GetEventOwner(c).Active = false)
-        .ImperativeBridged(
-            mount: static (ctx, c, e) =>
-            {
-                c.ClearValue(__HeaderContentSlot.Owned);
-                __HeaderContentSlot.Release(c, false);
-                if (e.HeaderContent is not null)
-                {
-                    __HeaderContentSlot.Take(c);
-                    var __child = ctx.MountChild(e.HeaderContent);
-                    c.SetValue(__HeaderContentSlot.Owned, __child);
-                    c.Header = __child!;
-                }
-                else if (e.Header is not null) { __HeaderContentSlot.Take(c); c.Header = e.Header; }
-            },
-            update: static (ctx, c, __o, __n) =>
-            {
-                if (__o.HeaderContent is null && __n.HeaderContent is null)
-                {
-                    if (__o.Header == __n.Header) return;
-                    if (__n.Header is not null) { if (__o.Header is not null && !(c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderProperty) is string __prevText && __prevText == __o.Header)) __HeaderContentSlot.Release(c, false); __HeaderContentSlot.Take(c); c.Header = __n.Header; }
-                    else __HeaderContentSlot.Release(c, c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderProperty) is string __oldText && __oldText == __o.Header);
-                    return;
-                }
-                var __owned = c.GetValue(__HeaderContentSlot.Owned) as global::Microsoft.UI.Xaml.UIElement;
-                if (__n.HeaderContent is not null)
-                {
-                    var __next = ctx.ReconcileChild(__owned is null ? null : __o.HeaderContent, __n.HeaderContent, __owned);
-                    if (!ReferenceEquals(__owned, __next)) c.SetValue(__HeaderContentSlot.Owned, __next);
-                    if (__next is null || !ReferenceEquals(c.GetValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderProperty), __next))
-                    {
-                        if (__o.HeaderContent is not null ? !ReferenceEquals(c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderProperty), __owned) : __o.Header is not null && !(c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderProperty) is string __prevText && __prevText == __o.Header)) __HeaderContentSlot.Release(c, false);
-                        if (!ReferenceEquals(c.GetValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderProperty), __next)) { __HeaderContentSlot.Take(c); c.Header = __next!; }
-                    }
-                    return;
-                }
-                if (__owned is not null)
-                {
-                    ctx.ReconcileChild(__o.HeaderContent, null, __owned);
-                    c.ClearValue(__HeaderContentSlot.Owned);
-                    if (__n.Header is not null) { if (!ReferenceEquals(c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderProperty), __owned)) __HeaderContentSlot.Release(c, false); __HeaderContentSlot.Take(c); c.Header = __n.Header; }
-                    else __HeaderContentSlot.Release(c, ReferenceEquals(c.GetValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderProperty), __owned));
-                    return;
-                }
-                if (__n.Header is not null) { if (c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderProperty) is not null) __HeaderContentSlot.Release(c, false); __HeaderContentSlot.Take(c); c.Header = __n.Header; }
-                else __HeaderContentSlot.Release(c, c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderProperty) is null);
-            },
-            unmount: static (ctx, c) =>
-            {
-                if (c.GetValue(__HeaderContentSlot.Owned) is global::Microsoft.UI.Xaml.UIElement __owned)
-                {
-                    c.ClearValue(__HeaderContentSlot.Owned);
-                    ctx.Reconciler.UnmountChild(__owned);
-                    __HeaderContentSlot.Release(c, ReferenceEquals(c.GetValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderProperty), __owned));
-                    return;
-                }
-                if (global::Microsoft.UI.Reactor.Core.Reconciler.GetElementTag(c) is not SettingsCardElement __e) return;
-                if (__e.HeaderContent is not null) { __HeaderContentSlot.Release(c, c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderProperty) is null); }
-                else if (__e.Header is not null) __HeaderContentSlot.Release(c, c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderProperty) is string __unmountText && __unmountText == __e.Header);
-            })
-        .ImperativeBridged(
-            mount: static (ctx, c, e) =>
-            {
-                c.ClearValue(__DescriptionContentSlot.Owned);
-                __DescriptionContentSlot.Release(c, false);
-                if (e.DescriptionContent is not null)
-                {
-                    __DescriptionContentSlot.Take(c);
-                    var __child = ctx.MountChild(e.DescriptionContent);
-                    c.SetValue(__DescriptionContentSlot.Owned, __child);
-                    c.Description = __child!;
-                }
-                else if (e.Description is not null) { __DescriptionContentSlot.Take(c); c.Description = e.Description; }
-            },
-            update: static (ctx, c, __o, __n) =>
-            {
-                if (__o.DescriptionContent is null && __n.DescriptionContent is null)
-                {
-                    if (__o.Description == __n.Description) return;
-                    if (__n.Description is not null) { if (__o.Description is not null && !(c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.DescriptionProperty) is string __prevText && __prevText == __o.Description)) __DescriptionContentSlot.Release(c, false); __DescriptionContentSlot.Take(c); c.Description = __n.Description; }
-                    else __DescriptionContentSlot.Release(c, c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.DescriptionProperty) is string __oldText && __oldText == __o.Description);
-                    return;
-                }
-                var __owned = c.GetValue(__DescriptionContentSlot.Owned) as global::Microsoft.UI.Xaml.UIElement;
-                if (__n.DescriptionContent is not null)
-                {
-                    var __next = ctx.ReconcileChild(__owned is null ? null : __o.DescriptionContent, __n.DescriptionContent, __owned);
-                    if (!ReferenceEquals(__owned, __next)) c.SetValue(__DescriptionContentSlot.Owned, __next);
-                    if (__next is null || !ReferenceEquals(c.GetValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.DescriptionProperty), __next))
-                    {
-                        if (__o.DescriptionContent is not null ? !ReferenceEquals(c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.DescriptionProperty), __owned) : __o.Description is not null && !(c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.DescriptionProperty) is string __prevText && __prevText == __o.Description)) __DescriptionContentSlot.Release(c, false);
-                        if (!ReferenceEquals(c.GetValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.DescriptionProperty), __next)) { __DescriptionContentSlot.Take(c); c.Description = __next!; }
-                    }
-                    return;
-                }
-                if (__owned is not null)
-                {
-                    ctx.ReconcileChild(__o.DescriptionContent, null, __owned);
-                    c.ClearValue(__DescriptionContentSlot.Owned);
-                    if (__n.Description is not null) { if (!ReferenceEquals(c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.DescriptionProperty), __owned)) __DescriptionContentSlot.Release(c, false); __DescriptionContentSlot.Take(c); c.Description = __n.Description; }
-                    else __DescriptionContentSlot.Release(c, ReferenceEquals(c.GetValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.DescriptionProperty), __owned));
-                    return;
-                }
-                if (__n.Description is not null) { if (c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.DescriptionProperty) is not null) __DescriptionContentSlot.Release(c, false); __DescriptionContentSlot.Take(c); c.Description = __n.Description; }
-                else __DescriptionContentSlot.Release(c, c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.DescriptionProperty) is null);
-            },
-            unmount: static (ctx, c) =>
-            {
-                if (c.GetValue(__DescriptionContentSlot.Owned) is global::Microsoft.UI.Xaml.UIElement __owned)
-                {
-                    c.ClearValue(__DescriptionContentSlot.Owned);
-                    ctx.Reconciler.UnmountChild(__owned);
-                    __DescriptionContentSlot.Release(c, ReferenceEquals(c.GetValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.DescriptionProperty), __owned));
-                    return;
-                }
-                if (global::Microsoft.UI.Reactor.Core.Reconciler.GetElementTag(c) is not SettingsCardElement __e) return;
-                if (__e.DescriptionContent is not null) { __DescriptionContentSlot.Release(c, c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.DescriptionProperty) is null); }
-                else if (__e.Description is not null) __DescriptionContentSlot.Release(c, c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.DescriptionProperty) is string __unmountText && __unmountText == __e.Description);
-            })
-        .ImperativeBridged(
-            mount: static (ctx, c, e) =>
-            {
-                c.ClearValue(__HeaderIconSlot.Owned);
-                __HeaderIconSlot.Release(c, false);
-                if (e.HeaderIcon is not null)
-                {
-                    __HeaderIconSlot.Take(c);
-                    var __child = ctx.MountChild(global::Microsoft.UI.Reactor.Factories.Icon(e.HeaderIcon));
-                    c.SetValue(__HeaderIconSlot.Owned, __child);
-                    c.HeaderIcon = (global::Microsoft.UI.Xaml.Controls.IconElement)__child!;
-                }
-            },
-            update: static (ctx, c, __o, __n) =>
-            {
-                if (__o.HeaderIcon is null && __n.HeaderIcon is null) return;
-                var __owned = c.GetValue(__HeaderIconSlot.Owned) as global::Microsoft.UI.Xaml.UIElement;
-                if (__n.HeaderIcon is not null)
-                {
-                    if (__owned is not null && global::System.Object.Equals(__o.HeaderIcon, __n.HeaderIcon))
-                    {
-                        if (!ReferenceEquals(c.GetValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderIconProperty), __owned)) { if (!ReferenceEquals(c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderIconProperty), __owned)) __HeaderIconSlot.Release(c, false); __HeaderIconSlot.Take(c); c.HeaderIcon = (global::Microsoft.UI.Xaml.Controls.IconElement)__owned!; }
-                        return;
-                    }
-                    var __next = ctx.ReconcileChild(__owned is null || __o.HeaderIcon is null ? null : global::Microsoft.UI.Reactor.Factories.Icon(__o.HeaderIcon), global::Microsoft.UI.Reactor.Factories.Icon(__n.HeaderIcon), __owned);
-                    if (!ReferenceEquals(__owned, __next)) c.SetValue(__HeaderIconSlot.Owned, __next);
-                    if (__next is null || !ReferenceEquals(c.GetValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderIconProperty), __next))
-                    {
-                        if (__o.HeaderIcon is not null && !ReferenceEquals(c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderIconProperty), __owned)) __HeaderIconSlot.Release(c, false);
-                        if (!ReferenceEquals(c.GetValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderIconProperty), __next)) { __HeaderIconSlot.Take(c); c.HeaderIcon = (global::Microsoft.UI.Xaml.Controls.IconElement)__next!; }
-                    }
-                    return;
-                }
-                if (__owned is not null)
-                {
-                    ctx.ReconcileChild(__o.HeaderIcon is null ? null : global::Microsoft.UI.Reactor.Factories.Icon(__o.HeaderIcon), null, __owned);
-                    c.ClearValue(__HeaderIconSlot.Owned);
-                    __HeaderIconSlot.Release(c, ReferenceEquals(c.GetValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderIconProperty), __owned));
-                    return;
-                }
-                __HeaderIconSlot.Release(c, __o.HeaderIcon is not null && c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderIconProperty) is null);
-            },
-            unmount: static (ctx, c) =>
-            {
-                if (c.GetValue(__HeaderIconSlot.Owned) is global::Microsoft.UI.Xaml.UIElement __owned)
-                {
-                    c.ClearValue(__HeaderIconSlot.Owned);
-                    ctx.Reconciler.UnmountChild(__owned);
-                    __HeaderIconSlot.Release(c, ReferenceEquals(c.GetValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderIconProperty), __owned));
-                    return;
-                }
-                if (global::Microsoft.UI.Reactor.Core.Reconciler.GetElementTag(c) is not SettingsCardElement __e) return;
-                if (__e.HeaderIcon is not null) __HeaderIconSlot.Release(c, c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderIconProperty) is null);
-            })
-        .ImperativeBridged(
-            mount: static (ctx, c, e) =>
-            {
-                c.ClearValue(__ActionIconSlot.Owned);
-                __ActionIconSlot.Release(c, false);
-                if (e.ActionIcon is not null)
-                {
-                    __ActionIconSlot.Take(c);
-                    var __child = ctx.MountChild(global::Microsoft.UI.Reactor.Factories.Icon(e.ActionIcon));
-                    c.SetValue(__ActionIconSlot.Owned, __child);
-                    c.ActionIcon = (global::Microsoft.UI.Xaml.Controls.IconElement)__child!;
-                }
-            },
-            update: static (ctx, c, __o, __n) =>
-            {
-                if (__o.ActionIcon is null && __n.ActionIcon is null) return;
-                var __owned = c.GetValue(__ActionIconSlot.Owned) as global::Microsoft.UI.Xaml.UIElement;
-                if (__n.ActionIcon is not null)
-                {
-                    if (__owned is not null && global::System.Object.Equals(__o.ActionIcon, __n.ActionIcon))
-                    {
-                        if (!ReferenceEquals(c.GetValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.ActionIconProperty), __owned)) { if (!ReferenceEquals(c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.ActionIconProperty), __owned)) __ActionIconSlot.Release(c, false); __ActionIconSlot.Take(c); c.ActionIcon = (global::Microsoft.UI.Xaml.Controls.IconElement)__owned!; }
-                        return;
-                    }
-                    var __next = ctx.ReconcileChild(__owned is null || __o.ActionIcon is null ? null : global::Microsoft.UI.Reactor.Factories.Icon(__o.ActionIcon), global::Microsoft.UI.Reactor.Factories.Icon(__n.ActionIcon), __owned);
-                    if (!ReferenceEquals(__owned, __next)) c.SetValue(__ActionIconSlot.Owned, __next);
-                    if (__next is null || !ReferenceEquals(c.GetValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.ActionIconProperty), __next))
-                    {
-                        if (__o.ActionIcon is not null && !ReferenceEquals(c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.ActionIconProperty), __owned)) __ActionIconSlot.Release(c, false);
-                        if (!ReferenceEquals(c.GetValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.ActionIconProperty), __next)) { __ActionIconSlot.Take(c); c.ActionIcon = (global::Microsoft.UI.Xaml.Controls.IconElement)__next!; }
-                    }
-                    return;
-                }
-                if (__owned is not null)
-                {
-                    ctx.ReconcileChild(__o.ActionIcon is null ? null : global::Microsoft.UI.Reactor.Factories.Icon(__o.ActionIcon), null, __owned);
-                    c.ClearValue(__ActionIconSlot.Owned);
-                    __ActionIconSlot.Release(c, ReferenceEquals(c.GetValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.ActionIconProperty), __owned));
-                    return;
-                }
-                __ActionIconSlot.Release(c, __o.ActionIcon is not null && c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.ActionIconProperty) is null);
-            },
-            unmount: static (ctx, c) =>
-            {
-                if (c.GetValue(__ActionIconSlot.Owned) is global::Microsoft.UI.Xaml.UIElement __owned)
-                {
-                    c.ClearValue(__ActionIconSlot.Owned);
-                    ctx.Reconciler.UnmountChild(__owned);
-                    __ActionIconSlot.Release(c, ReferenceEquals(c.GetValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.ActionIconProperty), __owned));
-                    return;
-                }
-                if (global::Microsoft.UI.Reactor.Core.Reconciler.GetElementTag(c) is not SettingsCardElement __e) return;
-                if (__e.ActionIcon is not null) __ActionIconSlot.Release(c, c.ReadLocalValue(global::CommunityToolkit.WinUI.Controls.SettingsCard.ActionIconProperty) is null);
-            }),
+        .ElementSlot(new global::Microsoft.UI.Reactor.Core.V1Protocol.Descriptor.ElementSlotOptions<SettingsCardElement, global::CommunityToolkit.WinUI.Controls.SettingsCard>
+        {
+            GetChild = static e => e.HeaderContent,
+            GetText = static e => e.Header,
+            GetProperty = static () => global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderProperty,
+            Read = static c => c.Header,
+            Write = static (c, v) => c.Header = v!,
+        })
+        .ElementSlot(new global::Microsoft.UI.Reactor.Core.V1Protocol.Descriptor.ElementSlotOptions<SettingsCardElement, global::CommunityToolkit.WinUI.Controls.SettingsCard>
+        {
+            GetChild = static e => e.DescriptionContent,
+            GetText = static e => e.Description,
+            GetProperty = static () => global::CommunityToolkit.WinUI.Controls.SettingsCard.DescriptionProperty,
+            Read = static c => c.Description,
+            Write = static (c, v) => c.Description = v!,
+        })
+        .ElementSlot(new global::Microsoft.UI.Reactor.Core.V1Protocol.Descriptor.ElementSlotOptions<SettingsCardElement, global::CommunityToolkit.WinUI.Controls.SettingsCard>
+        {
+            GetChild = static e => e.HeaderIcon is { } __icon ? global::Microsoft.UI.Reactor.Factories.Icon(__icon) : null,
+            GetIcon = static e => e.HeaderIcon,
+            GetProperty = static () => global::CommunityToolkit.WinUI.Controls.SettingsCard.HeaderIconProperty,
+            Write = static (c, v) => c.HeaderIcon = (global::Microsoft.UI.Xaml.Controls.IconElement)v!,
+        })
+        .ElementSlot(new global::Microsoft.UI.Reactor.Core.V1Protocol.Descriptor.ElementSlotOptions<SettingsCardElement, global::CommunityToolkit.WinUI.Controls.SettingsCard>
+        {
+            GetChild = static e => e.ActionIcon is { } __icon ? global::Microsoft.UI.Reactor.Factories.Icon(__icon) : null,
+            GetIcon = static e => e.ActionIcon,
+            GetProperty = static () => global::CommunityToolkit.WinUI.Controls.SettingsCard.ActionIconProperty,
+            Write = static (c, v) => c.ActionIcon = (global::Microsoft.UI.Xaml.Controls.IconElement)v!,
+        }),
             static e => e.Command);
 
     static SettingsCardElement()
