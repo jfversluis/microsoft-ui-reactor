@@ -91,6 +91,10 @@ public static class Sessions
                 {
                     // PR4: the harness launches the app and attaches to its top-level window; WinCore's own launch can't
                     // find an untitled window (Calculator's, characterization run 49142662683).
+                    // V-9: WinUI draws the initial focus element's focus rectangle only when the desktop's last input
+                    // was the keyboard, which varied between sessions (W21's Home flyout item: 298 vs 546 light pixels,
+                    // runs 53179472509, 53189383136). A Shift tap before every launch makes it the same for both apps.
+                    WindowsInput.ShiftTap();
                     var proc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(t.App, arguments) { UseShellExecute = false })!;
                     var hwnd = IntPtr.Zero;
                     for (var until = DateTime.UtcNow.AddSeconds(60); hwnd == IntPtr.Zero && DateTime.UtcNow < until; Thread.Sleep(500))
