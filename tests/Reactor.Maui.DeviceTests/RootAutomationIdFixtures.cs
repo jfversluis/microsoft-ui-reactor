@@ -36,11 +36,12 @@ public static partial class Fixtures
         Note($"{root}: plain MAUI with the id [{string.Join(", ", plain)}] (from {plainFrom}); plain without, its label carrying it [{string.Join(", ", labelOnly)}] (from {labelFrom}); Reactor [{string.Join(", ", reactor)}] (from {reactorFrom}), managed {page.AutomationId}");
         c.Unmount();
 
-        // Characterized: MAUI's Windows ShellHandler maps from ElementMapper, not ViewMapper, so plain MAUI's Shell puts no
-        // id on the Windows native (an upstream issue, pending approval). There Reactor must match it too (nothing), and the
+        // Characterized: plain MAUI's Shell puts no id on the Windows or Android native (MAUI's ShellHandler mapper is built on
+        // ElementMapper, not ViewMapper: Windows run 53178650159, Android run at c8eb3f048); iOS and Mac Catalyst carry it (the
+        // renderer maps ViewMapper). An upstream issue, pending approval. There Reactor must match it too (nothing), and the
         // reader's control and the managed id below still hold; if MAUI starts mapping it, this expectation fails and goes.
-        if (OperatingSystem.IsWindows() && root == "Shell")
-            Check(plain.Count == 0, $"{root}: plain MAUI's Windows Shell puts no id on the native (characterized: [{string.Join(", ", plain)}])");
+        if ((OperatingSystem.IsWindows() || OperatingSystem.IsAndroid()) && root == "Shell")
+            Check(plain.Count == 0, $"{root}: plain MAUI's Shell puts no id on this platform's native (characterized: [{string.Join(", ", plain)}])");
         else
             Check(plain.Count > 0, $"{root}: plain MAUI puts the id on the platform (positive control: [{string.Join(", ", plain)}])");
         Check(labelOnly.Count > 0 && !labelOnly.Intersect(plain).Any(),
