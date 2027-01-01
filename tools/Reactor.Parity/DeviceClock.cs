@@ -31,8 +31,10 @@ public static class DeviceClock
                 var adb = udid is null ? "" : $"-s {udid} ";
                 var previous = Run("adb", adb + "shell getprop persist.sys.timezone").Trim();
                 Run("adb", adb + "root"); Thread.Sleep(2000); Run("adb", adb + "wait-for-device");
+                // No TIMEZONE_CHANGED broadcast: every session launches the app afresh, which reads the property, and the
+                // broadcast made SystemUI redraw its clock out of demo mode (W21 Android, run 53187234539: the status
+                // bar showed the real minute in both apps, 306 px at favorites, calibration failed on it).
                 var set = Run("adb", adb + $"shell setprop persist.sys.timezone {zone}");
-                Run("adb", adb + "shell am broadcast -a android.intent.action.TIMEZONE_CHANGED");
                 note += $"; android: persist.sys.timezone {previous} → {zone} {set.Trim()}";
                 return () => { if (previous.Length > 0) Run("adb", adb + $"shell setprop persist.sys.timezone {previous}"); };
             }
