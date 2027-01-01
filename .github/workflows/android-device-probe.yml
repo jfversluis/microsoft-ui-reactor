@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      PROBE_FILTER: Theme_SystemNightMode
+      PROBE_FILTER: "Theme_|Look_|Characterize_NightMode_Defaults"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
