@@ -131,6 +131,9 @@ internal sealed class GcEvents : System.Diagnostics.Tracing.EventListener
 
     public static void Start() => s_listener ??= new GcEvents();
 
+    /// <summary>The last GC's heap statistics: GC handles (a COM wrapper, a XAML peer, a pinned buffer each hold one), pinned objects.</summary>
+    public static (long Handles, long Pinned, long Promoted) HeapStats { get; private set; }
+
     public static int Count
     {
         get
@@ -153,6 +156,7 @@ internal sealed class GcEvents : System.Diagnostics.Tracing.EventListener
     {
         // The event's own time: events reach a listener later, on another thread.
         var now = e.TimeStamp;
+        long FieldLong(string name) => e.PayloadNames?.IndexOf(name) is >= 0 and var j ? Convert.ToInt64(e.Payload![j], System.Globalization.CultureInfo.InvariantCulture) : -1;
         int Field(string name) => e.PayloadNames?.IndexOf(name) is >= 0 and var i ? Convert.ToInt32(e.Payload![i], System.Globalization.CultureInfo.InvariantCulture) : -1;
         var name = e.EventName ?? "";
         // Without the version suffix: the names differ between runtimes ("GCStart_V2" or "GCStart").
@@ -165,6 +169,9 @@ internal sealed class GcEvents : System.Diagnostics.Tracing.EventListener
                 break;
             case "GCSuspendEEEnd":
                 _suspendEnd = now;
+                break;
+            case "GCHeapStats":
+                HeapStats = (FieldLong("GCHandleCount"), FieldLong("PinnedObjectCount"), FieldLong("TotalPromotedSize0") + FieldLong("TotalPromotedSize1") + FieldLong("TotalPromotedSize2"));
                 break;
             case "GCStart":
                 _gen = Field("Depth");
