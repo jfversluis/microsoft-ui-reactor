@@ -23,6 +23,7 @@ public static partial class Fixtures
         .. Renderers.Select(r => new Fixture($"CollectionView_Nested_InnerListsLeaveTheOuterRows [{r.Name}]", c => NestedLists(c, r.Create()), 60)),
         new("Characterize_CV2_ReleasedCell_ContentWalk", ReleasedContentNative, 60, OnDemand: true),
         new("Characterize_CV2_NestedInnerListsRemoved_PlainMaui", NestedListsNative, 60, OnDemand: true),
+        new("Characterize_CV2_HeaderOnly_CellMeasureChange_PlainMaui", HeaderOnlyMeasureChange, 60, OnDemand: true),
     ];
 
     /// <summary>
@@ -241,6 +242,50 @@ public static partial class Fixtures
         }
         await c.Settle(1500);
         Note($"plain MAUI: {inners.Count} inner lists removed and disconnected; no managed exception reached Objective-C (it would have ended the app)");
+#else
+        await Task.CompletedTask;
+        throw new SkipException("the items handlers' second generation is iOS and Mac Catalyst's");
+#endif
+    }
+
+    /// <summary>
+    /// Plain MAUI: a CollectionView with a header and no footer whose cells change size after they were laid out (what
+    /// an item's asynchronous render does). MAUI's StructuredItemsViewController2.ViewWillLayoutSubviews then runs
+    /// InvalidateLayoutIfItemsMeasureChanged, which iterates UIKit's visible supplementary views of both kinds; the probe
+    /// records whether UIKit answers null for the kind the list has none of (the nested fixture's NullReferenceException).
+    /// </summary>
+    private static async Task HeaderOnlyMeasureChange(FixtureContext c)
+    {
+#if IOS || MACCATALYST
+        var items = new System.Collections.ObjectModel.ObservableCollection<string>(Enumerable.Range(0, 12).Select(i => $"item {i}"));
+        var labels = new List<MauiLabel>();
+        var list = new MauiCollectionView
+        {
+            ItemsSource = items,
+            Header = new MauiLabel { Text = "head", TextColor = MColors.Black, HeightRequest = 24 },
+            ItemTemplate = new DataTemplate(() =>
+            {
+                var label = new MauiLabel { TextColor = MColors.Black };
+                label.SetBinding(MauiLabel.TextProperty, ".");
+                labels.Add(label);
+                return label;
+            }),
+            HeightRequest = 400,
+        };
+        c.ShowNative(new VerticalStackLayout { Padding = 10, Children = { list } });
+        await c.WaitFor(() => c.TryFind<IView>(v => v is ILabel { Text: "item 0" } && v.Handler is not null) is not null, "item 0");
+        await c.Settle(300);
+        var native = (list.Handler as IPlatformViewHandler)?.PlatformView as UIKit.UIView;
+        UIKit.UICollectionView? collection = native as UIKit.UICollectionView;
+        for (var look = native; collection is null && look is not null; look = look.Subviews.FirstOrDefault()) collection = look as UIKit.UICollectionView;
+        Check(collection is not null, "the list's native collection view (instrument)");
+        var footers = collection!.GetVisibleSupplementaryViews(UIKit.UICollectionElementKindSectionKey.Footer);
+        var headers = collection.GetVisibleSupplementaryViews(UIKit.UICollectionElementKindSectionKey.Header);
+        Note($"plain MAUI: visible supplementary views: headers {(headers is null ? "null" : headers.Length.ToString(System.Globalization.CultureInfo.InvariantCulture))}, footers {(footers is null ? "null" : footers.Length.ToString(System.Globalization.CultureInfo.InvariantCulture))}");
+        // Every realized cell grows after it was laid out.
+        foreach (var label in labels.ToList()) label.Text += "\nand a second line\nand a third";
+        await c.Settle(1500);
+        Note("plain MAUI: the cells grew after their layout; no managed exception reached Objective-C (it would have ended the app)");
 #else
         await Task.CompletedTask;
         throw new SkipException("the items handlers' second generation is iOS and Mac Catalyst's");
