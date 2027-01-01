@@ -1,0 +1,55 @@
+# Temporary attribution run (not for merge): the deepest component chain that re-renders from its leaf without a stack
+# overflow, Debug x64 selftest host, on upstream main, the pre-sync fork head and the sync 2 head.
+name: Probe deep chain (sync 2)
+on:
+  push:
+    branches: ['probe/sync2-*']
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: ${{ matrix.name }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 'upstream 3cc7e955', ref: '3cc7e955f2d06a07188959367a0e2ba5de83353e' }
+          - { name: 'int3 3f75fa29c', ref: '3f75fa29c54047a2fdcfee32f598f660795d6c47' }
+          - { name: 'sync2 7c3e8b239', ref: '7c3e8b23975aef7cdb366b6dbe70b5650c98f55f' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Tree + probe
+        shell: pwsh
+        env:
+          REF: ${{ matrix.ref }}
+        run: |
+          Copy-Item .github/probe/DeepChainProbeFixture.cs $env:RUNNER_TEMP
+          git checkout -q --detach $env:REF
+          Copy-Item (Join-Path $env:RUNNER_TEMP DeepChainProbeFixture.cs) tests/Reactor.AppTests.Host/SelfTest/Fixtures/
+          $reg = 'tests/Reactor.AppTests.Host/SelfTest/SelfTestFixtureRegistry.cs'
+          $src = Get-Content -Raw $reg
+          $anchor = '        ("Hosting_PreviewCaptureServerEndpoints",'
+          if (-not $src.Contains($anchor)) { throw 'anchor missing' }
+          $src = $src.Replace($anchor, "        (`"Probe_DeepChain`", static harness => new DeepChainProbe(harness)),`n$anchor")
+          Set-Content -NoNewline $reg $src
+          git --no-pager diff --stat
+      - name: Build host (Debug x64)
+        run: dotnet build tests/Reactor.AppTests.Host/Reactor.AppTests.Host.csproj -c Debug -p:Platform=x64
+      - name: Run probe
+        shell: pwsh
+        run: |
+          dotnet run --project tests/Reactor.AppTests.Host --no-build -c Debug -p:Platform=x64 -- --self-test --filter "Probe_DeepChain" 2>&1 | Tee-Object probe.log | Out-Host
+          "exit $LASTEXITCODE"
+          $last = Select-String -Path probe.log -Pattern '# probe depth (\d+) updated' | Select-Object -Last 1
+          "::notice::${{ matrix.name }}: deepest updated chain = $($last.Matches[0].Groups[1].Value); exit $LASTEXITCODE"
