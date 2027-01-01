@@ -308,7 +308,7 @@ public static class Runner
                 }
             }
             finished.Add((i + 1, fixture.Name, new WeakReference(context)));
-            if ((i + 1) % 25 == 0 || i == fixtures.Count - 1) Emit(Census(finished, i + 1));
+            if ((i + 1) % 25 == 0 || i == fixtures.Count - 1) Emit(Census(finished, i + 1, fixtures.Count));
             // Checked after teardown: unmounting runs effect cleanups, which can fail too.
             if (failure is null && context.UnhandledErrors.Count > 0) failure = "unhandled render error: " + context.UnhandledErrors[0];
 
@@ -330,7 +330,7 @@ public static class Runner
             if (stallWitness is not null) Emit($"# stall witness, {fixture.Name}: {stallWitness}");
         }
 
-        static string Census(List<(int Index, string Name, WeakReference Context)> finished, int at)
+        string Census(List<(int Index, string Name, WeakReference Context)> finished, int at, int total)
         {
             // Only contexts 20 fixtures back or more: a recent one can still be waiting on a dispatched callback.
             var old = finished.Where(f => f.Index <= at - 20).ToList();
@@ -338,7 +338,7 @@ public static class Runner
             var (handles, pinned, promoted) = GcEvents.HeapStats;
             var culture = System.Globalization.CultureInfo.InvariantCulture;
             var contexts = $"# leak census after fixture {at}: fixture contexts still alive {alive.Count} of {old.Count} (20 or more fixtures back)"
-                + (alive.Count > 0 ? ": " + string.Join(", ", alive.Take(6).Select(f => $"{f.Index} {f.Name}")) : "");
+                + (alive.Count > 0 ? ": " + string.Join(", ", (at == total ? alive : alive.Skip(Math.Max(0, alive.Count - 6))).Select(f => $"{f.Index} {f.Name}")) : "");
             var heap = string.Create(culture, $"last GC: GC handles {handles}, pinned objects {pinned}, promoted {promoted / 1048576.0:0.0} MB; gen2 collections {GC.CollectionCount(2)}, heap {GC.GetTotalMemory(false) / 1048576.0:0} MB");
             return $"{contexts}; {heap}";
         }
