@@ -24,7 +24,58 @@ public static partial class Fixtures
     [
         new("Characterize_NightMode_Defaults [plain]", c => NightModeDefaults(c, null, "plain"), 120, OnDemand: true),
         .. Renderers.Select(r => new Fixture($"Characterize_NightMode_Defaults [{r.Name}]", c => NightModeDefaults(c, r.Create(), r.Name), 120, OnDemand: true)),
+        .. Renderers.Select(r => new Fixture($"Theme_SystemNightMode_EntryFollowsAsMauis [{r.Name}]", c => NightModeEntryFollows(c, r.Create(), r.Name), 180)),
     ];
+
+    /// <summary>
+    /// Spec 909 V-15: after a system appearance change, an entry with no text or placeholder color shows what MAUI's own
+    /// entry shows (Android: MAUI maps both again and reads the theme's default; the direct entry didn't, and kept its
+    /// light-theme black text in dark). The oracle is a plain MAUI entry on the same page, in the same run. Skips without a
+    /// host that switches the system appearance.
+    /// </summary>
+    private static async Task NightModeEntryFollows(FixtureContext c, ElementHandlerRegistry registry, string variant)
+    {
+#if WINDOWS || MACCATALYST
+        await Task.CompletedTask;
+        throw new SkipException("Android and iOS: the system appearance is switched by the host");
+#else
+        var app = Application.Current!;
+        app.UserAppTheme = AppTheme.Unspecified;
+        if (app.RequestedTheme != AppTheme.Light && !await SystemAppearance("light", () => app.RequestedTheme == AppTheme.Light))
+            throw new SkipException("no host sets the system appearance (REACTOR_HOST_APPEARANCE=1)");
+        await c.Settle(500);
+        var plain = new MauiEntry { Text = "plain", Placeholder = "plain hint", AutomationId = "nf-plain" };
+        var plainEmpty = new MauiEntry { Placeholder = "plain hint", AutomationId = "nf-plain-empty" };
+        c.Show(VStack(8,
+            Entry("reactor").AutomationId("nf-entry"),
+            Entry("", placeholder: "reactor hint").AutomationId("nf-empty"),
+            XamlHost(new VerticalStackLayout { plain, plainEmpty })).Padding(12), registry);
+        var entry = await Loaded<IView>(c, "nf-entry");
+        var empty = c.ById<IView>("nf-empty");
+        await c.WaitFor(() => plainEmpty.Handler?.PlatformView is not null, "the plain entries to connect");
+        await c.Settle(400);
+        var rows = new List<string>();
+        try
+        {
+            foreach (var to in new[] { AppTheme.Dark, AppTheme.Light })
+            {
+                var name = to == AppTheme.Dark ? "dark" : "light";
+                Check(await SystemAppearance(name, () => app.RequestedTheme == to), $"the system appearance became {name}");
+                await c.Settle(1200);
+                string Text(IView v) => LookPlatform.Describe(LookPlatform.TextColor(v));
+                string Hint(IView v) => NightPlatform.HintColor(v);
+                rows.Add($"{name}: text MAUI {Text(plain)} / {variant} {Text(entry)}; placeholder MAUI {Hint(plainEmpty)} / {variant} {Hint(empty)}");
+                Console.WriteLine($"#   {rows[^1]}");
+                Check(Text(plain) == Text(entry), $"{name}: the entry's text color is MAUI's entry's ({Text(plain)}), got {Text(entry)}");
+                Check(Hint(plainEmpty) == Hint(empty), $"{name}: the entry's placeholder color is MAUI's entry's ({Hint(plainEmpty)}), got {Hint(empty)}");
+            }
+        }
+        finally
+        {
+            await SystemAppearance("light", () => app.RequestedTheme == AppTheme.Light);
+        }
+#endif
+    }
 
     internal sealed record NightState(string Theme, string Behind, string PageBackground, string WindowBackground,
         string Label, string Button, string ButtonBackground, string Entry);
@@ -176,6 +227,20 @@ internal static class NightPlatform
             UIKit.UIButton b => Ui(b.BackgroundColor, b.TraitCollection),
             _ => "-",
         };
+#else
+        return "-";
+#endif
+    }
+
+    /// <summary>The color a text field draws its placeholder (hint) in.</summary>
+    public static string HintColor(IView view)
+    {
+#if ANDROID
+        return view.Handler?.PlatformView is Android.Widget.TextView t ? $"#{t.CurrentHintTextColor & 0xFFFFFF:X6}@{((uint)t.CurrentHintTextColor >> 24) / 255.0:0.00}" : "-";
+#elif IOS
+        if (view.Handler?.PlatformView is not UIKit.UITextField f || f.AttributedPlaceholder is not { Length: > 0 } p) return "-";
+        var color = p.GetAttribute(UIKit.UIStringAttributeKey.ForegroundColor, 0, out _) as UIKit.UIColor;
+        return color is null ? "default" : Ui(color, f.TraitCollection);
 #else
         return "-";
 #endif
