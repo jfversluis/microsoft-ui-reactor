@@ -1,0 +1,13 @@
+diff --git a/MainPage.xaml b/MainPage.xaml
+index 24ab227..141c4c1 100644
+--- a/MainPage.xaml
++++ b/MainPage.xaml
+@@ -1,7 +1,7 @@
+ ﻿<?xml version="1.0" encoding="UTF-8"?>
+ <ContentPage x:Class="Calculator.MainPage"
+             xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+-            xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml" AutomationId="calc_page">
++            xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml">
+ 
+     <Grid Padding="16" RowSpacing="2" ColumnSpacing="2"
+           RowDefinitions="2*,*,*,*,*,*"

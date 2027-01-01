@@ -12,7 +12,7 @@ public static class Observer
 {
     public sealed record Capture(Observation Observation, IReadOnlyList<string> Impostors, long SourceMs, long ReadMs, string Screenshot);
 
-    public static Capture Observe(AppiumDriver d, PlatformKind p, string checkpoint, IReadOnlyCollection<string> manifestIds,
+    public static Capture Observe(AppiumDriver d, PlatformKind p, string checkpoint, ManifestFile manifestFile,
         ObservabilityMatrix matrix, string appPackage, string dir)
     {
         Directory.CreateDirectory(dir);
@@ -30,6 +30,7 @@ public static class Observer
         var sourceMs = sw.ElapsedMilliseconds;
 
         var nodes = SourceParser.Parse(p, xml, appPackage);
+        var manifestIds = manifestFile.Elements;
         var manifest = manifestIds.ToHashSet(StringComparer.Ordinal);
         var supplementary = new Dictionary<string, IReadOnlyDictionary<Field, string?>>(StringComparer.Ordinal);
         sw.Restart();
@@ -69,10 +70,12 @@ public static class Observer
             ((ITakesScreenshot)window).GetScreenshot().SaveAsFile(shot);
         }
         else d.GetScreenshot().SaveAsFile(shot);
-        var obs = new Observation(checkpoint, NavSignature.Unobserved, FieldValue.NotObserved, elements, ambiguous);
+        var nav = NavSignature.Unobserved with { Pages = manifestFile.PagesPresent(nodes) };
+        var obs = new Observation(checkpoint, nav, FieldValue.NotObserved, elements, ambiguous);
         File.WriteAllText(Path.Combine(dir, $"{checkpoint}.observation.json"), JsonSerializer.Serialize(new
         {
             checkpoint,
+            pages = nav.Pages.Value,
             elements = elements.ToDictionary(e => e.Key, e => e.Value.Values.ToDictionary(v => v.Key.ToString(), v => v.Value.IsObserved ? v.Value.Value : "<not observed>")),
             ambiguous,
             impostors,
@@ -85,7 +88,8 @@ public static class Observer
 
     internal static IWebElement? MacWindow(AppiumDriver d)
     {
-        try { return d.FindElements(By.ClassName("XCUIElementTypeWindow")).FirstOrDefault(); }
+        // Selenium turns By.ClassName into a CSS selector, which Mac2 rejects (5-1, run 49200932607): use a predicate.
+        try { return d.FindElements(MobileBy.IosNSPredicate("elementType == 4")).FirstOrDefault(); }
         catch (WebDriverException) { return null; }
     }
 }

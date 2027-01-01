@@ -19,7 +19,7 @@ echo "calibrate: exit $?" | tee -a out/summary.txt
 python3 -c "import json; [print(m['name'], m['oracle']) for m in json.load(open('parity/apps/calculator/mutants/mutants.json'))]" |
 while read -r name oracle; do
   mapk=$(ls "$RUNNER_TEMP"/mutants/$name/src/11.0/Apps/Calculator/src/Calculator/bin/Release/net11.0-android/*-Signed.apk | head -1)
-  dotnet "$H" run $common --original "$apk" --port "$mapk" --app-name calculator --oracles "$oracle" --out out/controls/$name
+  dotnet "$H" run $common --original "$apk" --port "$mapk" --app-name calculator --oracles "$oracle" --out out/controls/$name < /dev/null
   rc=$?; verdict=$([ $rc -ne 0 ] && echo caught || echo SURVIVED)
   echo "$name ($oracle): exit $rc → $verdict" | tee -a out/summary.txt
 done

@@ -1,5 +1,26 @@
 [
-  { "name": "NC-text", "patch": "nc-text.patch", "oracle": "text", "change": "the C button reads AC" },
-  { "name": "NC-missing-id", "patch": "nc-missing-id.patch", "oracle": "text", "change": "calc_7's AutomationId removed (missing id)" },
-  { "name": "NC-enabled", "patch": "nc-enabled.patch", "oracle": "state", "change": "the % button starts disabled (F5)" }
+  {
+    "name": "NC-text",
+    "patch": "nc-text.patch",
+    "oracle": "text",
+    "change": "the C button reads AC"
+  },
+  {
+    "name": "NC-missing-id",
+    "patch": "nc-missing-id.patch",
+    "oracle": "text",
+    "change": "calc_7's AutomationId removed (missing id)"
+  },
+  {
+    "name": "NC-enabled",
+    "patch": "nc-enabled.patch",
+    "oracle": "state",
+    "change": "the % button starts disabled (F5)"
+  },
+  {
+    "name": "NC-missing-page-id",
+    "patch": "nc-missing-page-id.patch",
+    "oracle": "navigation",
+    "change": "calc_page's AutomationId removed (a page id: compared by the navigation oracle's pages field, rev 2.6 PI1a)"
+  }
 ]

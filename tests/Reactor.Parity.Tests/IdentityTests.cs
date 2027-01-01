@@ -174,4 +174,58 @@ public class IdentityTests
         Assert.False(SourceParser.Records(PlatformKind.Windows, oneButton, ["fx_stepper"], m).Elements.ContainsKey("fx_stepper"));
         Assert.Same(nodes, SourceParser.WithDerivedIds(PlatformKind.Android, nodes, new HashSet<string> { "fx_stepper" }));
     }
+
+    [Fact] // recorded hosted-iOS identity page (run 49200932607): fx_genuine has a genuine element and a label-fallback
+           // impostor; with route 2's authentic set the genuine one is the element and the impostor is reported; the
+           // sole fallback (fx_sole) is missing. Mutants: fallbacks kept (ambiguous); authenticity ignored (fx_sole found).
+    public void IosAuthenticSetPicksTheGenuineElementAmongFallbacks()
+    {
+        var nodes = SourceParser.Parse(PlatformKind.Ios, Data("ios-identity.xml"));
+        var authentic = IosIdentity.AuthenticIds(Data("ios-identity.source.json")).Keys.ToHashSet();
+        var m = new ObservabilityMatrix().Observe(PlatformKind.Ios, "XCUIElementTypeStaticText", Field.Text);
+        var (els, ambiguous, impostors) = SourceParser.Records(PlatformKind.Ios, nodes, ["fx_genuine", "fx_sole"], m, authentic);
+        Assert.Equal("Genuine", els["fx_genuine"][Field.Text].Value);
+        Assert.Empty(ambiguous);
+        Assert.False(els.ContainsKey("fx_sole"));
+        Assert.Equal(["fx_genuine", "fx_sole"], impostors.Order());
+    }
+}
+
+// Spec 909 rev 2.6 PI1a: page-type ids are navigation subjects.
+public class PageIdTests
+{
+    const string Manifest = """
+        {"pages":{
+          "calc_page":[{"id":"calc_page","type":"ContentPage"},{"id":"calc_7","type":"Button"},{"id":"calc_{0}","type":"Label","rule":"boundKey"}],
+          "fx_page_identity":[{"id":"fx_page_identity","type":"new()"},{"id":"fx_genuine","type":"Label"}],
+          "XamlRoot":[{"id":"fx_tabs","type":"TabbedPage"}]}}
+        """;
+
+    [Fact] // a page's own id (even with an unresolved C# type) and any *Page type are pages; templates are neither
+    public void PageIdsAreSeparatedFromElements()
+    {
+        var m = ManifestFile.Parse(Manifest);
+        Assert.Equal(["calc_7", "fx_genuine"], m.Elements.Order());
+        Assert.Equal(["calc_page", "fx_page_identity", "fx_tabs"], m.Pages.Order());
+    }
+
+    [Fact] // the recorded iOS identity page: each page id appears twice (the page and its tab-bar item) — never ambiguous
+           // here, because presence is all the navigation field compares; a page id missing from the port fails the
+           // navigation oracle (NC-missing-id on a page id). Mutant: page ids left as elements (ambiguous); pages ignored.
+    public void AMissingPageIdFailsNavigation()
+    {
+        var m = ManifestFile.Parse("""{"pages":{"fx_page_identity":[{"id":"fx_page_identity","type":"new()"},{"id":"fx_genuine","type":"Label"}],"fx_page_fields":[{"id":"fx_page_fields","type":"ContentPage"}]}}""");
+        var xml = global::System.IO.File.ReadAllText(global::System.IO.Path.Combine(AppContext.BaseDirectory, "TestData", "ios-identity.xml"));
+        var nodes = SourceParser.Parse(PlatformKind.Ios, xml);
+        Assert.Equal(2, nodes.Count(n => n.Id == "fx_page_identity"));
+        var present = m.PagesPresent(nodes);
+        Assert.Equal("fx_page_fields,fx_page_identity", present.Value);
+        var withoutPage = nodes.Where(n => n.Id != "fx_page_identity").ToList();
+        Observation Obs(FieldValue pages) => new("identity", NavSignature.Unobserved with { Pages = pages }, FieldValue.NotObserved, new Dictionary<string, ElementRecord>(), []);
+        var same = ObservationComparer.Compare(Obs(present), Obs(m.PagesPresent(nodes)), m.Elements);
+        Assert.True(same.Passed(Oracle.Navigation));
+        var missing = ObservationComparer.Compare(Obs(present), Obs(m.PagesPresent(withoutPage)), m.Elements);
+        Assert.False(missing.Passed(Oracle.Navigation));
+        Assert.Contains(missing.Differences, d => d.Oracle == Oracle.Navigation && d.Field == "pages");
+    }
 }

@@ -76,7 +76,7 @@ public static class RunMode
             {
                 var pc = port.Captures.FirstOrDefault(c => c.Observation.Checkpoint == oc.Observation.Checkpoint);
                 if (pc is null) { notes.Add($"{name}/{oc.Observation.Checkpoint}: not reached on the port"); failed = true; continue; }
-                var cmp = ObservationComparer.Compare(oc.Observation, pc.Observation, manifest, enabled);
+                var cmp = ObservationComparer.Compare(oc.Observation, pc.Observation, manifest.Elements, enabled);
                 // PI3a: known missing ids are reported, not failed; an entry the port now satisfies is stale and fails.
                 var km = KnownMissing.Apply(cmp.Differences, platform.ToString(), known, pc.Observation.Elements.Keys.ToList());
                 foreach (var k in km.Used) coverage.Add(new(platform.ToString(), k.Id, CoverageKind.ApprovedRecord, $"known missing id: {k.Reason}; pending {k.Pending}"));
@@ -115,17 +115,5 @@ public static class RunMode
         return failed ? 1 : 0;
     }
 
-    /// <summary>The manifest's comparable ids: every page's ids except template patterns (bound keys are expanded per item).</summary>
-    public static IReadOnlyCollection<string> LoadManifest(string path)
-    {
-        using var doc = JsonDocument.Parse(File.ReadAllText(path));
-        return doc.RootElement.GetProperty("pages").EnumerateObject()
-            .SelectMany(p => p.Value.EnumerateArray())
-            .Where(e => !e.TryGetProperty("rule", out _))
-            // Page ids (ContentPage, TabbedPage, …) are navigation subjects (V-10), not elements: on iOS and Mac
-            // Catalyst MAUI also puts a page's id on its tab-bar item, so as an element it is ambiguous (5-1, apple-runs).
-            .Where(e => !(e.GetProperty("type").GetString() ?? "").EndsWith("Page", StringComparison.Ordinal))
-            .Select(e => e.GetProperty("id").GetString()!)
-            .ToHashSet(StringComparer.Ordinal);
-    }
+    public static ManifestFile LoadManifest(string path) => ManifestFile.Parse(File.ReadAllText(path));
 }

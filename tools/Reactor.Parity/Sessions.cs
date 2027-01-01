@@ -59,12 +59,16 @@ public static class Sessions
                 o.AddAdditionalAppiumOption("wdaConnectionTimeout", 900000);
                 o.AddAdditionalAppiumOption("noReset", true);
                 o.AddAdditionalAppiumOption("forceAppLaunch", true);
+                // PA4: the original and the port share a bundle id and version, so without this the driver skips the
+                // install and the "port" is whichever app is already there (Android's NC-text "survived" that way).
+                o.AddAdditionalAppiumOption("enforceAppInstall", true);
                 o.AddAdditionalAppiumOption("processArguments", new Dictionary<string, object> { ["env"] = env.ToDictionary(k => k.Key, k => (object)k.Value) });
                 return new IOSDriver(t.Server, o, TimeSpan.FromMinutes(15));
             case PlatformKind.Android:
                 o.PlatformName = "Android"; o.AutomationName = "UiAutomator2"; o.App = t.App;
                 if (t.Udid is { } serial) o.AddAdditionalAppiumOption("udid", serial);
                 o.AddAdditionalAppiumOption("appPackage", t.BundleId);
+                o.AddAdditionalAppiumOption("enforceAppInstall", true); // PA4, as on iOS
                 o.AddAdditionalAppiumOption("systemPort", t.SystemPort);
                 o.AddAdditionalAppiumOption("uiautomator2ServerInstallTimeout", 120000);
                 if (env.TryGetValue("PARITY_VARIANT", out var v)) o.AddAdditionalAppiumOption("optionalIntentArguments", $"--es variant {v}");

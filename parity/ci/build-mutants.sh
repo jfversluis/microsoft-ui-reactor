@@ -8,9 +8,11 @@ mkdir -p "$out"
 python3 -c "import json,sys; [print(m['name'], m['patch']) for m in json.load(open(sys.argv[1]))]" "$app/mutants/mutants.json" | tr -d '\r' |
 while read -r name patch; do
   dir="$out/$name"; rm -rf "$dir"; mkdir -p "$dir"; cp -R "$sub" "$dir/src"
-  git -C "$dir/src" apply --directory="$proj" "$(pwd)/$app/mutants/$patch"
+  git -C "$dir/src" apply --directory="$proj" "$(pwd)/$app/mutants/$patch" < /dev/null
+  # the copy carries the original's build output: prove the mutant is in the source before building it
+  if diff -rq -x bin -x obj "$sub/$proj" "$dir/src/$proj" > /dev/null; then echo "mutant $name changed nothing"; exit 1; fi
   s=$(date +%s)
   # shellcheck disable=SC2086
-  dotnet build "$dir/src/$proj/$(basename "$proj").csproj" -f "$tfm" -c Release -p:TargetFrameworks="$tfm" -p:MauiVersion=11.0.0 -p:EmbedAssembliesIntoApk=true ${EXTRA_PROPS:-} -nologo -v:q
+  dotnet build "$dir/src/$proj/$(basename "$proj").csproj" -f "$tfm" -c Release -p:TargetFrameworks="$tfm" -p:MauiVersion=11.0.0 -p:EmbedAssembliesIntoApk=true ${EXTRA_PROPS:-} -nologo -v:q < /dev/null
   echo "mutant $name built in $(( $(date +%s)-s ))s"
 done

@@ -5,7 +5,7 @@ iOS, Android, Mac Catalyst and Windows. Phase 5 builds the machine that produces
 drives the original and the port with **one script**, compares what each shows (text, control states, navigation,
 semantics, pixels) and writes a report a reviewer can read. It stacks on 4g-3's head (`d00b3b5f5`).
 
-**Status: revision 2.5 (approved at 2.3; 2.4 is a docs update from PR #39's review, §0.6; 2.5 records the orchestrator's decisions on 5-1's first premise results, §0.7). 5-1 (the harness skeleton and the premises) is in progress.** Revision 0 (`407cbbeef`) was reviewed in
+**Status: revision 2.6 (approved at 2.3; 2.4 is a docs update from PR #39's review, §0.6; 2.5 records the orchestrator's decisions on 5-1's first premise results, §0.7; 2.6 records the page-id rule, §0.8). 5-1 (the harness skeleton and the premises) is in progress.** Revision 0 (`407cbbeef`) was reviewed in
 round 1 (R1–R18, m1–m11; §0.1); revision 1 (`fbb984aab`) in round 2, where both families confirmed R4–R7, R9, R10,
 R12, R13 and R18 resolved and asked for a small revision 2 (T1–T13 and minors; §0.2). §2 is the characterization
 (step 1 of the gate); §2.7 is the field × platform × role observability matrix, read from the probe's recorded page
@@ -158,6 +158,12 @@ minors; the orchestrator's decisions are applied as follows.
 | 4 | V-1 on iOS: page source median 731 ms, max 2.4 s, plus the JSON source for PI2 → a checkpoint ≈ 1.5 s median, ~5 s worst (run 49174787835) | iOS bound raised to 6 s | V-1 |
 | 5 | Tapping a Button doesn't end editing on Mac Catalyst (the entry keeps focus) | Mac's `EndFocus` is a key press through Mac2 (Escape, else Tab); a V-7/V-8 sub-premise verifies the caret is gone in 10/10 captures | PX4.1, V-7 |
 | 6 | D8 on hosted Mac (4 sessions, both orders): all three entries read `xyz` right after typing and `Xyz` after the correction lands, with identical native editing sequences | D8 closed as a capture-timing artifact; PF5 must wait for autocorrection to land | D8, Q-12, PF5 |
+
+### 0.8 Revision 2.6 (page ids, confirmed by the orchestrator)
+
+| # | Finding (5-1) | Decision | Where |
+|---|---|---|---|
+| 1 | On iOS and Mac Catalyst MAUI gives a page's AutomationId to its tab-bar item too, so every page id was an *ambiguous id* as an element (apple-runs, run 49194431096) | Page-type ids are **navigation subjects** (PI1a): not compared field by field; their presence is the navigation oracle's `pages` field, so a missing page id still fails (NC-missing-page-id); the headless tests cover the split on a recorded iOS source | PI1a, PO4, §5.3, §5.4 |
 
 ## 1. The phase
 
@@ -442,6 +448,12 @@ a field whose cell says **read**.
   no other id that collides with the manifest's namespace. Every other id the drivers report (MAUI's and the
   platform's chrome, template internals, menus, `NavigationViewBackButton`) is listed in the report and never
   compared field by field; the pixels cover it.
+- **PI1a. Page ids are navigation subjects** (rev 2.6). A manifest id that is a page's own id (the manifest's page
+  key) or whose element type is a page (`ContentPage`, `TabbedPage`, `FlyoutPage`, `NavigationPage`, `Shell`, …) is
+  not an element: on iOS and Mac Catalyst MAUI also gives it to the page's tab-bar item, so it can't be unique (5-1).
+  It is compared by the navigation oracle (PO4): `pages` is the sorted set of manifest page ids present anywhere in
+  the source, so a page id the port lacks fails navigation (NC-missing-page-id, §5.3); which page is current is
+  `tab`/`title` (V-10).
 - **PI2. Normalization of the id.** Android: `<package>:id/` is stripped, and a resource id from another package is
   never a manifest id. Manifest ids are prefixed per app (`calc_`, `w21_`) and match `^[a-z][a-z0-9]*_[a-z0-9_]+$`.
   **iOS identifier authenticity** (T3): the source's `name` is the identifier when one is set and the label otherwise
@@ -798,6 +810,7 @@ control shape (T1), so a failure names one cause; **its full gate run must exit 
 |---|---|---|
 | NC-text | Calculator: the `C` button reads `AC` | text |
 | NC-missing-id | Calculator: one button's AutomationId removed | text (*missing id*) |
+| NC-missing-page-id | Calculator: the page's AutomationId (`calc_page`) removed (rev 2.6) | navigation (`pages`, PI1a) |
 | NC-enabled | Calculator: the `%` button starts disabled | state (F5) |
 | NC-checked-switch | ParityFixture: the switch starts ON instead of OFF | state (F6 on the switch role) |
 | NC-checked-checkbox | ParityFixture: the check box starts checked | state (F6 on the check-box role) |
@@ -832,7 +845,7 @@ control shape (T1), so a failure names one cause; **its full gate run must exit 
 | Thresholds | each of (a), (b), (c) alone at, under and over its limit with the other two relaxed | `or` for `and`; a dropped branch; `<` for `<=` |
 | Calibration | synthetic noise tables → documented thresholds; an outlier checkpoint excluded and reported; **a platform whose median checkpoint is 0 with one checkpoint at 5× a floor → that checkpoint unstable (T8)**, and one at 2× a floor → stable; a ladder rung that doesn't clear fails | floors dropped; outliers absorbed; a pure 10×-median rule (vacuous at median 0); the 4× separation unchecked |
 | Profile | a hard-field change without a calibration is rejected; a soft-field change triggers `calibrate` and passes within 2×, blocks beyond (T9); the control-currency hash changes when any of its inputs changes and only then (T10) | a partial fingerprint; soft fields treated as hard (blocking) or hard as soft; a hash missing an input |
-| Manifest and identity (PI7) | recorded chrome-heavy sources per platform → only manifest ids compared; Android prefix stripped; iOS ambiguity detected; bound-key items, viewport slots and a recycled cell carrying its current item; the union manifest (existing + added ids); iOS label fallback without a genuine id (sole fallback) rejected; duplicate and missing ids | a filter that admits chrome ids; prefix kept; slots ordered by document order without visibility; a fallback `name` accepted as the id |
+| Manifest and identity (PI7) | recorded chrome-heavy sources per platform → only manifest ids compared; Android prefix stripped; iOS ambiguity detected; bound-key items, viewport slots and a recycled cell carrying its current item; the union manifest (existing + added ids); iOS label fallback without a genuine id (sole fallback) rejected; duplicate and missing ids; page ids split off as navigation subjects, a missing page id failing navigation (rev 2.6, PI1a) | a filter that admits chrome ids; prefix kept; slots ordered by document order without visibility; a fallback `name` accepted as the id |
 | Normalizer and observability | each platform's recorded record → the neutral record; a field marked *read* absent from the source is fetched, one marked `—` is `not observed`; `not observed == not observed` is never a pass | null-equals-null; a switch's `0` read as true |
 | Observation compare | each of missing id, extra id, text, state field, role, range, focus, a11y, nav field changed alone → exactly its oracle fails | an extra id ignored; trimming |
 | differences.md | a scoped entry covers exactly its scope; a stale one fails; one without approval is rejected | scope ignored |

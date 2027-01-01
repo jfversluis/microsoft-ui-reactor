@@ -122,6 +122,18 @@ public static class SourceParser
                 ambiguous.Add(group.Key); // the conservative rule (PI2): a name equal to its own label can't be proven genuine
                 continue;
             }
+            if (platform == PlatformKind.Ios && authentic is not null && candidates.Count > 1)
+            {
+                // The id is genuine somewhere, and the XML source can't say which node: a label fallback names itself
+                // after its own label, the genuine element's label is its text (5-1: fx_genuine next to a label
+                // "fx_genuine" was ambiguous on every iOS run). Drop the fallbacks; more than one left stays ambiguous.
+                var fallbacks = candidates.Where(c => c.Attributes.GetValueOrDefault("label") == group.Key).ToList();
+                if (fallbacks.Count > 0 && candidates.Count - fallbacks.Count >= 1)
+                {
+                    impostors.Add(group.Key);
+                    candidates = candidates.Except(fallbacks).ToList();
+                }
+            }
             if (candidates.Count > 1) { ambiguous.Add(group.Key); continue; }
             var node = candidates[0];
             var values = new Dictionary<Field, FieldValue>();

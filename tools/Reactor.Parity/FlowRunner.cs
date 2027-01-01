@@ -9,7 +9,7 @@ namespace Microsoft.UI.Reactor.Parity;
 
 /// <summary>Runs a built flow against one app on one device (spec 909 PF2–PF7) and records every checkpoint's capture.
 /// A step the platform can't perform is a note in the result, never silent (PF3).</summary>
-public sealed class FlowRunner(AppiumDriver d, PlatformKind p, IReadOnlyCollection<string> manifestIds, ObservabilityMatrix matrix, string appPackage, string dir)
+public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile manifest, ObservabilityMatrix matrix, string appPackage, string dir)
 {
     public sealed record Result(string Flow, IReadOnlyList<Observer.Capture> Captures, IReadOnlyList<string> Notes, IReadOnlyList<string> FailedExpectations, string? Error);
 
@@ -46,7 +46,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, IReadOnlyCollecti
                         var masks = Array.Empty<PixelRect>(); // declared masks come with differences.md (PX5)
                         var settle = Settle.Wait(new Settle.Probe(ManifestDigest, Screenshot, t => Thread.Sleep(t), Elapsed), masks, SettleBound);
                         if (!settle.Settled) notes.Add($"{c.Name}: unsettled ({settle.Phase}, {settle.Took.TotalSeconds:0.0} s)");
-                        captures.Add(Observer.Observe(d, p, c.Name, manifestIds, matrix, appPackage, dir));
+                        captures.Add(Observer.Observe(d, p, c.Name, manifest, matrix, appPackage, dir));
                         break;
                     }
                     default: notes.Add($"{step.GetType().Name[..^4]} is not supported on {p} yet (PF3)"); break;
@@ -93,9 +93,9 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, IReadOnlyCollecti
     /// <summary>PF5's source half: the manifest ids' attributes only, so chrome that ticks doesn't keep a page unsettled.</summary>
     string ManifestDigest()
     {
-        var manifest = manifestIds.ToHashSet(StringComparer.Ordinal);
+        var ids = manifest.Elements.Concat(manifest.Pages).ToHashSet(StringComparer.Ordinal);
         var sb = new StringBuilder();
-        foreach (var n in SourceParser.Parse(p, d.PageSource, appPackage).Where(n => n.Id is not null && manifest.Contains(n.Id)))
+        foreach (var n in SourceParser.Parse(p, d.PageSource, appPackage).Where(n => n.Id is not null && ids.Contains(n.Id)))
         {
             sb.Append(n.Id).Append('|').Append(n.NativeRole);
             foreach (var (k, v) in n.Attributes.OrderBy(a => a.Key, StringComparer.Ordinal)) sb.Append('|').Append(k).Append('=').Append(v);
