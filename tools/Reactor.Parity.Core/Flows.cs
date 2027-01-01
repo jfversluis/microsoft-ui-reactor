@@ -180,3 +180,23 @@ public sealed record DiscoveredFlow(string Name, bool Diagnostic, Func<FlowBuild
 {
     public void Deconstruct(out string name, out Func<FlowBuilder, IReadOnlyList<Step>> build) { name = Name; build = Build; }
 }
+
+public static class Steps
+{
+    /// <summary>K2: a step as a report names it, e.g. <c>3:WaitFor(fx_push)</c>.</summary>
+    public static string Label(int index, Step step) => $"{index}:{step.GetType().Name[..^4]}" + step switch
+    {
+        TapStep t => $"({t.Id})",
+        WaitForStep w => $"({w.Id})",
+        TypeStep t => $"({t.Id})",
+        ClearStep c => $"({c.Id})",
+        ExpectStep x => $"({x.Id})",
+        WaitForPageStep w => $"({w.PageId})",
+        TabStep t => $"({t.Title})",
+        FlyoutStep f => $"({f.ItemId})",
+        EndFocusStep e => $"({e.NeutralId})",
+        CheckpointStep c => $"({c.Name})",
+        _ => "",
+    };
+
+}

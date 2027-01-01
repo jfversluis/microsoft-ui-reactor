@@ -37,15 +37,24 @@ public static class RunMode
         if (a.Optional("port-mutant") is { } pm) portEnv = new Dictionary<string, string>(portEnv) { ["PARITY_MUTANT"] = pm };
         var manifest = LoadManifest(a.Get("manifest"));
         var matrix = a.Optional("observability") is { } o ? ObservabilityMatrix.Load(File.ReadAllText(o)) : ObservabilityMatrix.Empty;
-        // Thresholds come only from calibration (§4); `--pixels measure` records the tol-0 numbers without judging them.
-        var thresholds = a.Optional("thresholds") is { } th ? JsonSerializer.Deserialize<Thresholds>(File.ReadAllText(th), ReportWriter.Json)!
-            : a.Optional("pixels") == "measure" ? new Thresholds(0, double.MaxValue, int.MaxValue, double.MaxValue) : null;
+        // K1 (rev 3.3): thresholds come only from calibration (§4), looked up by this run's own capture profile in a
+        // thresholds book (`--thresholds-book`); `--pixels measure` records the tol-0 numbers without judging them; a bare
+        // `--thresholds` file is unversioned. The mode and the source go into the header; only `judged` is gate evidence.
+        Thresholds? thresholds = null;
+        var pixelMode = PixelMode.Off;
+        IReadOnlyDictionary<string, ThresholdsEntry>? book = null;
+        if (a.Optional("pixels") == "measure") { thresholds = new Thresholds(0, double.MaxValue, int.MaxValue, double.MaxValue); pixelMode = PixelMode.Measure; }
+        else if (a.Optional("thresholds-book") is { } bookPath) { book = ThresholdsBook.Load(File.ReadAllText(bookPath)); pixelMode = PixelMode.Uncalibrated; }
+        else if (a.Optional("thresholds") is { } th) { thresholds = JsonSerializer.Deserialize<Thresholds>(File.ReadAllText(th), ReportWriter.Json)!; pixelMode = PixelMode.Unversioned; }
+        var (fpHard, fpSoft) = DeviceFingerprint.Collect(platform, a.Optional("udid"), a.Get("maui-version", "unknown"));
+        CaptureProfile? profile = null;
+        ThresholdsEntry? entry = null;
         var idiom = Enum.Parse<Idiom>(a.Get("idiom", platform is PlatformKind.Windows or PlatformKind.MacCatalyst ? "Desktop" : "Phone"), ignoreCase: true);
         // §5.3: a negative control runs with the other oracles ablated (--oracles text,state,…); pixels only when named.
         var enabled = a.Optional("oracles") is { } os
             ? os.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(o => Enum.Parse<Oracle>(o, ignoreCase: true)).ToHashSet()
             : Enum.GetValues<Oracle>().ToHashSet();
-        if (!enabled.Contains(Oracle.Pixels)) thresholds = null;
+        if (!enabled.Contains(Oracle.Pixels)) { thresholds = null; book = null; pixelMode = PixelMode.Off; }
         var known = a.Optional("known-missing") is { } kmPath ? KnownMissing.Load(File.ReadAllText(kmPath)) : [];
         var skipsPath = a.Get("skips", "parity/skip-inventory.json");
         var skipInventory = File.Exists(skipsPath) ? GateChecks.LoadSkips(File.ReadAllText(skipsPath)) : [];
@@ -69,10 +78,10 @@ public static class RunMode
                 var dir = Path.Combine(outRoot, name, side);
                 // PR1 (rev 3.2, J4): light before every launch, applied and read back, so no theme carries over
                 try { DeviceTheme.EnsureLaunchTheme(platform, a.Optional("udid")); }
-                catch (ThemeException ex) { return new(name, [], [], [], $"theme: {ex.Message}"); }
+                catch (ThemeException ex) { return new(name, [], [], [], $"ThemeException: {ex.Message}") { SetupFailure = "theme" }; }
                 OpenQA.Selenium.Appium.AppiumDriver d;
                 try { d = Sessions.Create(platform, T(app), env, maximize: true); }
-                catch (Exception ex) { return new(name, [], [], [], $"session: {ex.GetType().Name}: {ex.Message.Split('\n')[0]}"); }
+                catch (Exception ex) { return new(name, [], [], [], $"{ex.GetType().Name}: session: {ex.Message.Split('\n')[0]}") { SetupFailure = "session" }; }
                 try
                 {
                     d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
@@ -101,7 +110,7 @@ public static class RunMode
             // PF7: the original must run clean — a failure there is a flow defect, before any comparison (J1: structured).
             var originalFailures = FlowEvaluation.SideFailures(appName, platform.ToString(), name, "original", original.Outcome);
             failures.AddRange(originalFailures);
-            if (originalFailures.Any(f => f.Kind == "flow-defect"))
+            if (originalFailures.Any(f => f.Kind != "skipped-step"))
             {
                 notes.Add($"{name}: flow defect on the original: {string.Join("; ", originalFailures.Select(f => f.Detail))}");
                 continue;
@@ -134,6 +143,14 @@ public static class RunMode
                 var oracles = Enum.GetValues<Oracle>().Where(x => x != Oracle.Pixels && enabled.Contains(x))
                     .Select(x => new OracleRow(x, !km.Remaining.Any(d => d.Oracle == x), km.Remaining.Where(d => d.Oracle == x).ToList())).ToList();
                 coverage.AddRange(cmp.Coverage.Select(g => new CoverageEntry(platform.ToString(), $"{g.Subject}.{g.Field}", CoverageKind.NotObserved, $"{name}/{oc.Observation.Checkpoint}")));
+                // the run's profile from its first capture (PX7); with a book, the thresholds calibrated for exactly it
+                if (profile is null)
+                {
+                    var first = RgbaImage.Load(oc.Screenshot);
+                    profile = ProfileBuilder.Build(fpHard, fpSoft, first.Width, first.Height,
+                        ThemeControl.Controlled(platform) ? "light" : "system", GateChecks.ConfigurationOf(originalApp));
+                    if (book is not null && book.TryGetValue(profile.HardHash, out var e)) { entry = e; thresholds = e.Thresholds; pixelMode = PixelMode.Judged; }
+                }
                 PixelEvidence? px = null;
                 if (thresholds is not null)
                 {
@@ -166,8 +183,10 @@ public static class RunMode
         if (clockNote.Length > 0) notesPrefix.Add(clockNote);
         var report = new Report(
             new(Environment.GetEnvironmentVariable("GITHUB_SHA") ?? "local", Environment.GetEnvironmentVariable("GITHUB_RUN_ID"), DateTimeOffset.UtcNow,
-                "uncalibrated", null, new Dictionary<string, string> { ["original"] = $"{originalApp} {string.Join(",", originalEnv.Values)}", ["port"] = $"{portApp} {string.Join(",", portEnv.Values)}" },
-                new Dictionary<string, string> { ["platform"] = platform.ToString(), ["configuration"] = GateChecks.ConfigurationOf(originalApp), ["portConfiguration"] = GateChecks.ConfigurationOf(portApp), ["theme"] = DeviceTheme.Fingerprint(platform), ["winInput"] = platform == PlatformKind.Windows ? Environment.GetEnvironmentVariable("PARITY_WIN_INPUT") ?? "mouse" : "n/a", ["notes"] = string.Join(" | ", notes), ["statusBar"] = statusBar ? string.Join(" | ", notesPrefix) : "not normalized (--no-status-bar)" }),
+                profile?.HardHash ?? "unknown", entry?.CalibrationRun, new Dictionary<string, string> { ["original"] = $"{originalApp} {string.Join(",", originalEnv.Values)}", ["port"] = $"{portApp} {string.Join(",", portEnv.Values)}" },
+                new Dictionary<string, string> { ["platform"] = platform.ToString(), ["configuration"] = GateChecks.ConfigurationOf(originalApp), ["portConfiguration"] = GateChecks.ConfigurationOf(portApp), ["theme"] = DeviceTheme.Fingerprint(platform), ["pixels"] = pixelMode, ["thresholdsProfile"] = entry?.Profile ?? "",
+                    ["thresholdsSource"] = a.Optional("thresholds-book") ?? a.Optional("thresholds") ?? (pixelMode == PixelMode.Measure ? "measure" : ""),
+                    ["profileFields"] = profile is null ? "" : string.Join("; ", profile.Hard.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => $"{k.Key}={k.Value}")), ["portMutant"] = a.Optional("port-mutant") ?? "", ["portApp"] = portApp, ["winInput"] = platform == PlatformKind.Windows ? Environment.GetEnvironmentVariable("PARITY_WIN_INPUT") ?? "mouse" : "n/a", ["notes"] = string.Join(" | ", notes), ["statusBar"] = statusBar ? string.Join(" | ", notesPrefix) : "not normalized (--no-status-bar)" }),
             [new(appName, platform.ToString(), failed ? CellStatus.Failed : CellStatus.Passed)],
             coverage.GroupBy(c => (c.Platform, c.Subject, c.Kind))
                 .Select(g => new CoverageEntry(g.Key.Platform, g.Key.Subject, g.Key.Kind, $"{g.Count()} checkpoint(s), e.g. {g.First().Detail}"))

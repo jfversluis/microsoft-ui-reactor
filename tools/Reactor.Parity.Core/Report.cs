@@ -66,7 +66,14 @@ public sealed record CheckpointReport(string App, string Platform, string Flow, 
 /// <summary>A structured flow failure (rev 3.1, H1): anything but a compared checkpoint that makes a run fail — a flow defect
 /// on the original, a port error, a checkpoint not reached, an unsettled capture, a step the platform skipped, a stale
 /// known-missing entry. Kept in the report so the merge and the gate can't pass over it.</summary>
-public sealed record FlowFailure(string App, string Platform, string Flow, string Side, string Kind, string Detail);
+public sealed record FlowFailure(string App, string Platform, string Flow, string Side, string Kind, string Detail)
+{
+    /// <summary>The step that failed, as <c>&lt;index&gt;:&lt;Step&gt;(&lt;id&gt;)</c> (rev 3.3, K2), when a step did.</summary>
+    public string? Step { get; init; }
+
+    /// <summary>The failure's cause, the exception's type name (rev 3.3, K2).</summary>
+    public string? Cause { get; init; }
+}
 
 public sealed record ExceptionUse(string Name, string Kind, string Scope, string? ApprovedBy, bool Stale);
 

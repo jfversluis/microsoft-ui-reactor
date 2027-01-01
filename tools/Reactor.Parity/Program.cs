@@ -3,7 +3,7 @@ using Microsoft.UI.Reactor.Parity;
 // The parity harness (spec 909 PH1). 5-1 builds it mode by mode; a mode not built yet says so and exits 2.
 if (args.Length == 0)
 {
-    Console.Error.WriteLine("usage: Reactor.Parity <run|calibrate|controls|premises|premises-analyze|report|patch-check|doctor> [--name value]...");
+    Console.Error.WriteLine("usage: Reactor.Parity <run|calibrate|thresholds|controls|premises|premises-analyze|report|patch-check|doctor> [--name value]...");
     return 2;
 }
 var mode = args[0];
@@ -33,6 +33,8 @@ switch (mode)
         return ControlsMode.Run(rest);
     case "patch-check":
         return PatchCheckMode.Run(rest);
+    case "thresholds":
+        return ThresholdsMode.Run(rest);
     case "report":
         return ReportMode.Run(rest);
     case "doctor":

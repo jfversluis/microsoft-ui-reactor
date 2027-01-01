@@ -85,6 +85,8 @@ public class EvaluationTests
         ThemeControl.EnsureLaunchTheme(p, d.Ops);
         Assert.Equal(Theme.Light, d.State);
         Assert.Throws<ThemeException>(() => ThemeControl.Apply(p, Theme.Dark, new FakeDevice(p) { SetExit = 1 }.Ops));
+        // the exit code is enforced even when the device already reads the requested theme (rev 3.3)
+        Assert.Throws<ThemeException>(() => ThemeControl.Apply(p, Theme.Dark, new FakeDevice(p) { State = Theme.Dark, SetExit = 1 }.Ops));
         Assert.Throws<ThemeException>(() => ThemeControl.Apply(p, Theme.Dark, new FakeDevice(p) { Sticky = true }.Ops));
         var stuckDark = new FakeDevice(p) { State = Theme.Dark, Sticky = true };
         Assert.Throws<ThemeException>(() => ThemeControl.EnsureLaunchTheme(p, stuckDark.Ops));
@@ -112,14 +114,95 @@ public class EvaluationTests
             [unapproved with { App = "calculator", ApprovedBy = "owner" }]));
     }
 
-    [Fact] // rev 3.2: NC-noop-action is Inconclusive only for its declared reason (a port error), else InconclusiveOtherCause
-    public void AnExpectedInconclusiveNeedsItsFailureKind()
+    static readonly MutantSpec Noop = GateChecks.LoadMutants("""
+        [{"name":"NC-noop-action","mutant":"nc-noop-action","oracle":"navigation","expect":"Inconclusive",
+          "expectFailure":{"kind":"port-error","step":"WaitFor(fx_push)","cause":"NoSuchElementException"}}]
+        """)[0];
+
+    static Report Fresh(DateTimeOffset at, string mutant, params FlowFailure[] failures) =>
+        new(new ReportHeader("c", null, at, "p", null, new Dictionary<string, string>(), new Dictionary<string, string> { ["portMutant"] = mutant }),
+            [new MatrixCell("fixture", "Ios", CellStatus.Failed)], [], [], [], []) { FlowFailures = failures };
+
+    static FlowFailure PortFailure(string kind, string step, string cause) =>
+        new("fixture", "Ios", "nav", "port", kind, $"{cause}: missing id 'fx_push'") { Step = step, Cause = cause };
+
+    [Fact] // K2 (rev 3.3): NC-noop-action is Inconclusive only from a fresh report of this mutant showing the declared
+           // action, step and cause; no report, a stale report, another mutant's report, a session or theme failure, or
+           // another step all come out InconclusiveOtherCause. Mutants: a missing report read as Inconclusive; the kind alone.
+    public void AnExpectedInconclusiveNeedsFreshEvidenceOfItsCause()
     {
-        var m = GateChecks.LoadMutants("""[{"name":"NC-noop-action","oracle":"navigation","expect":"Inconclusive","expectFailure":"port-error"}]""")[0];
-        var portError = Passing() with { FlowFailures = [new FlowFailure("fixture", "Ios", "nav", "port", "port-error", "NoSuchElementException: missing id 'fx_push'")] };
-        var otherCause = Passing() with { FlowFailures = [new FlowFailure("fixture", "Ios", "nav", "port", "not-reached", "root")] };
-        Assert.Equal("Inconclusive", GateChecks.Outcome(ControlOutcome.Inconclusive, m, "Ios", portError));
-        Assert.Equal("InconclusiveOtherCause", GateChecks.Outcome(ControlOutcome.Inconclusive, m, "Ios", otherCause));
-        Assert.Equal("Caught", GateChecks.Outcome(ControlOutcome.Caught, m, "Ios", portError));
+        var start = new DateTimeOffset(2027, 1, 1, 22, 0, 0, TimeSpan.Zero);
+        var good = PortFailure("port-error", "3:WaitFor(fx_push)", "NoSuchElementException");
+        string O(Report? r) => GateChecks.OutcomeOfRun(Noop, "Ios", r, start, "nc-noop-action", []);
+        Assert.Equal("Inconclusive", O(Fresh(start.AddMinutes(1), "nc-noop-action", good)));
+        Assert.Equal("InconclusiveOtherCause", O(null));
+        Assert.Equal("InconclusiveOtherCause", O(Fresh(start.AddMinutes(-5), "nc-noop-action", good)));
+        Assert.Equal("InconclusiveOtherCause", O(Fresh(start.AddMinutes(1), "nc-nav-back", good)));
+        Assert.Equal("InconclusiveOtherCause", O(Fresh(start.AddMinutes(1), "nc-noop-action", PortFailure("session", "", "session"))));
+        Assert.Equal("InconclusiveOtherCause", O(Fresh(start.AddMinutes(1), "nc-noop-action", PortFailure("theme", "", "theme"))));
+        Assert.Equal("InconclusiveOtherCause", O(Fresh(start.AddMinutes(1), "nc-noop-action", PortFailure("port-error", "1:WaitFor(fx_go_nav)", "NoSuchElementException"))));
+        Assert.Equal("InconclusiveOtherCause", O(Fresh(start.AddMinutes(1), "nc-noop-action", PortFailure("port-error", "3:WaitFor(fx_push)", "WebDriverTimeoutException"))));
+    }
+
+    [Fact] // K2: the runner path — a session or theme failure is its own kind with its cause, never a port error; a step
+           // failure carries its step label
+    public void SessionAndThemeFailuresHaveTheirOwnKinds()
+    {
+        var session = Clean with { Error = "WebDriverException: session: could not start", SetupFailure = "session" };
+        Assert.Equal("session", Assert.Single(FlowEvaluation.SideFailures("fixture", "Ios", "nav", "port", session)).Kind);
+        var theme = Clean with { Error = "ThemeException: asked for Light, the device reads 'dark'", SetupFailure = "theme" };
+        Assert.Equal("theme", Assert.Single(FlowEvaluation.SideFailures("fixture", "Ios", "nav", "port", theme)).Kind);
+        var step = Clean with { Error = "NoSuchElementException: missing id 'fx_push'", FailedStep = "3:WaitFor(fx_push)" };
+        var f = Assert.Single(FlowEvaluation.SideFailures("fixture", "Ios", "nav", "port", step));
+        Assert.Equal(("port-error", "3:WaitFor(fx_push)", "NoSuchElementException"), (f.Kind, f.Step, f.Cause));
+        Assert.True(new ExpectedFailure("port-error", "WaitFor(fx_push)", "NoSuchElementException").Matches(f));
+        Assert.Equal("3:WaitFor(fx_push)", Steps.Label(3, new WaitForStep("fx_push")));
+        Assert.Equal("5:Tab(Favorites)", Steps.Label(5, new TabStep("Favorites")));
+    }
+
+    [Fact] // rev 3.3: an approved, inventoried skip doesn't make a control's run unclean; an unapproved one does
+    public void AnApprovedSkipIsNotUnclean()
+    {
+        var skip = new FlowFailure("fixture", "MacCatalyst", "fields", "port", "skipped-step", "4:SetTheme");
+        var r = new Report(new ReportHeader("c", null, DateTimeOffset.UnixEpoch, "p", null, new Dictionary<string, string>(), new Dictionary<string, string>()),
+            [], [], [new CheckpointReport("fixture", "MacCatalyst", "fields", "initial", [new OracleRow(Oracle.State, true, [])], null)], [], []) { FlowFailures = [skip] };
+        var approved = new GateChecks.SkipEntry("fixture", "macCatalyst", "fields", "SetTheme", "Mac2 can't", "owner");
+        Assert.Equal(ControlOutcome.Survived, ControlVerdict.Judge(r, Oracle.State, [approved]).Outcome);
+        Assert.Equal(ControlOutcome.Inconclusive, ControlVerdict.Judge(r, Oracle.State, [approved with { ApprovedBy = null }]).Outcome);
+    }
+
+    [Fact] // K1 (rev 3.3): a gated leg must have judged pixels, with thresholds of its own profile and evidence everywhere
+    public void TheGateRejectsUnjudgedPixels()
+    {
+        Report Leg(string mode, string profile, string thresholdsProfile, string? calibrationRun, bool evidence) =>
+            new(new ReportHeader("c", null, DateTimeOffset.UnixEpoch, profile, calibrationRun, new Dictionary<string, string>(),
+                    new Dictionary<string, string> { ["pixels"] = mode, ["thresholdsProfile"] = thresholdsProfile }),
+                [new MatrixCell("calculator", "Android", CellStatus.Passed)], [],
+                [new CheckpointReport("calculator", "Android", "arithmetic", "start", [new OracleRow(Oracle.Text, true, [])],
+                    evidence ? new PixelEvidence("o", "p", "d", new DiffResult(false, 0, 1, 0, 0, 0), new Thresholds(0, 0.01, 4, 0.05), new PixelVerdict(true, false, false, false, false)) : null)],
+                [], []);
+        Assert.Empty(GateChecks.Pixels([("a", Leg(PixelMode.Judged, "P1", "P1", "123", true))]));
+        Assert.NotEmpty(GateChecks.Pixels([("a", Leg(PixelMode.Measure, "P1", "", null, true))]));
+        Assert.NotEmpty(GateChecks.Pixels([("a", Leg(PixelMode.Uncalibrated, "P1", "", null, false))]));
+        Assert.NotEmpty(GateChecks.Pixels([("a", Leg(PixelMode.Unversioned, "P1", "", null, true))]));
+        Assert.NotEmpty(GateChecks.Pixels([("a", Leg(PixelMode.Judged, "P1", "P2", "123", true))]));
+        Assert.NotEmpty(GateChecks.Pixels([("a", Leg(PixelMode.Judged, "P1", "P1", null, true))]));
+        Assert.NotEmpty(GateChecks.Pixels([("a", Leg(PixelMode.Judged, "P1", "P1", "123", false))]));
+        var legacy = Leg(PixelMode.Judged, "P1", "P1", "123", true);
+        Assert.NotEmpty(GateChecks.Pixels([("a", legacy with { Header = legacy.Header with { Environment = new Dictionary<string, string>() } })]));
+    }
+
+    [Fact] // K1: the thresholds book is keyed by the profile's hard hash; a run of another profile finds nothing
+    public void TheBookIsKeyedByProfile()
+    {
+        var soft = new Dictionary<string, string>();
+        var hard = new Dictionary<string, string> { ["device"] = "pixel_7", ["os-runtime"] = "35", ["scale"] = "420", ["locale"] = "en-US", ["font-scale"] = "1.0", ["maui-version"] = "11.0.0", ["structural-masks"] = "v1:none" };
+        var p1 = ProfileBuilder.Build(hard, soft, 1080, 2400, "light", "Release");
+        var p2 = ProfileBuilder.Build(hard, soft, 1080, 2400, "light", "Debug");
+        Assert.NotEqual(p1.HardHash, p2.HardHash);
+        var book = ThresholdsBook.Load(ThresholdsBook.Save([new ThresholdsEntry(p1.HardHash, "Android", "42", p1.Hard, new Thresholds(0, 0.02, 6, 0.05))]));
+        Assert.True(book.ContainsKey(p1.HardHash));
+        Assert.False(book.ContainsKey(p2.HardHash));
+        Assert.Equal("42", book[p1.HardHash].CalibrationRun);
     }
 }

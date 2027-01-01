@@ -5,7 +5,7 @@ iOS, Android, Mac Catalyst and Windows. Phase 5 builds the machine that produces
 drives the original and the port with **one script**, compares what each shows (text, control states, navigation,
 semantics, pixels) and writes a report a reviewer can read. It stacks on 4g-3's head (`d00b3b5f5`).
 
-**Status: revision 2.6 (approved at 2.3; 2.4 is a docs update from PR #39's review, §0.6; 2.5 records the orchestrator's decisions on 5-1's first premise results, §0.7; 2.6 records the page-id rule, §0.8; 2.7 records 5-1 implementation choices, §0.9; 2.8 records 5-1's first results after the pause, §0.10; 2.9 adds Windows input normalization and the Android theme finding, §0.11; 3.0 answers the rev 2.5 → 2.9 diff review, §0.12; 3.1 closes the harness-enforcement gaps of its diff check, §0.13; 3.2 closes four more, §0.14). 5-1 (the harness skeleton and the premises) is in progress.** Revision 0 (`407cbbeef`) was reviewed in
+**Status: revision 2.6 (approved at 2.3; 2.4 is a docs update from PR #39's review, §0.6; 2.5 records the orchestrator's decisions on 5-1's first premise results, §0.7; 2.6 records the page-id rule, §0.8; 2.7 records 5-1 implementation choices, §0.9; 2.8 records 5-1's first results after the pause, §0.10; 2.9 adds Windows input normalization and the Android theme finding, §0.11; 3.0 answers the rev 2.5 → 2.9 diff review, §0.12; 3.1 closes the harness-enforcement gaps of its diff check, §0.13; 3.2 closes four more, §0.14; 3.3 closes K1–K2, §0.15). 5-1 (the harness skeleton and the premises) is in progress.** Revision 0 (`407cbbeef`) was reviewed in
 round 1 (R1–R18, m1–m11; §0.1); revision 1 (`fbb984aab`) in round 2, where both families confirmed R4–R7, R9, R10,
 R12, R13 and R18 resolved and asked for a small revision 2 (T1–T13 and minors; §0.2). §2 is the characterization
 (step 1 of the gate); §2.7 is the field × platform × role observability matrix, read from the probe's recorded page
@@ -230,6 +230,14 @@ minors; the orchestrator's decisions are applied as follows.
 | J3 | A missing `mutants.json` dropped an app's control obligation | The control registries of ParityFixture, Calculator and WeatherTwentyOne are **required**: gate mode loads each through one loader, and a missing or empty registry, or a mandatory app absent from `--expect`, fails (tested through the loader, on the repository and on a bare directory) | §9 item 4 |
 | J4 | `SetTheme` could silently no-op or persist into the next flow | The switch's command must exit 0 and its **read-back must show the theme** (Android `cmd uimode night`, the simulator's `simctl ui … appearance`), else the step fails; **light is applied and read back before every launch and at teardown** (PR1), in `run` and `calibrate`; the launch theme is in every report's fingerprint. Headless: a failing command, a switch that doesn't take, and a theme left from the previous flow | PF3, PR1, PX7 |
 | n-b | Inventoried skips; the Mac detector; renderer-variant legs; NC-noop-action | An inventoried skip needs an **approver** (PO10), doesn't fail its cell and is listed under coverage; the Mac detector leaves out the app's own windows (an in-app alert is behaviour); the **renderer-variant legs** (ParityFixture XAML vs direct / Controls) are **characterization**: their differences are renderer findings for the backlog, listed and counted in the report, never a verdict, and excluded from the gate's worst exit; NC-noop-action must be Inconclusive **because of a port error** (`expectFailure`), else `InconclusiveOtherCause` | PF3, PK3, §11, §5.3 |
+
+### 0.15 Revision 3.3 (the rev 3.2 diff check: K1–K2 and two fixes)
+
+| # | Gap (rev 3.2) | Change | Where |
+|---|---|---|---|
+| K1 | The gate accepted legs whose pixels were never judged: every CI leg ran `--pixels measure`, missing pixel evidence counted as passed, and the profile was a constant | Every report records its **pixel mode** (`judged`, `measure`, `uncalibrated`, `unversioned`, `off`), its own **capture profile** (the hard fields the harness collects the same way in `run` and `calibrate`, with the capture size, launch theme and configuration), and the **thresholds' source** (the book, the entry's profile and calibration run). A run looks its thresholds up by its own profile in a thresholds book (`--thresholds-book`; the reviewed copy is `parity/thresholds.json`). Gate mode rejects a gated leg that isn't `judged`, whose thresholds are another profile's, that records no calibration run, or with a checkpoint lacking pixel evidence — so **until calibration exists the gate fails for exactly this reason**. A new `thresholds` mode derives each profile's thresholds from every calibration of that profile (the control apps sharing it are one corpus, §4.1), and a `[calibrate]` CI job appends them to the `parity-calibration` branch. A `[gate]` run judges with the book; other runs measure | PX7, §4.6, §9, §11 |
+| K2 | NC-noop-action accepted missing evidence, and a session or theme failure read as a port error | A control's verdict comes only from a **fresh report** of this run and this mutant (the report dir is cleared first; the header's date and `portMutant`/`portApp` are checked); an expected-Inconclusive control must show its declared **kind, step and cause** (`expectFailure: {kind, step, cause}`), else `InconclusiveOtherCause`. Session and theme failures are their own kinds (`session`, `theme`) with their causes; every step failure records its step label (`3:WaitFor(fx_push)`) and cause | §5.3, PF3 |
+| fixes | J4's exit case; approved skips | A theme switch whose command fails is rejected even when the device already reads the theme (test); an approved, inventoried skip doesn't make a control's run unclean | PF3, §5.3 |
 
 ## 1. The phase
 
@@ -708,7 +716,10 @@ a field whose cell says **read**.
   (identifier authenticity), V-5 (foreign windows), V-6 (the Mac dialog) and the non-pixel controls are re-run for the
   changed driver, client or runner image before a gate — automatically, by the `calibrate` job invoking the harness's
   `premises` mode scoped to the changed soft fields (PH1); pixel recalibration alone never authorizes reusing them.
-  A flow may tighten thresholds, never loosen them.
+  A flow may tighten thresholds, never loosen them. **Rev 3.3 (K1):** a run computes its own profile from its first
+  capture (the collected device fields plus the capture size, launch theme and configuration) and takes its
+  thresholds from the book entry of exactly that profile; its report records the pixel mode, the profile, the
+  entry's profile and calibration run. Only `judged` pixels are gate evidence.
 - **PX8. Same pixels from the same build.** The original against itself, at every checkpoint, must be under the
   thresholds with §4's margin, else the run fails as *unstable original*.
 - **PX9. Masked area is bounded.** A checkpoint whose masks (structural and declared) cover more than 5 % of the
@@ -940,7 +951,7 @@ control shape (T1), so a failure names one cause; **its full gate run must exit 
 | NC-nav-tab | WeatherTwentyOne: the Favorites tab shows the Settings page | navigation (pages) |
 | NC-nav-back | ParityFixture: the pushed page with `NavigationPage.HasBackButton = false` | navigation (back) |
 | NC-nav-pop | ParityFixture: the second level's back goes to the root (`PopToRootAsync`) | navigation (pages after `Back`) |
-| NC-noop-action | ParityFixture: navigation unchanged; the nav flow's action fails (the push button's id renamed) (rev 3.1, H2) | **Inconclusive, because of a port error** (`expectFailure`, rev 3.2; no capture after a failed action; a catch would mean a failed action counted as evidence) |
+| NC-noop-action | ParityFixture: navigation unchanged; the nav flow's action fails (the push button's id renamed) (rev 3.1, H2) | **Inconclusive, because of a port error at `WaitFor(fx_push)` with `NoSuchElementException`**, shown by a fresh report of this mutant (`expectFailure`, rev 3.2, 3.3; no capture after a failed action; a catch would mean a failed action counted as evidence) |
 | NC-nav-modal | ParityFixture: the stack's page pushed modally instead | navigation (modal where observed; on Windows and Android, where modal depth has no trace, title, back and tab, rev 2.8) |
 | NC-pixels L1–L4 | §4's ladder | pixels, each branch |
 | NC-input-style | ParityFixture: the entry's border colour changed (Δ 32), checkpoint with the entry focused and the caret strip masked | pixels (PX4.3 keeps the border compared); **on Android** (rev 3.0, S3; no kept focus there) on the unfocused checkpoint |
@@ -1044,7 +1055,8 @@ Phase 5 passes when, **in CI** (Android by PR6's contract if V-14 fails; Mac Cat
 4. Every mutant of §5.3 fails as required on every platform it applies to, with the ablation, and its full gate run
    exits non-zero. Gate mode (rev 3.1, H1, H4, H6) checks the exact control set per app × platform (each applicable
    mutant once, as required), rejects any structured flow failure or Failed cell outside the skip inventory, requires
-   `parity/coverage-losses.json`, and accepts Release evidence only; its exit is the job's. The control registries of
+   `parity/coverage-losses.json`, and accepts Release evidence only; its exit is the job's. It also rejects any gated
+   leg whose pixels weren't judged with thresholds of its own capture profile (rev 3.3, K1). The control registries of
    ParityFixture, Calculator and WeatherTwentyOne are required: a missing or empty one fails (rev 3.2, J3).
 5. The reports for (3) and (4) are attached to the PR (§11).
 6. Every 5-1 premise below has passed, or the design has been revised and re-reviewed for the one that didn't.
@@ -1143,7 +1155,8 @@ driver exposes it. Phase 6 designs the startup, memory and scrolling comparison 
 
 `artifacts/parity/<run>/report.json` (schema `parity-report/1`) and `report.html` rendered from it, plus a TAP file.
 
-- **Header:** the run (commit, workflow run, date); the capture profile (PX7) and its calibration run; both apps'
+- **Header:** the run (commit, workflow run, date); the capture profile (PX7) and its calibration run; the pixel mode
+  and the thresholds' source and profile (rev 3.3, K1); the launch theme (J4); both apps'
   identity (PA4), build properties and resolved MAUI packages (PA5); host, device fingerprint, runtime, Appium
   server, drivers and client versions; the provenance of an ingested Android bundle (PR6).
 - **Matrix:** app × platform, each cell `passed / failed / passed after retry / not run`.

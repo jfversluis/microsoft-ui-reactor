@@ -21,27 +21,30 @@ else
 fi
 log() { echo "$platform $APP $1: exit $2 ($3s)" | tee -a out/summary.txt; }
 
+# K1: the profile's MAUI version — the fork's workload for the fixture, the pinned one for the originals
+if [ "$APP" = fixture ]; then mv=$(dotnet msbuild parity/fixture/ParityFixture/ParityFixture.csproj -getProperty:MauiVersion -p:TargetFramework=net11.0-ios | tr -d '[:space:]'); else mv=11.0.0; fi
+read -r -a px <<< "$PIXEL_ARGS"; read -r -a cpx <<< "${CONTROL_PIXEL_ARGS:-}"
 if [ "$APP" = fixture ]; then
   app=$(ls -d "$GITHUB_WORKSPACE/parity/fixture/ParityFixture/bin/Release/$tfm"/*.app | head -1)
-  common=("${target[@]}" --original "$app" --original-variant xaml --flows "$(ls "$GITHUB_WORKSPACE"/parity/fixture/flows/bin/Release/net11.0/FixtureFlows.dll)"
+  common=("${target[@]}" --maui-version "$mv" --original "$app" --original-variant xaml --flows "$(ls "$GITHUB_WORKSPACE"/parity/fixture/flows/bin/Release/net11.0/FixtureFlows.dll)"
     --manifest parity/fixture/manifest.json --observability parity/observability.json)
   for port in xaml direct controls; do
     s=$(date +%s)
     known=(); [ $port = xaml ] || known=(--known-missing parity/fixture/known-missing.json)
-    dotnet "$H" run "${common[@]}" --port-variant $port "${known[@]}" --pixels measure --out out/run-xaml-vs-$port < /dev/null
+    dotnet "$H" run "${common[@]}" --port-variant $port "${known[@]}" "${px[@]}" --out out/run-xaml-vs-$port < /dev/null
     log "xaml vs $port" $? $(( $(date +%s)-s ))
   done
   s=$(date +%s)
-  dotnet "$H" controls "${common[@]}" --port-variant xaml --mutants parity/fixture/mutants.json --default-thresholds parity/thresholds/floors.json --out out/controls < /dev/null
+  dotnet "$H" controls "${common[@]}" "${cpx[@]}" --port-variant xaml --mutants parity/fixture/mutants.json --default-thresholds parity/thresholds/floors.json --out out/controls < /dev/null
   log controls $? $(( $(date +%s)-s ))
 else
   source parity/ci/app-env.sh "$APP"
   app=$(ls -d "$RUNNER_TEMP/orig/maui-samples/$PROJ_DIR/bin/Release/$tfm"/*.app | head -1)
   # shellcheck disable=SC2206
-  common=("${target[@]}" --bundle "$BUNDLE" --app-name "$APP" --flows "parity/apps/$APP/flows/bin/Release/net11.0/Flows.dll"
+  common=("${target[@]}" --maui-version "$mv" --bundle "$BUNDLE" --app-name "$APP" --flows "parity/apps/$APP/flows/bin/Release/net11.0/Flows.dll"
     --manifest "parity/apps/$APP/manifest.json" --observability parity/observability.json $CLOCK_ARGS)
   s=$(date +%s)
-  dotnet "$H" run "${common[@]}" --original "$app" --pixels measure --out out/pc < /dev/null
+  dotnet "$H" run "${common[@]}" --original "$app" "${px[@]}" --out out/pc < /dev/null
   log PC $? $(( $(date +%s)-s ))
   if [ -d "$RUNNER_TEMP/mutants" ]; then
     mkdir -p "$RUNNER_TEMP/mutant-apps"
@@ -50,13 +53,13 @@ else
       [ -n "$m" ] && echo "$m" > "$RUNNER_TEMP/mutant-apps/$n.path"
     done
     s=$(date +%s)
-    dotnet "$H" controls "${common[@]}" --original "$app" --mutants "parity/apps/$APP/mutants/mutants.json" \
+    dotnet "$H" controls "${common[@]}" "${cpx[@]}" --original "$app" --mutants "parity/apps/$APP/mutants/mutants.json" \
       --mutant-apps "$RUNNER_TEMP/mutant-apps" --default-thresholds parity/thresholds/floors.json --out out/controls < /dev/null
     log controls $? $(( $(date +%s)-s ))
   fi
 fi
 if [ "${CALIBRATE:-0}" = 1 ]; then
   s=$(date +%s)
-  dotnet "$H" calibrate "${common[@]}" $([ "$APP" = fixture ] || echo --original "$app") --n 10 --out out/calibrate < /dev/null
+  dotnet "$H" calibrate "${common[@]}" --app-name "$APP" $([ "$APP" = fixture ] || echo --original "$app") --n 10 --out out/calibrate < /dev/null
   log calibrate $? $(( $(date +%s)-s ))
 fi

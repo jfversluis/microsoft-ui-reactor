@@ -95,6 +95,7 @@ public static class ReportMode
         extra.AddRange(GateChecks.Failures(merged, inventory, apps));
         extra.AddRange(GateChecks.Controls(expectedControls, controls));
         if (!File.Exists(lossesPath)) extra.Add($"{lossesPath} is missing: the named coverage losses are part of the gate (H4)");
+        extra.AddRange(GateChecks.Pixels(legs.Where(l => l.Report.Matrix.Any(m => apps.Contains(m.App))).Select(l => (l.Dir, l.Report))));
         extra.AddRange(GateChecks.Configurations(legs.Where(l => l.Report.Matrix.Any(m => apps.Contains(m.App))).Select(l => (l.Dir, l.Report.Header.Environment))));
         extra.AddRange(legs.Where(l => l.Report.Header.Environment.GetValueOrDefault("winInput") == "keyboard").Select(l => $"leg {l.Dir}: PARITY_WIN_INPUT=keyboard is measurement-only (PR4a)"));
         if (extra.Count > 0) verdict = new(false, [.. verdict.Problems, .. extra]);

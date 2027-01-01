@@ -31,7 +31,10 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
         /// persists across retries — a flow with one is never retried.</summary>
         public bool AssertionObserved => FailedExpectations.Count > 0 || Unsettled.Count > 0;
 
-        public SideOutcome Outcome => new(Error, FailedExpectations, Unsettled, Skipped, Diverged);
+        public string? FailedStep { get; init; }
+        public string? SetupFailure { get; init; }
+
+        public SideOutcome Outcome => new(Error, FailedExpectations, Unsettled, Skipped, Diverged) { FailedStep = FailedStep, SetupFailure = SetupFailure };
     }
 
     public TimeSpan SettleBound { get; init; } = TimeSpan.FromSeconds(10);
@@ -128,7 +131,11 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                 }
                 catch (Exception obs) { notes.Add($"{next.Name}: no diagnostic capture ({obs.GetType().Name})"); }
             }
-            return new(flow, captures, notes, failed, error) { Unsettled = unsettled, Skipped = skipped, Diverged = diverged, AppAlive = Sessions.AppAlive(d, p, appPackage) };
+            return new(flow, captures, notes, failed, error)
+            {
+                Unsettled = unsettled, Skipped = skipped, Diverged = diverged, AppAlive = Sessions.AppAlive(d, p, appPackage),
+                FailedStep = at < steps.Count ? Steps.Label(at, steps[at]) : null,
+            };
         }
     }
 

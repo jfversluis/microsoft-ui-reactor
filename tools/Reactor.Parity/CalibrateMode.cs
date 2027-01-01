@@ -59,17 +59,27 @@ public static class CalibrateMode
             catch (ThemeException ex) { Fail($"teardown: theme: {ex.Message}"); }
         }
 
-        // captures/<flow>/<NN>/<checkpoint>.png → checkpoint "<flow>/<checkpoint>"
-        var byCheckpoint = Directory.EnumerateFiles(capturesRoot, "*.png", SearchOption.AllDirectories)
-            .Where(f => !f.EndsWith(".diff.png", StringComparison.Ordinal) && !f.EndsWith(".raw.png", StringComparison.Ordinal))
-            .GroupBy(f => $"{Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(f)))}/{Path.GetFileNameWithoutExtension(f)}")
-            .ToDictionary(g => g.Key, g => (IReadOnlyList<RgbaImage>)g.Order(StringComparer.Ordinal).Select(RgbaImage.Load).ToList());
+        var byCheckpoint = Captures(capturesRoot, "");
+        // K1: the capture profile these captures belong to (the same fields `run` computes), so the thresholds are
+        // looked up by exactly the runs they were measured for
+        CaptureProfile? profile = null;
+        if (byCheckpoint.Values.FirstOrDefault()?.FirstOrDefault() is { } first)
+        {
+            var (hard, soft) = DeviceFingerprint.Collect(platform, a.Optional("udid"), a.Get("maui-version", "unknown"));
+            profile = ProfileBuilder.Build(hard, soft, first.Width, first.Height, ThemeControl.Controlled(platform) ? "light" : "system",
+                a.Optional("original") is { } o ? GateChecks.ConfigurationOf(o) : "unknown");
+        }
         var table = NoiseTable.Build(byCheckpoint);
         var result = Calibration.Derive(table);
         var noise = table[0].ToDictionary(kv => kv.Key, kv => Calibration.MaxOf(kv.Key, kv.Value));
         File.WriteAllText(Path.Combine(outRoot, "calibration.json"), JsonSerializer.Serialize(new
         {
             platform = platform.ToString(),
+            app = a.Get("app-name", "fixture"),
+            profile = profile?.HardHash,
+            hard = profile?.Hard,
+            soft = profile?.Soft,
+            calibrationRun = Environment.GetEnvironmentVariable("GITHUB_RUN_ID") ?? "local",
             captures = byCheckpoint.ToDictionary(kv => kv.Key, kv => kv.Value.Count),
             thresholds = result.Thresholds,
             unstable = result.Unstable,
@@ -81,4 +91,11 @@ public static class CalibrateMode
         if (errors.Count > 0) Console.WriteLine($"calibration incomplete: {errors.Count} flow error(s)");
         return result.Failure is null && result.Unstable.Count == 0 && errors.Count == 0 ? 0 : 1;
     }
+
+    /// <summary>captures/&lt;flow&gt;/&lt;NN&gt;/&lt;checkpoint&gt;.png → checkpoint "&lt;prefix&gt;&lt;flow&gt;/&lt;checkpoint&gt;"</summary>
+    internal static Dictionary<string, IReadOnlyList<RgbaImage>> Captures(string capturesRoot, string prefix) =>
+        Directory.EnumerateFiles(capturesRoot, "*.png", SearchOption.AllDirectories)
+            .Where(f => !f.EndsWith(".diff.png", StringComparison.Ordinal) && !f.EndsWith(".raw.png", StringComparison.Ordinal))
+            .GroupBy(f => $"{prefix}{Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(f)))}/{Path.GetFileNameWithoutExtension(f)}")
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<RgbaImage>)g.Order(StringComparer.Ordinal).Select(RgbaImage.Load).ToList());
 }

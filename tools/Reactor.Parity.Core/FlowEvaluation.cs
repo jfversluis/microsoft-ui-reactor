@@ -1,7 +1,15 @@
 namespace Microsoft.UI.Reactor.Parity;
 
 /// <summary>What one side (original or port) of a flow produced, as the evaluation needs it (rev 3.2).</summary>
-public sealed record SideOutcome(string? Error, IReadOnlyList<string> FailedExpectations, IReadOnlyList<string> Unsettled, IReadOnlyList<string> Skipped, string? Diverged);
+public sealed record SideOutcome(string? Error, IReadOnlyList<string> FailedExpectations, IReadOnlyList<string> Unsettled, IReadOnlyList<string> Skipped, string? Diverged)
+{
+    /// <summary>The step that failed (<c>&lt;index&gt;:&lt;Step&gt;(&lt;id&gt;)</c>), when a step did (K2).</summary>
+    public string? FailedStep { get; init; }
+
+    /// <summary>Where the side failed before any step ran (K2): <c>session</c> (the driver couldn't start the app) or
+    /// <c>theme</c> (the launch theme couldn't be set); null when it ran.</summary>
+    public string? SetupFailure { get; init; }
+}
 
 /// <summary>One checkpoint captured by both sides, with its screenshots loaded on demand.</summary>
 public sealed record CapturePair(Observation Original, Observation Port, Func<RgbaImage>? OriginalImage = null, Func<RgbaImage>? PortImage = null);
@@ -20,13 +28,19 @@ public static class FlowEvaluation
         void Add(string kind, string detail) => f.Add(new(app, platform, flow, side, kind, detail));
         if (side == "original")
         {
-            if (o.Error is not null) Add("flow-defect", o.Error);
+            if (o.Error is not null) f.Add(new(app, platform, flow, side, o.SetupFailure ?? "flow-defect", o.Error) { Step = o.FailedStep });
             foreach (var e in o.FailedExpectations) Add("flow-defect", $"expectation: {e}");
             foreach (var u in o.Unsettled) Add("flow-defect", $"unsettled: {u}");
         }
         else
         {
-            if (o.Error is not null) Add(o.Diverged is null ? "port-error" : "navigation-diverged", o.Error);
+            if (o.Error is not null)
+            {
+                // K2: a session or theme failure is its own kind, never a port error
+                var kind = o.SetupFailure ?? (o.Diverged is null ? "port-error" : "navigation-diverged");
+                var cause = o.Error.Split(':', 2)[0].Trim();
+                f.Add(new(app, platform, flow, side, kind, o.Error) { Step = o.FailedStep, Cause = o.SetupFailure is null ? cause : o.SetupFailure });
+            }
             foreach (var e in o.FailedExpectations) Add("expectation", e);
             foreach (var u in o.Unsettled) Add("unsettled", u);
         }

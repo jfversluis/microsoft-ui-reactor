@@ -11,16 +11,18 @@ for i in $(seq 1 90); do curl -sf http://127.0.0.1:4723/status >/dev/null && bre
 apk=$(ls "$RUNNER_TEMP"/orig/maui-samples/"$PROJ_DIR"/bin/Release/net11.0-android/*-Signed.apk | head -1)
 flows=$(ls "$GITHUB_WORKSPACE"/parity/apps/"$APP"/flows/bin/Release/net11.0/Flows.dll)
 H="$GITHUB_WORKSPACE/tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll"
-common="--platform android --bundle $BUNDLE --udid emulator-5554 --flows $flows --manifest parity/apps/$APP/manifest.json --observability parity/observability.json $CLOCK_ARGS"
-dotnet "$H" run $common --original "$apk" --app-name "$APP" --pixels measure --out out/pc < /dev/null
+common="--platform android --bundle $BUNDLE --udid emulator-5554 --flows $flows --manifest parity/apps/$APP/manifest.json --observability parity/observability.json --maui-version 11.0.0 $CLOCK_ARGS"
+# shellcheck disable=SC2086
+dotnet "$H" run $common --original "$apk" --app-name "$APP" $PIXEL_ARGS --out out/pc < /dev/null
 echo "PC: exit $?" | tee -a out/summary.txt
-dotnet "$H" calibrate $common --original "$apk" --n 10 --out out/calibrate < /dev/null
+dotnet "$H" calibrate $common --original "$apk" --app-name "$APP" --n 10 --out out/calibrate < /dev/null
 echo "calibrate: exit $?" | tee -a out/summary.txt
 if [ -f "parity/apps/$APP/mutants/mutants.json" ]; then
   # §5.3 negative controls through `controls`: each mutant against the unmutated original, its target oracle alone.
   mkdir -p "$RUNNER_TEMP/mutant-apps"
   for d in "$RUNNER_TEMP"/mutants/*/; do n=$(basename "$d"); cp "$(ls "$d"src/"$PROJ_DIR"/bin/Release/net11.0-android/*-Signed.apk | head -1)" "$RUNNER_TEMP/mutant-apps/$n.apk"; done
-  dotnet "$H" controls $common --original "$apk" --app-name "$APP" --mutants "parity/apps/$APP/mutants/mutants.json" \
+  # shellcheck disable=SC2086
+  dotnet "$H" controls $common $CONTROL_PIXEL_ARGS --original "$apk" --app-name "$APP" --mutants "parity/apps/$APP/mutants/mutants.json" \
     --mutant-apps "$RUNNER_TEMP/mutant-apps" --default-thresholds parity/thresholds/floors.json --out out/controls < /dev/null
   echo "controls: exit $?" | tee -a out/summary.txt
 fi

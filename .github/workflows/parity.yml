@@ -29,6 +29,11 @@ permissions:
 
 env:
   DOTNET_NOLOGO: 1
+  # K1 (rev 3.3): a [gate] run judges pixels with the reviewed thresholds book (parity/thresholds.json) by each run's
+  # own capture profile; any other run only measures. Controls judge with the book in a gate run, else with the floors.
+  PIXEL_ARGS: ${{ contains(github.event.head_commit.message, '[gate]') && '--thresholds-book parity/thresholds.json' || '--pixels measure' }}
+  CONTROL_PIXEL_ARGS: ${{ contains(github.event.head_commit.message, '[gate]') && '--thresholds-book parity/thresholds.json' || '' }}
+  CALIBRATE: ${{ contains(github.event.head_commit.message, '[calibrate]') && '1' || '0' }}
 
 jobs:
   headless:
@@ -86,15 +91,17 @@ jobs:
           $exe = (Get-ChildItem parity/fixture/ParityFixture/bin -Recurse -Filter ParityFixture.exe | Where-Object FullName -like '*Release*' | Select-Object -First 1).FullName
           if (-not $exe) { throw 'ParityFixture.exe not found' }
           $flows = (Get-ChildItem parity/fixture/flows/bin/Release -Recurse -Filter FixtureFlows.dll | Select-Object -First 1).FullName
+          $mv = (dotnet msbuild $env:FIXTURE -getProperty:MauiVersion -p:TargetFramework=net11.0-windows10.0.19041.0).Trim()
+          $px = @($env:PIXEL_ARGS -split ' ' | Where-Object { $_ }); $cpx = @($env:CONTROL_PIXEL_ARGS -split ' ' | Where-Object { $_ })
           foreach ($port in 'xaml','direct','controls') {
             $known = if ($port -eq 'xaml') { @() } else { @('--known-missing','parity/fixture/known-missing.json') }
-            dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll run --platform windows --original $exe --original-variant xaml --port-variant $port --flows $flows --manifest parity/fixture/manifest.json --observability parity/observability.json @known --pixels measure --out out/run-xaml-vs-$port
+            dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll run --platform windows --original $exe --original-variant xaml --port-variant $port --flows $flows --manifest parity/fixture/manifest.json --observability parity/observability.json @known @px --maui-version $mv --out out/run-xaml-vs-$port
             "xaml vs ${port}: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
           }
-          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll controls --platform windows --original $exe --original-variant xaml --port-variant xaml --flows $flows --manifest parity/fixture/manifest.json --observability parity/observability.json --mutants parity/fixture/mutants.json --default-thresholds parity/thresholds/floors.json --out out/controls
+          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll controls --platform windows --original $exe --original-variant xaml --port-variant xaml --flows $flows --manifest parity/fixture/manifest.json --observability parity/observability.json --mutants parity/fixture/mutants.json --default-thresholds parity/thresholds/floors.json @cpx --maui-version $mv --out out/controls
           "controls: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
-          if ('${{ contains(github.event.head_commit.message, '[calibrate]') }}' -eq 'true') {
-            dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll calibrate --platform windows --original $exe --original-variant xaml --flows $flows --manifest parity/fixture/manifest.json --observability parity/observability.json --n 10 --out out/calibrate
+          if ($env:CALIBRATE -eq '1') {
+            dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll calibrate --platform windows --app-name fixture --maui-version $mv --original $exe --original-variant xaml --flows $flows --manifest parity/fixture/manifest.json --observability parity/observability.json --n 10 --out out/calibrate
             "calibrate: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
           }
       - uses: actions/upload-artifact@v4
@@ -333,12 +340,13 @@ jobs:
           $exe = (Get-ChildItem "$env:RUNNER_TEMP/orig/maui-samples" -Recurse -Filter "$assembly.exe" | Where-Object FullName -like '*bin*Release*' | Select-Object -First 1).FullName
           if (-not $exe) { throw "$assembly.exe not found" }
           $flows = (Get-ChildItem parity/apps/$env:APP/flows/bin/Release -Recurse -Filter Flows.dll | Select-Object -First 1).FullName
-          $common = @('--platform','windows','--harness-launch','--flows',$flows,'--manifest',"parity/apps/$env:APP/manifest.json",'--observability','parity/observability.json')
+          $common = @('--platform','windows','--harness-launch','--flows',$flows,'--manifest',"parity/apps/$env:APP/manifest.json",'--observability','parity/observability.json','--maui-version','11.0.0')
+          $px = @($env:PIXEL_ARGS -split ' ' | Where-Object { $_ }); $cpx = @($env:CONTROL_PIXEL_ARGS -split ' ' | Where-Object { $_ })
           if ($clock) { $common += @('--clock-hour', $clock) }
           if ('${{ contains(github.event.head_commit.message, '[win-input:keyboard]') }}' -eq 'true') { $env:PARITY_WIN_INPUT = 'keyboard' }
-          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll run @common --original $exe --app-name $env:APP --pixels measure --out out/pc
+          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll run @common --original $exe --app-name $env:APP @px --out out/pc
           "PC: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
-          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll calibrate @common --original $exe --n 10 --out out/calibrate
+          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll calibrate @common --original $exe --app-name $env:APP --n 10 --out out/calibrate
           "calibrate: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
           if (Test-Path "parity/apps/$env:APP/mutants/mutants.json") {
             New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/mutant-apps" | Out-Null
@@ -346,7 +354,7 @@ jobs:
               $mexe = (Get-ChildItem "$($d.FullName)/src" -Recurse -Filter "$assembly.exe" | Where-Object FullName -like '*bin*Release*' | Select-Object -First 1).FullName
               Set-Content -Path "$env:RUNNER_TEMP/mutant-apps/$($d.Name).path" -Value $mexe
             }
-            dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll controls @common --original $exe --app-name $env:APP --mutants "parity/apps/$env:APP/mutants/mutants.json" --mutant-apps "$env:RUNNER_TEMP/mutant-apps" --default-thresholds parity/thresholds/floors.json --out out/controls
+            dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll controls @common @cpx --original $exe --app-name $env:APP --mutants "parity/apps/$env:APP/mutants/mutants.json" --mutant-apps "$env:RUNNER_TEMP/mutant-apps" --default-thresholds parity/thresholds/floors.json --out out/controls
             "controls: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
           }
       - name: Restore the runner's time zone (V-12)
@@ -406,3 +414,50 @@ jobs:
             merged/
             legs/**/*.png
             legs/**/report.*
+
+  # §4.6 / PX7 (rev 3.3, K1): with [calibrate], every leg's N = 10 calibration grouped by capture profile (the control
+  # apps sharing a profile are one corpus), each profile's thresholds derived and appended to the fork's append-only
+  # `parity-calibration` branch (thresholds/<profile>.json, one commit, no force-push); the book is also an artifact,
+  # for the reviewed copy parity/thresholds.json.
+  thresholds:
+    name: Thresholds per capture profile
+    needs: [fixture-windows, fixture-android, app-android, apple-runs, app-windows]
+    if: always() && contains(github.event.head_commit.message, '[calibrate]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/download-artifact@v4
+        with:
+          path: legs
+      - name: Derive, and append to parity-calibration
+        shell: bash
+        run: |
+          dotnet build tools/Reactor.Parity/Reactor.Parity.csproj -c Release -nologo -v:q
+          mkdir -p book
+          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll thresholds --in legs --out book/thresholds-book.json; status=$?
+          python3 - <<'PY'
+          import json, os
+          entries = json.load(open('book/thresholds-book.json'))
+          os.makedirs('book/entries', exist_ok=True)
+          for e in entries:
+              json.dump(e, open(f"book/entries/{e['profile']}.json", 'w'), indent=2)
+          print(f"{len(entries)} profile(s)")
+          PY
+          if ls book/entries/*.json >/dev/null 2>&1; then
+            git config user.name "parity-calibration"; git config user.email "parity-calibration@users.noreply.github.com"
+            git fetch origin parity-calibration:parity-calibration 2>/dev/null && git worktree add ../cal parity-calibration || { git worktree add --detach ../cal && (cd ../cal && git checkout --orphan parity-calibration && git rm -rfq .); }
+            mkdir -p ../cal/thresholds && cp book/entries/*.json ../cal/thresholds/
+            (cd ../cal && git add thresholds && git commit -qm "calibration run ${GITHUB_RUN_ID} @ ${GITHUB_SHA::9}" && git push origin parity-calibration) || echo "::warning::nothing new to record"
+          fi
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: thresholds-book
+          path: book/

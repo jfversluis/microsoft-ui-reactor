@@ -9,7 +9,7 @@ public static class ControlVerdict
 {
     public sealed record Result(ControlOutcome Outcome, string Detail);
 
-    public static Result Judge(Report report, Oracle target)
+    public static Result Judge(Report report, Oracle target, IReadOnlyList<GateChecks.SkipEntry>? inventory = null)
     {
         // Evidence (rev 3.1, H2, H5): a settled capture; a diagnostic capture (taken after a validated navigation failure)
         // counts for the navigation oracle only — for anything else the port simply went elsewhere.
@@ -27,7 +27,8 @@ public static class ControlVerdict
             return new(ControlOutcome.Caught, $"{failing.Count} checkpoint(s), e.g. {failing[0]}: {why}");
         }
         var notes = report.Header.Environment.GetValueOrDefault("notes") ?? "";
-        var unclean = report.FlowFailures.Count > 0 || report.Checkpoints.Any(c => !c.Reached || c.Unsettled);
+        // an approved, inventoried skip is coverage, not an unclean run (rev 3.3)
+        var unclean = report.FlowFailures.Any(f => inventory is null || GateChecks.Inventoried(f, inventory) is null) || report.Checkpoints.Any(c => !c.Reached || c.Unsettled);
         return notes.Length > 0 || unclean || report.Checkpoints.Count == 0
             ? new(ControlOutcome.Inconclusive, notes.Length > 0 ? notes
                 : report.FlowFailures.FirstOrDefault() is { } f ? $"{f.Flow}/{f.Side}: {f.Kind}: {f.Detail}"

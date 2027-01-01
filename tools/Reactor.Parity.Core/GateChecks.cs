@@ -3,9 +3,22 @@ using System.Text.Json;
 namespace Microsoft.UI.Reactor.Parity;
 
 /// <summary>One negative control as declared in a <c>mutants.json</c> (§5.3).</summary>
-public sealed record MutantSpec(string Name, string Oracle, string? Mutant, string? Patch, string? Flow, string? Change,
-    Dictionary<string, string>? Aliased, List<string>? Platforms, List<string>? Uncovered, string? Expect, string? ExpectFailure = null)
+/// <summary>The failure an expected-Inconclusive control must show (rev 3.3, K2): its kind, and when given the step (its name
+/// and argument, e.g. <c>WaitFor(fx_push)</c>) and the cause (the exception type).</summary>
+public sealed record ExpectedFailure(string Kind, string? Step = null, string? Cause = null)
 {
+    public bool Matches(FlowFailure f) => f.Side == "port" && f.Kind == Kind
+        && (Step is null || (f.Step is { } s && s[(s.IndexOf(':') + 1)..] == Step))
+        && (Cause is null || f.Cause == Cause);
+}
+
+public sealed record MutantSpec(string Name, string Oracle, string? Mutant, string? Patch, string? Flow, string? Change,
+    Dictionary<string, string>? Aliased, List<string>? Platforms, List<string>? Uncovered, string? Expect, ExpectedFailure? ExpectFailure = null)
+{
+    /// <summary>The oracle that must catch it on a platform (its alias there, T2).</summary>
+    public Oracle OracleFor(string platform) => Enum.Parse<Oracle>(
+        Aliased?.FirstOrDefault(kv => string.Equals(kv.Key, platform, StringComparison.OrdinalIgnoreCase)).Value ?? Oracle, ignoreCase: true);
+
     static bool Has(List<string>? list, string platform) => list?.Any(p => string.Equals(p, platform, StringComparison.OrdinalIgnoreCase)) == true;
 
     public bool AppliesTo(string platform) => Platforms is null || Has(Platforms, platform);
@@ -50,13 +63,19 @@ public static class GateChecks
 
     public static bool AsRequired(string outcome, string required) => outcome == required;
 
-    /// <summary>Rev 3.2: a control that must stay Inconclusive must be inconclusive for the declared reason — a port flow
-    /// failure of its <c>expectFailure</c> kind (NC-noop-action: <c>port-error</c>) — else it is <c>InconclusiveOtherCause</c>.</summary>
-    public static string Outcome(ControlOutcome verdict, MutantSpec m, string platform, Report report)
+    /// <summary>A control run's outcome (§5.3; rev 3.2, 3.3 K2), from its own report: there must be one, written for this
+    /// run and this mutant (<paramref name="identity"/>: the launch-selected mutant, or the built port's path, as the
+    /// header records it) — else nothing is evidence and an expected-Inconclusive control is <c>InconclusiveOtherCause</c>.
+    /// An expected Inconclusive must also be inconclusive for its declared reason: a port failure of the expected kind,
+    /// step and cause.</summary>
+    public static string OutcomeOfRun(MutantSpec m, string platform, Report? report, DateTimeOffset startedAt, string identity, IReadOnlyList<SkipEntry> inventory)
     {
-        var outcome = Outcome(verdict, m.Required(platform));
-        return outcome == "Inconclusive" && m.ExpectFailure is { } kind
-            && !report.FlowFailures.Any(f => f.Side == "port" && f.Kind == kind) ? "InconclusiveOtherCause" : outcome;
+        var required = m.Required(platform);
+        var fresh = report is not null && report.Header.Date >= startedAt
+            && (report.Header.Environment.GetValueOrDefault("portMutant") == identity || report.Header.Environment.GetValueOrDefault("portApp") == identity);
+        if (!fresh) return required == "Inconclusive" ? "InconclusiveOtherCause" : "Inconclusive";
+        var outcome = Outcome(ControlVerdict.Judge(report!, m.OracleFor(platform), inventory).Outcome, required);
+        return outcome == "Inconclusive" && m.ExpectFailure is { } ef && !report!.FlowFailures.Any(ef.Matches) ? "InconclusiveOtherCause" : outcome;
     }
 
     public sealed record ExpectedControls(string App, string Platform, IReadOnlyList<MutantSpec> Mutants);
@@ -109,6 +128,25 @@ public static class GateChecks
         {
             if (Inventoried(f, inventory) is not null) continue;
             problems.Add($"flow failure: {f.App}/{f.Platform}/{f.Flow}/{f.Side}: {f.Kind}: {f.Detail}");
+        }
+        return problems;
+    }
+
+    /// <summary>K1 (rev 3.3): a gated leg's pixels must have been judged — mode <c>judged</c>, thresholds calibrated for the
+    /// leg's own profile, and pixel evidence on every checkpoint. Measure mode, no pixel evidence, or another profile's
+    /// thresholds fail; until calibration exists, the gate fails for exactly this reason.</summary>
+    public static IReadOnlyList<string> Pixels(IEnumerable<(string Leg, Report Report)> legs)
+    {
+        var problems = new List<string>();
+        foreach (var (leg, r) in legs)
+        {
+            var env = r.Header.Environment;
+            var mode = env.GetValueOrDefault("pixels") ?? "unrecorded";
+            if (mode != PixelMode.Judged) { problems.Add($"leg {leg}: pixels {mode}, not judged with calibrated thresholds (K1)"); continue; }
+            if (env.GetValueOrDefault("thresholdsProfile") is not { Length: > 0 } tp || tp != r.Header.ProfileHash)
+                problems.Add($"leg {leg}: thresholds of profile '{env.GetValueOrDefault("thresholdsProfile")}' for a run of profile '{r.Header.ProfileHash}' (K1)");
+            if (string.IsNullOrEmpty(r.Header.CalibrationRun)) problems.Add($"leg {leg}: no calibration run recorded (K1)");
+            foreach (var c in r.Checkpoints.Where(c => c.Pixels is null)) problems.Add($"leg {leg}: {c.Flow}/{c.Checkpoint} has no pixel evidence (K1)");
         }
         return problems;
     }
