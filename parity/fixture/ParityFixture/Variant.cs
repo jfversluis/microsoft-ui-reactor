@@ -3,7 +3,7 @@ namespace ParityFixture;
 /// <summary>Which of the fixture's three implementations runs (spec 909 §5.1): plain MAUI Controls (the "XAML"
 /// variant, the original's side), Reactor on the direct registry, or Reactor on the Controls registry. Chosen at launch,
 /// so one installed app serves all three: the PARITY_VARIANT environment variable (iOS, Mac Catalyst), a
-/// `--variant <name>` argument (Windows) or a `variant` intent extra (Android, set in MainActivity).</summary>
+/// `--variant &lt;name&gt;` argument (Windows) or a `variant` intent extra (Android, set in MainActivity).</summary>
 public enum FixtureVariant { Xaml, Direct, Controls, D8 }
 
 public static class Variant
