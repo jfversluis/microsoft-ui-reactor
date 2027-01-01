@@ -29,6 +29,10 @@ public class NeutralChildReconcilerTests
         // An update to a text starting with '!' remounts, and its unmount detaches the old native
         // from this list (as Win2D's RemoveFromVisualTree does on WinUI).
         public NativeList? DetachOnRemount;
+        // What the host reports for the pass (upstream #1929's dirty-only walk).
+        public DirtyChildIndices Dirty;
+        public bool ContextChanged;
+        public int DirtyOnlyPasses;
     }
 
     sealed class NativeList(Log log) : IChildList<Native>
@@ -79,20 +83,20 @@ public class NeutralChildReconcilerTests
         public bool CanSkipUpdate(ReactorElement oldElement, ReactorElement newElement) => oldElement.Equals(newElement);
         public bool ForceFullRenderActive => false;
         public bool ForceRenderThroughWrapper(ReactorElement newElement) => false;
-        public bool MayHaveChangedContext => false;
+        public bool MayHaveChangedContext => log.ContextChanged;
         public bool ShouldDeclineSkip(Native control) => false;
         public bool ShouldDeclineSkip(Native control, ReactorElement skipped) => false;
         public bool NeedsFullWalkWhenSkipped(ReactorElement child) => false;
         public bool NeedsRefreshOnSkip(ReactorElement oldElement, ReactorElement newElement) => false;
         public void RefreshSkippedChildState(Native control, ReactorElement oldElement, ReactorElement newElement) { }
         public void CountSkipped(int count) => log.Skipped += count;
-        public void CountDirtyOnlyPass() { }
+        public void CountDirtyOnlyPass() => log.DirtyOnlyPasses++;
         public bool TryGetChangedIndices(ReactorElement[] oldChildren, ReactorElement[] newChildren, out int[] changedIndices)
         {
             changedIndices = [];
             return false;
         }
-        public DirtyChildIndices ResolveDirtyChildIndices(Native? parentControl, IChildList<Native> children) => default;
+        public DirtyChildIndices ResolveDirtyChildIndices(Native? parentControl, IChildList<Native> children) => log.Dirty;
         public bool IsOnDirtyAncestorPath(Native control) => false;
         public bool HasExitingControls => false;
         public bool HoldsExitingControlIn(IChildList<Native> children) => false;
@@ -131,8 +135,40 @@ public class NeutralChildReconcilerTests
         return (list, log);
     }
 
-    static void Rerender(NativeList list, Log log, ReactorElement[] oldChildren, ReactorElement[] newChildren) =>
+    static int[]? Rerender(NativeList list, Log log, ReactorElement[] oldChildren, ReactorElement[] newChildren) =>
         ChildReconciler<ReactorElement, Native, Host>.Reconcile(oldChildren, newChildren, list, new Host(log), static () => { });
+
+    [Fact]
+    public void TheSameChildrenArray_VisitsOnlyItsDirtyChildren_AndReturnsThem()
+    {
+        // Upstream sync 2 (#1929, #1962): a container reconciled against the very array it mounted visits the
+        // children on the dirty path only, the others counted as skipped, without a full walk.
+        ReactorElement[] children = [new Item("a"), new Item("b"), new Item("c")];
+        var (list, log) = Render(children);
+        log.Dirty = DirtyChildIndices.At(1);
+
+        var visited = Rerender(list, log, children, children);
+
+        Assert.Equal([1], visited);
+        Assert.Equal([("b", 1)], log.UpdateIndices);
+        Assert.Equal(2, log.Skipped);
+        Assert.Equal(1, log.DirtyOnlyPasses);
+    }
+
+    [Fact]
+    public void TheSameChildrenArray_TakesTheFullWalk_WhenAContextMayHaveChanged()
+    {
+        ReactorElement[] children = [new Item("a"), new Item("b"), new Item("c")];
+        var (list, log) = Render(children);
+        log.Dirty = DirtyChildIndices.At(1);
+        log.ContextChanged = true;
+
+        var visited = Rerender(list, log, children, children);
+
+        Assert.Null(visited);
+        Assert.Equal(0, log.DirtyOnlyPasses);
+        Assert.Equal([("b", 1)], log.UpdateIndices);
+    }
 
     [Fact]
     public void FirstRender_MountsEveryChildInOrder()
