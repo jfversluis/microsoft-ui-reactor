@@ -1177,7 +1177,9 @@ public sealed class RenderPurityAnalyzer : DiagnosticAnalyzer
             Component = component;
             ComponentOfT = componentOfT;
             Render = component.GetMembers("Render").OfType<IMethodSymbol>().FirstOrDefault(m => m.Parameters.Length == 0);
-            ShouldUpdate = component.GetMembers("ShouldUpdate").OfType<IMethodSymbol>().FirstOrDefault(m => m.Parameters.Length == 0);
+            // ShouldUpdate() can be declared on a base of Component (the shared core's ReactorComponent).
+            for (INamedTypeSymbol? type = component; type is not null && ShouldUpdate is null; type = type.BaseType)
+                ShouldUpdate = type.GetMembers("ShouldUpdate").OfType<IMethodSymbol>().FirstOrDefault(m => m.Parameters.Length == 0);
             PropsShouldUpdate = componentOfT.GetMembers("ShouldUpdate").OfType<IMethodSymbol>().FirstOrDefault(m => m.Parameters.Length == 2);
             Props = componentOfT.GetMembers("Props").OfType<IPropertySymbol>().FirstOrDefault();
             RenderContext = compilation.GetTypeByMetadataName("Microsoft.UI.Reactor.Core.RenderContext");

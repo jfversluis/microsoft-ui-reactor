@@ -149,6 +149,7 @@ public class NeutralChildReconcilerTests
 
         var visited = Rerender(list, log, children, children);
 
+        Assert.NotNull(visited);
         Assert.Equal([1], visited);
         Assert.Equal([("b", 1)], log.UpdateIndices);
         Assert.Equal(2, log.Skipped);

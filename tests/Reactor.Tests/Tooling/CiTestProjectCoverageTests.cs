@@ -20,6 +20,9 @@ public sealed class CiTestProjectCoverageTests(ITestOutputHelper output)
         "tests/Reactor.Compile.Analyzer.Tests/Reactor.Compile.Analyzer.Tests.csproj",
         "tests/Reactor.DocPipeline.Tests/Reactor.DocPipeline.Tests.csproj",
         "tests/Reactor.IntegrationTests/Reactor.IntegrationTests.csproj",
+        "tests/Reactor.Maui.Engine.Tests/Reactor.Maui.Engine.Tests.csproj",
+        "tests/Reactor.Maui.Tests/Reactor.Maui.Tests.csproj",
+        "tests/Reactor.Maui.Wrappers.Tests/Reactor.Maui.Wrappers.Tests.csproj",
         "tests/Reactor.PackagedTests/Reactor.PackagedTests.csproj",
         "tests/Reactor.SelfTests/Reactor.SelfTests.csproj",
         "tests/Reactor.SourceMap.Tests/Reactor.SourceMap.Tests.csproj",
@@ -31,7 +34,14 @@ public sealed class CiTestProjectCoverageTests(ITestOutputHelper output)
     // Keep IsTestProject declared; an entry becomes invalid once PR wiring is added.
     private static readonly Dictionary<string, string> PrTestExemptions = new(StringComparer.OrdinalIgnoreCase)
     {
+        // The MAUI suites need the MAUI workload, so they run in direct `dotnet test` steps of maui.yml (macOS)
+        // and maui-windows.yml (Windows), whose pull_request triggers are path-filtered to the MAUI sources.
+        ["tests/Reactor.Maui.Engine.Tests/Reactor.Maui.Engine.Tests.csproj"] = MauiWorkflows,
+        ["tests/Reactor.Maui.Tests/Reactor.Maui.Tests.csproj"] = MauiWorkflows,
+        ["tests/Reactor.Maui.Wrappers.Tests/Reactor.Maui.Wrappers.Tests.csproj"] = MauiWorkflows,
     };
+
+    private const string MauiWorkflows = "Run by the path-filtered MAUI workflows (maui.yml, maui-windows.yml).";
 
     [Fact]
     public void Every_test_project_has_a_pull_request_CI_test_command()
