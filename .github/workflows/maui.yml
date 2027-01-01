@@ -272,6 +272,7 @@ jobs:
           REACTOR_DEVICE_TEST_REPEAT: ${{ inputs.repeat }}
           REACTOR_GC_STRESS_MS: ${{ inputs.gcms }}
           REACTOR_MARSHALED_EXCEPTION_TRAP: ${{ inputs.trap }}
+          REACTOR_MARSHAL_DIAG: '1'
 
       - name: Interop acceptance (spec 907 §3.5, §4.5, §5.4, a ReactorInterop=true build)
         # The third-party libraries (BlazorWebView, Syncfusion, SkiaSharp, Maps, CommunityToolkit; spec 907 §5's generated
