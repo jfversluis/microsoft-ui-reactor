@@ -11,6 +11,30 @@ namespace Reactor.Maui.DeviceTests;
 /// </summary>
 internal static partial class MarshalDiagnostics
 {
+    // Each layout's native, by handle, as MAUI connected it: what it was for (its view's type, its parent's, the first
+    // label text inside), kept as text so the record holds no object. Read when a marshal fails on a handle.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<IntPtr, string> s_connected = new();
+
+    /// <summary>Records every layout native MAUI connects (REACTOR_MARSHAL_DIAG=1; a mapper key of its own).</summary>
+    public static void RecordLayouts()
+    {
+        if (Environment.GetEnvironmentVariable("REACTOR_MARSHAL_DIAG") != "1") return;
+        Microsoft.Maui.Handlers.LayoutHandler.Mapper.AppendToMapping("ReactorMarshalDiagnostics", static (handler, layout) =>
+        {
+            if (handler.PlatformView is not { } native) return;
+            static string? FirstText(Microsoft.Maui.IView view) => view switch
+            {
+                Microsoft.Maui.ILabel { Text: { } t } => t,
+                Microsoft.Maui.ILayout children => children.Select(FirstText).FirstOrDefault(t => t is not null),
+                _ => null,
+            };
+            var parent = (layout as Microsoft.Maui.Controls.Element)?.Parent?.GetType().Name ?? "-";
+            s_connected[native.Handle] = $"{layout.GetType().Name} (parent {parent}, {layout.Count} children, first text '{FirstText(layout)}') connected at {DateTime.Now:HH:mm:ss.fff}";
+        });
+    }
+
+    private static string Recorded(IntPtr handle) => s_connected.TryGetValue(handle, out var what) ? " = " + what : "";
+
     [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
     private static extern IntPtr Send(IntPtr receiver, IntPtr selector);
 
@@ -41,7 +65,7 @@ internal static partial class MarshalDiagnostics
         // What MAUI view a live native is for (its cross-platform view and the element type Reactor gave it).
         if (managed is Microsoft.Maui.Platform.LayoutView { CrossPlatformLayout: { } layout }) peer += $" for {layout.GetType().Name}{Children(layout)}";
         else if (managed is Microsoft.Maui.Platform.ContentView { CrossPlatformLayout: { } content }) peer += $" for {content.GetType().Name}";
-        return $"{cls} 0x{handle:x} [{peer}, retain {(nint)Send(handle, s_retainCount)}]";
+        return $"{cls} 0x{handle:x} [{peer}, retain {(nint)Send(handle, s_retainCount)}]{Recorded(handle)}";
     }
 
     private static string Children(object layout) =>

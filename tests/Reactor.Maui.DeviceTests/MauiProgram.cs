@@ -17,6 +17,7 @@ public static class MauiProgram
         // It is logged first, for run.sh's report. The test host only: on Mac Catalyst it aborts the process at once
         // instead, so the supervisor reports a crash with this exception within seconds, not a hang 150 s later, and the
         // suite goes on at the next fixture. What an app does with such an exception is its own choice.
+        MarshalDiagnostics.RecordLayouts();
         ObjCRuntime.Runtime.MarshalManagedException += static (_, args) =>
         {
             Console.WriteLine("REACTOR-MARSHALED-EXCEPTION " + args.Exception.ToString().ReplaceLineEndings(" | "));
