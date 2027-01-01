@@ -36,8 +36,27 @@ internal static partial class MarshalDiagnostics
     private static string Describe(IntPtr handle)
     {
         var cls = Marshal.PtrToStringAnsi(class_getName(object_getClass(handle))) ?? "?";
-        var peer = ObjCRuntime.Runtime.TryGetNSObject(handle) is { } managed ? managed.GetType().Name : "no peer";
+        var managed = ObjCRuntime.Runtime.TryGetNSObject(handle);
+        var peer = managed is null ? "no peer" : managed.GetType().Name;
+        // What MAUI view a live native is for (its cross-platform view and the element type Reactor gave it).
+        if (managed is Microsoft.Maui.Platform.LayoutView { CrossPlatformLayout: { } layout }) peer += $" for {layout.GetType().Name}{Children(layout)}";
+        else if (managed is Microsoft.Maui.Platform.ContentView { CrossPlatformLayout: { } content }) peer += $" for {content.GetType().Name}";
         return $"{cls} 0x{handle:x} [{peer}, retain {(nint)Send(handle, s_retainCount)}]";
+    }
+
+    private static string Children(object layout) =>
+        layout is Microsoft.Maui.ILayout children ? $" ({string.Join(", ", children.Take(4).Select(c => c.GetType().Name + (c is Microsoft.Maui.ILabel { Text: { } t } ? $" '{t}'" : "")))})" : "";
+
+    private static void Subtree(IntPtr handle, int depth, List<string> into)
+    {
+        var subviews = Send(handle, s_subviews);
+        var count = subviews == IntPtr.Zero ? 0 : (nint)Send(subviews, s_count);
+        for (nuint i = 0; i < (nuint)count && i < 6 && into.Count < 24; i++)
+        {
+            var child = SendIndex(subviews, s_objectAtIndex, i);
+            into.Add(new string('>', depth) + " " + Describe(child));
+            if (depth < 3) Subtree(child, depth + 1, into);
+        }
     }
 
     public static string? Explain(Exception error)
@@ -48,11 +67,9 @@ internal static partial class MarshalDiagnostics
         var chain = new List<string>();
         for (var up = Send(handle, s_superview); up != IntPtr.Zero && chain.Count < 30; up = Send(up, s_superview)) chain.Add(Describe(up));
         parts.Add("up: " + (chain.Count == 0 ? "none" : string.Join(" < ", chain)));
-        var subviews = Send(handle, s_subviews);
-        var count = subviews == IntPtr.Zero ? 0 : (nint)Send(subviews, s_count);
-        var children = new List<string>();
-        for (nuint i = 0; i < (nuint)count && i < 8; i++) children.Add(Describe(SendIndex(subviews, s_objectAtIndex, i)));
-        parts.Add($"subviews {count}: " + string.Join(", ", children));
+        var tree = new List<string>();
+        Subtree(handle, 1, tree);
+        parts.Add("subtree: " + string.Join(" ", tree));
         return string.Join("; ", parts);
     }
 }

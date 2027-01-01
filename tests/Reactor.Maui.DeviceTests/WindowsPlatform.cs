@@ -352,14 +352,13 @@ public static partial class CarouselPlatform
         global::Windows.UI.Input.Preview.Injection.InjectedInputTouchInfo down,
         global::Windows.UI.Input.Preview.Injection.InjectedInputTouchInfo[] moves, int stepMs, InjectedTouch? up)
     {
-        // As in WinTouch: a blocking collection would suspend this thread too; the region starts before the press (a first
-        // version pressed first, and the region's collection, 330–660 ms, landed between the press and the first move),
-        // without a full collection of its own: that one paused the fixture's UI mid-scene (the flake ledger, round 3),
-        // and the runner's collection between fixtures leaves the heap room for the region.
+        // As in WinTouch: a blocking collection would suspend this thread too; any collection the region needs runs before
+        // the press (a first version pressed first, and the region's collection, 330–660 ms with a 655,360-item loop's
+        // heap, landed between the press and the first move).
         var noCollection = false;
         try
         {
-            noCollection = GC.TryStartNoGCRegion(64L * 1024 * 1024, disallowFullBlockingGC: GcDiscipline.On);
+            noCollection = GC.TryStartNoGCRegion(64L * 1024 * 1024);
         }
         catch (Exception e) when (e is InvalidOperationException or ArgumentOutOfRangeException)
         {
@@ -948,13 +947,12 @@ internal static class WinTouch
         var injector = Windows.UI.Input.Preview.Injection.InputInjector.TryCreate() ?? throw new CheckFailedException("InputInjector.TryCreate returned null");
         injector.InitializeTouchInjection(Windows.UI.Input.Preview.Injection.InjectedInputVisualizationMode.None);
         // A blocking collection suspends this thread too: a 433 ms gen-2 pause during a pinch on Windows CI left a 398 ms gap
-        // between frames, which a longer one turns into a lifted contact. Collections wait until the contacts are up. The
-        // region starts without a full collection of its own (one paused the fixture's UI mid-scene: the flake ledger,
-        // round 3); the runner's collection between fixtures leaves the heap room for it.
+        // between frames, which a longer one turns into a lifted contact. Collections wait until the contacts are up; any
+        // collection the region needs runs before the first frame.
         var noCollection = false;
         try
         {
-            noCollection = GC.TryStartNoGCRegion(64L * 1024 * 1024, disallowFullBlockingGC: GcDiscipline.On);
+            noCollection = GC.TryStartNoGCRegion(64L * 1024 * 1024);
         }
         catch (Exception e) when (e is InvalidOperationException or ArgumentOutOfRangeException)
         {
