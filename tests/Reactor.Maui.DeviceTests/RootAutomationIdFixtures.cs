@@ -10,14 +10,14 @@ namespace Reactor.Maui.DeviceTests;
 /// <summary>
 /// The phase-5 parity harness's gap (spec 909, pending): a page-like root's <c>AutomationId</c> (<c>Tabs</c>,
 /// <c>NavigationStack</c>, <c>Flyout</c>, <c>Shell</c>) reaches the platform where plain MAUI's <see cref="TabbedPage"/>,
-/// <see cref="NavigationPage"/>, <see cref="FlyoutPage"/> or <see cref="Shell"/> with the same <c>AutomationId</c> puts it
+/// <see cref="NavigationPage"/>, <see cref="FlyoutPage"/> or <see cref="MShell"/> with the same <c>AutomationId</c> puts it
 /// (the oracle), on every platform (spec 904 §4.17).
 /// </summary>
 public static partial class Fixtures
 {
-    private static readonly string[] AutomationIdRoots = ["Tabs", "NavigationStack", "Flyout", "Shell"];
-
-    private static IEnumerable<Fixture> RootAutomationIdFixtures() => AutomationIdRoots.SelectMany(root => Renderers.Select(r =>
+    // Not a static field: Fixtures.All's initializer runs this, and a field in another partial file may not be initialized
+    // yet (null, and the runner's task faults unobserved).
+    private static IEnumerable<Fixture> RootAutomationIdFixtures() => new[] { "Tabs", "NavigationStack", "Flyout", "Shell" }.SelectMany(root => Renderers.Select(r =>
         new Fixture($"RootAutomationId_{root}_ReachesTheNative_AsPlainMaui [{r.Name}]", c => RootAutomationId(c, root, r.Create()))));
 
     private const string RootId = "parityRoot";
