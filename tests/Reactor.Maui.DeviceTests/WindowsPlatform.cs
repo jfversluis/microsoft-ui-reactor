@@ -193,6 +193,11 @@ public static partial class CarouselPlatform
         var startX = Math.Abs(drag.Dx) <= element.ActualWidth - 20 ? element.ActualWidth / 2 - drag.Dx / 2 : drag.Dx < 0 ? element.ActualWidth - 10 : 10;
         var from = new Point(startX, y);
         var to = new Point(startX + drag.Dx, y);
+        if (TouchInjector.Available(out _))
+        {
+            await DragViaInjector(element, s, () => motion.Manipulating, from, to, y, drag, mark, duringHold);
+            return;
+        }
         const global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions Contact =
             global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.InRange | global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.InContact;
         global::Windows.UI.Input.Preview.Injection.InjectedInputTouchInfo Info(Point local, global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions options)
@@ -313,6 +318,97 @@ public static partial class CarouselPlatform
                 }
             }
             injector.UninitializeTouchInjection();
+        }
+    }
+
+    /// <summary>
+    /// <see cref="Drag"/> through the injector's own process (the flake ledger, round 3): its press, moves, hold and
+    /// release keep their pace whatever this app's collector does; the hold's work runs here, under the held contact.
+    /// </summary>
+    private static async Task DragViaInjector(Microsoft.UI.Xaml.FrameworkElement element, WScrollViewer s, Func<bool> manipulating, Point from, Point to,
+        double y, Fixtures.Drag drag, Action<string> mark, Func<Task>? duringHold)
+    {
+        var steps = Math.Max(4, drag.MoveMs / 16);
+        var stepMs = Math.Max(1, drag.MoveMs / steps);
+        var xs = Enumerable.Range(0, steps + 1).Select(i => from.X + (to.X - from.X) * i / steps).ToArray();
+        var frames = xs.Select(x => new[] { WinInput.ScreenPoint(element, new Point(x, y)) }).ToList();
+        // A swipe or fling without a hold is released by the injector one step after its last move (PR #38 review).
+        var keep = drag.HoldMs > 0 || duringHold is not null;
+        mark("finger down");
+        var gesture = TouchInjector.Start(frames, stepMs, keep);
+        var released = false;
+        try
+        {
+            var (moveGapMs, times) = await gesture.Moved();
+            LastFrames = [.. times.Select((time, i) => (time, xs[i]))];
+            mark($"moved: manipulating {manipulating()}, frames at most {moveGapMs:0} ms apart (the injector's process)");
+            if (moveGapMs >= WinTouch.MaxGapMs)
+                throw new CheckFailedException($"the touch driver's premise: its move frames were {moveGapMs:0} ms apart (at most {WinTouch.MaxGapMs:0}; the injector's process)");
+            if (!keep)
+            {
+                var (gapMs, upAt) = await gesture.Released();
+                released = true;
+                Volatile.Write(ref s_liftAt, upAt);
+                if (gapMs >= WinTouch.MaxGapMs)
+                    throw new CheckFailedException($"the touch driver's premise: its move and release frames were {gapMs:0} ms apart (at most {WinTouch.MaxGapMs:0}; the injector's process)");
+                mark($"finger up at offset {s.HorizontalOffset:0.#}");
+                await Task.Delay(30);
+                return;
+            }
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            // Bounded (PR #35's review, L1): the hold ends after its deadline whatever its condition, and stops if the window
+            // leaves the front (the contact would land on whatever is there). The injector repeats the last frame meanwhile.
+            var holdDeadline = System.Diagnostics.Stopwatch.StartNew();
+            async Task Held(Func<bool> until)
+            {
+                while (!until())
+                {
+                    if (holdDeadline.ElapsedMilliseconds > 10_000) throw new CheckFailedException("the touch's hold passed its 10 s deadline");
+                    await WinNative.RequireFront(WinInput.WindowOf(element), "touch input (held)");
+                    await Task.Delay(16);
+                }
+            }
+            if (duringHold is not null)
+            {
+                var still = 0;
+                var last = s.HorizontalOffset;
+                await Held(() =>
+                {
+                    still = Math.Abs(s.HorizontalOffset - last) < 0.5 ? still + 1 : 0;
+                    last = s.HorizontalOffset;
+                    return still >= 4 || clock.ElapsedMilliseconds > 600;
+                });
+                if (!manipulating()) throw new CheckFailedException("the touch's manipulation closed before the hold's work: that work wouldn't run under a held finger");
+                var work = duringHold();
+                await Held(() => work.IsCompleted);
+                await work;
+                if (!manipulating()) throw new CheckFailedException($"the touch's manipulation closed during the hold's work (hold {drag.HoldMs} ms)");
+                mark("hold work done under the finger");
+            }
+            await Held(() => clock.ElapsedMilliseconds >= drag.HoldMs);
+            gesture.Up();
+            var (holdGapMs, liftAt) = await gesture.Released();
+            released = true;
+            Volatile.Write(ref s_liftAt, liftAt);
+            mark($"finger up at offset {s.HorizontalOffset:0.#}; the gesture's frames at most {holdGapMs:0} ms apart (the injector's process)");
+            if (holdGapMs >= WinTouch.MaxGapMs)
+                throw new CheckFailedException($"the touch driver's premise: its frames were {holdGapMs:0} ms apart (at most {WinTouch.MaxGapMs:0}; the injector's process)");
+            await Task.Delay(30);
+        }
+        finally
+        {
+            // A failure mid-gesture lifts the contact (no contact left down for the next fixture).
+            if (!released)
+            {
+                if (keep) gesture.Up();
+                try
+                {
+                    await gesture.Released().WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                catch (Exception)
+                {
+                }
+            }
         }
     }
 
@@ -874,6 +970,139 @@ internal static class WinInput
 /// Touch into the app's own window (spec 908 WI1): <c>InputInjector</c>'s touch injection, which an unpackaged app may
 /// use (W2.5). For what WinUI handles for touch only: a swipe control's swipe, a pinch, a pull to refresh.
 /// </summary>
+/// <summary>
+/// The touch injector's own process (tests/Reactor.Maui.DeviceTests.Injector; the flake ledger, round 3). A full
+/// collection in this app pauses every managed thread for 300-900 ms, an injecting thread too, and a contact left
+/// without a frame for about half a second is lifted: 7 of the last 13 Windows default-suite failures were the touch
+/// drivers' own gap check firing during one. From another process the frames keep their pace, as a finger's would;
+/// WinUI receives them when its threads run again. REACTOR_TOUCH_INJECTOR=inprocess keeps the in-process injector (the
+/// mutant).
+/// </summary>
+internal static class TouchInjector
+{
+    private static readonly Lock s_gate = new();
+    private static System.Diagnostics.Process? s_process;
+    private static System.IO.MemoryMappedFiles.MemoryMappedFile? s_map;
+    private static System.IO.MemoryMappedFiles.MemoryMappedViewAccessor? s_state;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, TaskCompletionSource<string>> s_replies = new();
+    private static long s_ids;
+    private static string? s_unavailable;
+
+    /// <summary>The injector's executable: REACTOR_TOUCH_INJECTOR, or the project's build output above this app's folder.</summary>
+    private static string? Find()
+    {
+        var named = Environment.GetEnvironmentVariable("REACTOR_TOUCH_INJECTOR");
+        if (named == "inprocess") return null;
+        if (!string.IsNullOrEmpty(named)) return File.Exists(named) ? named : null;
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            var project = Path.Combine(dir.FullName, "Reactor.Maui.DeviceTests.Injector");
+            if (!Directory.Exists(project)) continue;
+            return Directory.EnumerateFiles(Path.Combine(project, "bin"), "Reactor.Maui.DeviceTests.Injector.exe", SearchOption.AllDirectories)
+                .OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+        }
+        return null;
+    }
+
+    /// <summary>Whether gestures go through the injector's process; why not, when they don't.</summary>
+    public static bool Available(out string? why)
+    {
+        lock (s_gate)
+        {
+            if (s_process is { HasExited: false }) { why = null; return true; }
+            if (s_unavailable is not null) { why = s_unavailable; return false; }
+            var exe = Find();
+            if (exe is null)
+            {
+                why = s_unavailable = Environment.GetEnvironmentVariable("REACTOR_TOUCH_INJECTOR") == "inprocess" ? "REACTOR_TOUCH_INJECTOR=inprocess" : "no injector build found";
+                return false;
+            }
+            var pid = Environment.ProcessId;
+            var map = s_map = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateOrOpen($"Local\\ReactorTouchInjector-{pid}", 64);
+            s_state = map.CreateViewAccessor();
+            var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, pid.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            {
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            })!;
+            if (process.StandardOutput.ReadLine() != "ready")
+            {
+                why = s_unavailable = "the injector didn't start";
+                return false;
+            }
+            new Thread(() =>
+            {
+                while (process.StandardOutput.ReadLine() is { } line)
+                {
+                    var parts = line.Split(' ');
+                    if (parts.Length > 1 && long.TryParse(parts[1], System.Globalization.CultureInfo.InvariantCulture, out var id) && s_replies.TryGetValue(id * 2 + (parts[0] == "moved" ? 0 : 1), out var reply))
+                        reply.TrySetResult(line);
+                }
+            }) { IsBackground = true, Name = "touch injector replies" }.Start();
+            AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+            {
+                try { process.Kill(); } catch (Exception) { }
+            };
+            s_process = process;
+            why = null;
+            return true;
+        }
+    }
+
+    /// <summary>A gesture in flight in the injector's process.</summary>
+    internal sealed class Gesture(long id, Task<string> moved, Task<string> released)
+    {
+        public long Id => id;
+
+        /// <summary>The largest interval between two frames up to the last move, and each frame's QPC time.</summary>
+        public async Task<(double MaxGapMs, long[] Times)> Moved()
+        {
+            var parts = (await moved).Split(' ');
+            return (double.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture), [.. parts.Skip(3).Select(part => long.Parse(part, System.Globalization.CultureInfo.InvariantCulture))]);
+        }
+
+        /// <summary>The largest interval between two injections, press to release, and the release's QPC time.</summary>
+        public async Task<(double MaxGapMs, long UpAt)> Released()
+        {
+            var parts = (await released).Split(' ');
+            return (double.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture), long.Parse(parts[3], System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        /// <summary>A kept gesture's release.</summary>
+        public void Up() => Send($"up {id}");
+
+        /// <summary>Whether its contacts are down now: pressed, and the injector hasn't begun its release.</summary>
+        public bool IsDown => s_state is { } state && state.ReadInt64(0) == id && state.ReadInt64(8) != 0 && state.ReadInt64(16) == 0;
+
+        /// <summary>The press's QPC time, once pressed (0 before).</summary>
+        public long DownAt => s_state is { } state && state.ReadInt64(0) == id ? state.ReadInt64(8) : 0;
+    }
+
+    private static void Send(string line)
+    {
+        lock (s_gate)
+        {
+            s_process!.StandardInput.WriteLine(line);
+            s_process.StandardInput.Flush();
+        }
+    }
+
+    /// <summary>Starts a gesture: <paramref name="frames"/> (each, the contacts' screen points), <paramref name="stepMs"/> apart.</summary>
+    public static Gesture Start(IReadOnlyList<WinNative.POINT[]> frames, double stepMs, bool keep)
+    {
+        var id = Interlocked.Increment(ref s_ids);
+        var moved = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var released = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        s_replies[id * 2] = moved;
+        s_replies[id * 2 + 1] = released;
+        var points = string.Join(' ', frames.SelectMany(f => f).Select(p => FormattableString.Invariant($"{p.X} {p.Y}")));
+        Send(FormattableString.Invariant($"gesture {id} {stepMs} {frames[0].Length} {frames.Count} {(keep ? 1 : 0)} {points}"));
+        return new Gesture(id, moved.Task, released.Task);
+    }
+}
+
 internal static class WinTouch
 {
     private static Windows.UI.Input.Preview.Injection.InjectedInputTouchInfo Info(uint id, WinNative.POINT p, Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions options) => new()
@@ -892,6 +1121,14 @@ internal static class WinTouch
     /// <summary>The longest interval between two injected frames of the last <see cref="Drag"/>, in ms.</summary>
     internal static double LastMaxGapMs { get; private set; }
 
+    /// <summary>Where the last <see cref="Drag"/>'s frames came from: the injector's process, or this one (and why).</summary>
+    internal static string LastInjector { get; private set; } = "none yet";
+
+    // The gesture the injector's process is playing: its count, the gesture, its pace and its frames.
+    private sealed record Current(int Gesture, TouchInjector.Gesture Injected, double StepMs, int Frames);
+
+    private static volatile Current? s_current;
+
     /// <summary>Whether the last <see cref="Drag"/> ran in a no-GC region.</summary>
     internal static bool LastNoGCRegion { get; private set; }
 
@@ -905,7 +1142,16 @@ internal static class WinTouch
     internal static int Gestures => Volatile.Read(ref s_gestures);
 
     /// <summary>The frames the current or last <see cref="Drag"/> has injected (read from any thread).</summary>
-    internal static int FramesInjected => Volatile.Read(ref s_framesInjected);
+    internal static int FramesInjected
+    {
+        get
+        {
+            // The injector's process paces its frames from its press: their count, by the time since.
+            if (s_current is not { } current) return Volatile.Read(ref s_framesInjected);
+            var down = current.Injected.DownAt;
+            return down == 0 ? 0 : Math.Min(current.Frames, 1 + (int)(global::System.Diagnostics.Stopwatch.GetElapsedTime(down).TotalMilliseconds / current.StepMs));
+        }
+    }
 
     private static int s_downGesture;
 
@@ -914,7 +1160,9 @@ internal static class WinTouch
     /// first frame until just before its release frame. The injector paces itself, so a caller that acts "during the hold"
     /// from UI-thread continuations checks this at each act: a stalled UI thread can run them after the release.
     /// </summary>
-    internal static bool IsDown(int gesture) => Volatile.Read(ref s_downGesture) == gesture;
+    internal static bool IsDown(int gesture) => s_current is { } current && current.Gesture == gesture
+        ? current.Injected.IsDown
+        : Volatile.Read(ref s_downGesture) == gesture;
 
     /// <summary>The driver's premise: no two frames further apart than this (a contact is lifted after about half a second).</summary>
     internal const double MaxGapMs = 300;
@@ -935,11 +1183,34 @@ internal static class WinTouch
         for (var step = 1; step <= steps; step++) frames.Add(At((double)step / steps));
         // Held still: repeated frames at the end, so the release carries no velocity.
         for (var held = 0; held < holdBeforeUpMs; held += stepMs) frames.Add(frames[^1]);
-        LastMaxGapMs = await Task.Run(() => Inject(frames, stepMs));
+        if (TouchInjector.Available(out var why))
+        {
+            LastInjector = "its own process";
+            var gesture = Interlocked.Increment(ref s_gestures);
+            var injected = TouchInjector.Start(frames, stepMs, keep: false);
+            s_current = new Current(gesture, injected, stepMs, frames.Count);
+            try
+            {
+                var (_, times) = await injected.Moved();
+                var (maxGap, upAt) = await injected.Released();
+                LastMaxGapMs = maxGap;
+                LastFrames = (times[0], upAt);
+                LastNoGCRegion = false;
+            }
+            finally
+            {
+                s_current = null;
+            }
+        }
+        else
+        {
+            LastInjector = $"in process ({why})";
+            LastMaxGapMs = await Task.Run(() => Inject(frames, stepMs));
+        }
         await Task.Delay(30);
         // A gap the system may have lifted the contacts in is the driver's failure, not the gesture's.
         if (LastMaxGapMs >= MaxGapMs)
-            throw new CheckFailedException($"the touch driver's premise: its frames were {LastMaxGapMs:0} ms apart (at most {MaxGapMs:0}; no-GC region {(LastNoGCRegion ? "taken" : "not taken")})");
+            throw new CheckFailedException($"the touch driver's premise: its frames were {LastMaxGapMs:0} ms apart (at most {MaxGapMs:0}; injected {LastInjector}, no-GC region {(LastNoGCRegion ? "taken" : "not taken")})");
     }
 
     private static double Inject(List<WinNative.POINT[]> frames, int stepMs)
