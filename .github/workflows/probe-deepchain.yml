@@ -42,7 +42,7 @@ jobs:
           $anchor = '        ("Hosting_PreviewCaptureServerEndpoints",'
           if (-not $src.Contains($anchor)) { throw 'anchor missing' }
           $src = $src.Replace($anchor, "        (`"Probe_DeepChain`", static harness => new DeepChainProbe(harness)),`n$anchor")
-          Set-Content -NoNewline $reg $src
+          [IO.File]::WriteAllText((Resolve-Path $reg), $src)
           git --no-pager diff --stat
       - name: Build host (Debug x64)
         run: dotnet build tests/Reactor.AppTests.Host/Reactor.AppTests.Host.csproj -c Debug -p:Platform=x64
