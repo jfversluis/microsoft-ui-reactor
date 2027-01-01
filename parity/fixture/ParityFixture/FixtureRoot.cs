@@ -20,6 +20,7 @@ public sealed class FixtureRoot : Component
         var (depth, setDepth) = UseState(0);
         var (modal, setModal) = UseState(false);
         var (animating, setAnimating) = UseState(false);
+        var (stored, setStored) = UseState(FixtureData.Stored());
 
         void Flip()
         {
@@ -81,6 +82,8 @@ public sealed class FixtureRoot : Component
         var extras = Page("Extras", VStack(8,
             Button("Animate", () => setAnimating(true)).AutomationId("fx_animate"),
             ActivityIndicator(animating).AutomationId("fx_anim"),
+            Button("Store", () => setStored(FixtureData.Store())).AutomationId("fx_store"),
+            Label(stored).AutomationId("fx_stored"),
             CollectionView(FixtureData.Slots(reversed: false), s => s, s => Label(s).Padding(12, 10).AutomationId("fx_slot"))
                 .Height(320).AutomationId("fx_slots")).Padding(12)) with { AutomationId = "fx_page_extras" };
 

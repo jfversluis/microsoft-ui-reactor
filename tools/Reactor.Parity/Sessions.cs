@@ -58,11 +58,19 @@ public static class Sessions
         if (Launched.TryGetValue(d, out var proc)) { try { proc.Kill(entireProcessTree: true); proc.WaitForExit(10000); } catch { } }
     }
 
+    /// <summary>PR1's reset before every launch (on by default; premises runs that measure a launch itself may turn it off).</summary>
+    public static bool ResetBeforeLaunch { get; set; } = true;
+
+    /// <summary>What the last reset did, for the report.</summary>
+    public static string LastReset { get; private set; } = "";
+
     public static AppiumDriver Create(PlatformKind platform, Target t, IReadOnlyDictionary<string, string> env, bool maximize = false)
     {
         // A missing value after --app parses as "true"; never hand a driver a path that isn't there.
         if (t.App is { } app && !File.Exists(app) && !Directory.Exists(app))
             throw new FileNotFoundException($"--app '{app}' does not exist");
+        // PR1: the app-scoped reset before every launch (V-11 proves it through the fixture's contamination flow)
+        if (ResetBeforeLaunch) LastReset = Resets.Before(platform, t.BundleId, t.Udid, t.App);
         var o = new AppiumOptions();
         o.AddAdditionalAppiumOption("newCommandTimeout", 900);
         switch (platform)

@@ -84,11 +84,14 @@ public static class XamlRoot
         var anim = new ActivityIndicator { IsRunning = false, AutomationId = "fx_anim" };
         var animate = new Button { Text = "Animate", AutomationId = "fx_animate" };
         animate.Clicked += (_, _) => anim.IsRunning = true;
+        var stored = new Label { Text = FixtureData.Stored(), AutomationId = "fx_stored" };
+        var store = new Button { Text = "Store", AutomationId = "fx_store" };
+        store.Clicked += (_, _) => stored.Text = FixtureData.Store();
         return new ContentPage
         {
             Title = "Extras",
             AutomationId = "fx_page_extras",
-            Content = new VerticalStackLayout { Padding = 12, Spacing = 8, Children = { animate, anim, slots } },
+            Content = new VerticalStackLayout { Padding = 12, Spacing = 8, Children = { animate, anim, store, stored, slots } },
         };
     }
 

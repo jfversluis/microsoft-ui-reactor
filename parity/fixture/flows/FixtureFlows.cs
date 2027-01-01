@@ -60,6 +60,20 @@ public static class FixtureFlows
         .WaitFor("fx_slots")
         .Checkpoint("slots");
 
+    // V-11 (PR2's contamination test, in every session): the app's preference and file must read clean at launch —
+    // PR1's reset ran before it — then the flow writes both; the next session (or the port's) starts clean again or
+    // its first Expect fails as a flow defect.
+    [Flow("reset")]
+    public static void Reset(FlowBuilder f) => f
+        .Launch()
+        .WaitFor("fx_go_extras")
+        .Tap("fx_go_extras")
+        .WaitFor("fx_stored")
+        .Expect("fx_stored", Text("none/nofile"))
+        .Tap("fx_store")
+        .Checkpoint("stored")
+        .Expect("fx_stored", Text("written/file"));
+
     // PC-st: the looping animation must read unsettled (diagnostic: never calibrated, run only by name).
     [Flow("settle-control", Diagnostic = true)]
     public static void SettleControl(FlowBuilder f) => f

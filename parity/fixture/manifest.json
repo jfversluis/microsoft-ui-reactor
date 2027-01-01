@@ -31,6 +31,18 @@
         "file": "XamlRoot.cs"
       },
       {
+        "id": "fx_stored",
+        "origin": "existing",
+        "type": "Label",
+        "file": "XamlRoot.cs"
+      },
+      {
+        "id": "fx_store",
+        "origin": "existing",
+        "type": "Button",
+        "file": "XamlRoot.cs"
+      },
+      {
         "id": "fx_page_extras",
         "origin": "existing",
         "type": "ContentPage",

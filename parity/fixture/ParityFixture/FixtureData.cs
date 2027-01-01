@@ -30,4 +30,18 @@ public static class FixtureData
 
     public static readonly IReadOnlyList<Item> Items =
         Enumerable.Range(0, 40).Select(i => new Item($"item_{i:00}", $"Item {i:00}")).ToList();
+
+    // V-11 (PR2's contamination test): a preference and a file written through the app. After PR1's app-scoped reset,
+    // the next launch must read "none/nofile"; a reset that misses either shows the stale half.
+    static string StoredFile => Path.Combine(FileSystem.AppDataDirectory, AppInfo.PackageName, "stored.txt");
+
+    public static string Stored() => $"{Preferences.Default.Get("parity_stored", "none")}/{(File.Exists(StoredFile) ? "file" : "nofile")}";
+
+    public static string Store()
+    {
+        Preferences.Default.Set("parity_stored", "written");
+        Directory.CreateDirectory(Path.GetDirectoryName(StoredFile)!);
+        File.WriteAllText(StoredFile, "written");
+        return Stored();
+    }
 }
