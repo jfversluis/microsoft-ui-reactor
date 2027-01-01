@@ -9,6 +9,21 @@ public static partial class WindowsInput
     const byte VkShift = 0x10;
     const uint KeyUp = 0x0002;
 
+    /// <summary>The normalization before each launch: a Shift tap (keyboard: the focus rectangle always drawn), or with
+    /// <c>PARITY_WIN_INPUT=mouse</c> a one-pixel mouse move and back (never drawn) — V-9 measures both.</summary>
+    public static void Normalize()
+    {
+        if (Environment.GetEnvironmentVariable("PARITY_WIN_INPUT") == "mouse") MouseNudge(); else ShiftTap();
+    }
+
+    public static void MouseNudge()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        mouse_event(0x0001 /* MOUSEEVENTF_MOVE */, 1, 0, 0, UIntPtr.Zero);
+        mouse_event(0x0001, -1, 0, 0, UIntPtr.Zero);
+        Thread.Sleep(50);
+    }
+
     public static void ShiftTap()
     {
         if (!OperatingSystem.IsWindows()) return;
@@ -16,6 +31,9 @@ public static partial class WindowsInput
         keybd_event(VkShift, 0, KeyUp, UIntPtr.Zero);
         Thread.Sleep(50);
     }
+
+    [LibraryImport("user32.dll")]
+    private static partial void mouse_event(uint dwFlags, int dx, int dy, uint dwData, UIntPtr dwExtraInfo);
 
     [LibraryImport("user32.dll")]
     private static partial void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
