@@ -7,11 +7,30 @@ using OpenQA.Selenium.Appium;
 
 namespace Microsoft.UI.Reactor.Parity;
 
+/// <summary>A navigating step arrived on a validated page other than the one the flow names (PF2, rev 3.1, H2): the only
+/// failure after which the flow's next checkpoint is captured, as diagnostic evidence.</summary>
+public sealed class NavigationDivergenceException(string message, string currentPage) : Exception(message)
+{
+    public string CurrentPage { get; } = currentPage;
+}
+
 /// <summary>Runs a built flow against one app on one device (spec 909 PF2–PF7) and records every checkpoint's capture.
-/// A step the platform can't perform is a note in the result, never silent (PF3).</summary>
+/// A step the platform can't perform is a skipped step (PF3), an unsettled capture is recorded as such (PF5).</summary>
 public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile manifest, ObservabilityMatrix matrix, string appPackage, string dir)
 {
-    public sealed record Result(string Flow, IReadOnlyList<Observer.Capture> Captures, IReadOnlyList<string> Notes, IReadOnlyList<string> FailedExpectations, string? Error);
+    /// <param name="Diverged">the checkpoint captured after a validated navigation failure (diagnostic, H2), if any</param>
+    /// <param name="AppAlive">when the flow failed: whether the app under test was still running (H3: a retry needs it)</param>
+    public sealed record Result(string Flow, IReadOnlyList<Observer.Capture> Captures, IReadOnlyList<string> Notes, IReadOnlyList<string> FailedExpectations, string? Error)
+    {
+        public IReadOnlyList<string> Unsettled { get; init; } = [];
+        public IReadOnlyList<string> Skipped { get; init; } = [];
+        public string? Diverged { get; init; }
+        public bool? AppAlive { get; init; }
+
+        /// <summary>H3: an assertion was observed in this attempt (a failed expectation or an unsettled capture); it
+        /// persists across retries — a flow with one is never retried.</summary>
+        public bool AssertionObserved => FailedExpectations.Count > 0 || Unsettled.Count > 0;
+    }
 
     public TimeSpan SettleBound { get; init; } = TimeSpan.FromSeconds(10);
 
@@ -20,6 +39,8 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
         var captures = new List<Observer.Capture>();
         var notes = new List<string>();
         var failed = new List<string>();
+        var unsettled = new List<string>();
+        var skipped = new List<string>();
         var at = 0;
         try
         {
@@ -35,6 +56,9 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                     case ClearStep c: Find(c.Id).Clear(); break;
                     case WaitForStep w: Find(w.Id, 30); break;
                     case EndFocusStep when p == PlatformKind.MacCatalyst: Sessions.MacKey(d, Sessions.MacEscape); Thread.Sleep(300); break;
+                    case EndFocusStep e when p == PlatformKind.Android:
+                        // V-7's Android sub-premise selects the route (rev 3.1): a neutral tap, then the keyboard hidden
+                        Find(e.NeutralId).Click(); try { d.ExecuteScript("mobile: hideKeyboard"); } catch (WebDriverException) { } Thread.Sleep(300); break;
                     case EndFocusStep e: Find(e.NeutralId).Click(); break;
                     case BackStep when p is PlatformKind.Android or PlatformKind.Ios: d.Navigate().Back(); break;
                     case TabStep t: _pagesBefore = Pages(); TabItem(t.Title).Click(); break;
@@ -42,6 +66,20 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                     case BackStep when p is PlatformKind.Windows: Find("NavigationViewBackButton").Click(); break;
                     // UIKit's navigation-bar back button has the identifier BackButton; Mac2 has no W3C back.
                     case BackStep when p is PlatformKind.MacCatalyst: Find("BackButton").Click(); break;
+                    case SetThemeStep th when p == PlatformKind.Android:
+                    {
+                        // PF3 (rev 3.1, H5): uimode, then the app relaunched, so it starts in that theme
+                        var mode = th.Theme == Theme.Dark ? "yes" : "no";
+                        Foreign.Run("adb", $"{(Foreign.DeviceUdid is { } u ? $"-s {u} " : "")}shell cmd uimode night {mode}");
+                        d.ExecuteScript("mobile: terminateApp", new Dictionary<string, object> { ["appId"] = appPackage });
+                        d.ExecuteScript("mobile: activateApp", new Dictionary<string, object> { ["appId"] = appPackage });
+                        Thread.Sleep(1500);
+                        break;
+                    }
+                    case SetThemeStep th when p == PlatformKind.Ios:
+                        d.ExecuteScript("mobile: setAppearance", new Dictionary<string, object> { ["style"] = th.Theme == Theme.Dark ? "dark" : "light" });
+                        Thread.Sleep(1000);
+                        break;
                     case ExpectStep x:
                     {
                         var actual = ReadField(x.Id, x.Expectation.Field);
@@ -54,32 +92,42 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                         var settle = Settle.Wait(new Settle.Probe(ManifestDigest, Screenshot, t => Thread.Sleep(t), Elapsed), masks, SettleBound);
                         if (!settle.Settled)
                         {
+                            // PF5 (rev 3.1, H5): an unsettled capture fails its checkpoint, with what kept changing
+                            unsettled.Add(c.Name);
                             notes.Add($"{c.Name}: unsettled ({settle.Phase}, {settle.Took.TotalSeconds:0.0} s, {settle.SourceReads} source reads)");
                             if (settle.Changed is { } ch && Directory.CreateDirectory(dir) is not null) File.WriteAllText(Path.Combine(dir, $"{c.Name}.unsettled.txt"), ch.Replace(" ‖ ", "\n") + "\n");
                         }
                         captures.Add(Observer.Observe(d, p, c.Name, manifest, matrix, appPackage, dir));
                         break;
                     }
-                    default: notes.Add($"{step.GetType().Name[..^4]} is not supported on {p} yet (PF3)"); break;
+                    default:
+                        // PF3 (rev 3.1, H5): a skipped step is a coverage gap the gate rejects unless inventoried
+                        skipped.Add($"{at}:{step.GetType().Name[..^4]}");
+                        notes.Add($"{step.GetType().Name[..^4]} is not supported on {p} (PF3)");
+                        break;
                 }
             }
-            return new(flow, captures, notes, failed, null);
+            return new(flow, captures, notes, failed, null) { Unsettled = unsettled, Skipped = skipped };
         }
         catch (Exception ex)
         {
-            // PF3 (rev 3.0): a failed step stops the flow, and its next checkpoint is captured as the app stands, so the
-            // oracles still compare where the port went (a navigation mutant fails navigation there, not only the flow).
             var error = $"{ex.GetType().Name}: {ex.Message.Split('\n')[0]}";
-            if (steps.Skip(at + 1).OfType<CheckpointStep>().FirstOrDefault() is { } next)
+            string? diverged = null;
+            // PF3 (rev 3.1, H2): only a validated navigation divergence captures the flow's next checkpoint, as diagnostic
+            // evidence for the navigation oracle; any other failure (an action, a session, a checkpoint itself) captures
+            // nothing and leaves the flow inconclusive.
+            if (ex is NavigationDivergenceException && steps[at] is not CheckpointStep
+                && steps.Skip(at + 1).OfType<CheckpointStep>().FirstOrDefault() is { } next)
             {
                 try
                 {
                     captures.Add(Observer.Observe(d, p, next.Name, manifest, matrix, appPackage, dir));
-                    notes.Add($"{next.Name}: captured after the failed step ({error})");
+                    diverged = next.Name;
+                    notes.Add($"{next.Name}: diagnostic capture after the navigation diverged ({error})");
                 }
-                catch (Exception obs) { notes.Add($"{next.Name}: not captured after the failed step ({obs.GetType().Name})"); }
+                catch (Exception obs) { notes.Add($"{next.Name}: no diagnostic capture ({obs.GetType().Name})"); }
             }
-            return new(flow, captures, notes, failed, error);
+            return new(flow, captures, notes, failed, error) { Unsettled = unsettled, Skipped = skipped, Diverged = diverged, AppAlive = Sessions.AppAlive(d, p, appPackage) };
         }
     }
 
@@ -88,7 +136,17 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
 
     string? _pagesBefore;
 
-    string Pages() => manifest.PagesPresent(SourceParser.Parse(p, d.PageSource, appPackage)).Value ?? "";
+    // the validated current page, as the observer computes it (rev 3.1 minor): on iOS with the JSON source's identifier set
+    string Pages()
+    {
+        IReadOnlySet<string>? authentic = null;
+        if (p == PlatformKind.Ios)
+        {
+            var json = d.ExecuteScript("mobile: source", new Dictionary<string, object> { ["format"] = "json" });
+            authentic = IosIdentity.AuthenticIds(json as string ?? JsonSerializer.Serialize(json)).Keys.ToHashSet(StringComparer.Ordinal);
+        }
+        return manifest.PagesPresent(SourceParser.Parse(p, d.PageSource, appPackage), authentic).Value ?? "";
+    }
 
     void WaitForPage(string? pageId, int seconds = 30)
     {
@@ -100,7 +158,12 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
         while (!Arrived(now = Pages()))
         {
             if (DateTime.UtcNow > until)
-                throw new WebDriverTimeoutException($"WaitForPage{(pageId is null ? "" : $"({pageId})")}: current page '{now}' after {seconds} s");
+            {
+                var what = $"WaitForPage{(pageId is null ? "" : $"({pageId})")}: current page '{now}' after {seconds} s";
+                // a validated page other than the destination is a navigation divergence; no page at all is a timeout
+                if (now.Length > 0 && (pageId is not null || now != _pagesBefore)) throw new NavigationDivergenceException(what, now);
+                throw new WebDriverTimeoutException(what);
+            }
             Thread.Sleep(250);
         }
         _pagesBefore = null;

@@ -9,21 +9,18 @@ namespace Microsoft.UI.Reactor.Parity;
 /// controls.json; exits 0 only when every mutant is caught.</summary>
 public static class ControlsMode
 {
-    sealed record MutantSpec(string Name, string Oracle, string? Mutant, string? Flow, string? Change, Dictionary<string, string>? Aliased, List<string>? Platforms, List<string>? Uncovered);
-
     static readonly string[] Own = ["mutants", "mutant-apps", "out", "only"];
 
     public static int Run(Args a)
     {
         var platform = Sessions.ParsePlatform(a.Get("platform"));
         var outRoot = Directory.CreateDirectory(a.Get("out")).FullName;
-        var mutants = JsonSerializer.Deserialize<List<MutantSpec>>(File.ReadAllText(a.Get("mutants")), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        var mutants = GateChecks.LoadMutants(File.ReadAllText(a.Get("mutants")));
         var only = a.Optional("only")?.Split(',').ToHashSet(StringComparer.OrdinalIgnoreCase);
         var results = new List<object>();
         var allCaught = true;
         // a platform-scoped mutant (NC-chrome-win, NC-offset-win) runs only where it applies (§5.3)
-        foreach (var m in mutants.Where(m => (only is null || only.Contains(m.Name))
-            && (m.Platforms is null || m.Platforms.Any(p => string.Equals(p, platform.ToString(), StringComparison.OrdinalIgnoreCase)))))
+        foreach (var m in mutants.Where(m => (only is null || only.Contains(m.Name)) && m.AppliesTo(platform.ToString())))
         {
             var oracleName = m.Aliased?.FirstOrDefault(kv => string.Equals(kv.Key, platform.ToString(), StringComparison.OrdinalIgnoreCase)).Value ?? m.Oracle;
             var oracle = Enum.Parse<Oracle>(oracleName, ignoreCase: true);
@@ -46,14 +43,13 @@ public static class ControlsMode
             catch (Exception ex) { Console.Error.WriteLine($"{m.Name}: {ex.Message}"); exit = -1; }
             var reportPath = Path.Combine(dir, "report.json");
             var verdict = File.Exists(reportPath) ? ControlVerdict.Judge(ReportWriter.Read(reportPath), oracle) : new(ControlOutcome.Inconclusive, "no report");
-            // §5.3: where the target field isn't observed and pixels mustn't stand in (accessibility metadata), the mutant is
-            // reported uncovered — and still run, so a platform that starts observing it makes the record stale.
-            var uncovered = m.Uncovered?.Any(p => string.Equals(p, platform.ToString(), StringComparison.OrdinalIgnoreCase)) == true;
-            var outcome = !uncovered ? verdict.Outcome.ToString()
-                : verdict.Outcome == ControlOutcome.Survived ? "Uncovered"
-                : verdict.Outcome == ControlOutcome.Caught ? "StaleUncovered" : verdict.Outcome.ToString();
-            allCaught &= outcome is "Caught" or "Uncovered";
-            results.Add(new { m.Name, oracle = oracle.ToString(), outcome, verdict.Detail, exit, m.Change });
+            // §5.3: a control comes out as required — Caught; Uncovered where its field is a named coverage loss (it still
+            // runs, so a platform that starts observing it makes the record stale); or what it declares (H2's no-op
+            // control must stay Inconclusive).
+            var required = m.Required(platform.ToString());
+            var outcome = GateChecks.Outcome(verdict.Outcome, required);
+            allCaught &= GateChecks.AsRequired(outcome, required);
+            results.Add(new { m.Name, oracle = oracle.ToString(), outcome, required, verdict.Detail, exit, m.Change });
             Console.WriteLine($"{m.Name} ({oracle}): {outcome} — {verdict.Detail}");
         }
         File.WriteAllText(Path.Combine(outRoot, "controls.json"), JsonSerializer.Serialize(new { platform = platform.ToString(), app = a.Get("app-name", "fixture"), results }, new JsonSerializerOptions { WriteIndented = true }));

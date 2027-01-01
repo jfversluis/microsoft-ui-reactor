@@ -35,8 +35,10 @@ public static partial class Foreign
                 case PlatformKind.MacCatalyst:
                 {
                     var front = Run("osascript", "-e \"tell application \\\"System Events\\\" to get bundle identifier of first application process whose frontmost is true\"").Trim();
-                    var dialogs = Run("osascript", "-e \"tell application \\\"System Events\\\" to get name of every process whose visible is true and (exists (window 1 whose subrole is \\\"AXDialog\\\"))\"").Trim();
                     if (front != appId) return $"frontmost {front}";
+                    // rev 3.1 (H3): the dialog's owner and its text, so only the runner agent's prompt ("hosted-compute-")
+                    // can match PK1's allowlist; an app-named prompt is an assertion
+                    var dialogs = Run("osascript", MacDialogScript.SelectMany(line => new[] { "-e", line })).Trim();
                     return dialogs.Length > 0 && !dialogs.StartsWith("execution error", StringComparison.Ordinal) ? $"dialog in {dialogs}" : null;
                 }
                 default:
@@ -44,7 +46,8 @@ public static partial class Foreign
                     if (!OperatingSystem.IsWindows()) return null;
                     var hwnd = GetForegroundWindow();
                     GetWindowThreadProcessId(hwnd, out var pid);
-                    if (appPid is not { } app || pid != app) return $"foreground pid {pid} ({SafeName((int)pid)})";
+                    if (appPid is not { } app) return "detector error: the app's process is unknown (fail closed)";
+                    if (pid != app) return $"foreground pid {pid} ({SafeName((int)pid)})";
                     // A system alert needn't take the foreground (the foreground lock; V-5 run 53171677888: shown 10/10,
                     // foreground 0/10), so also: any other process's visible window above the app's and over it.
                     return WindowAbove(app);
@@ -121,6 +124,8 @@ public static partial class Foreign
     [LibraryImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")]
     private static partial int DwmGetWindowAttribute(IntPtr hWnd, uint attribute, out Rect value, int size);
 
+    internal static int? ProcessOf(IntPtr hwnd) { GetWindowThreadProcessId(hwnd, out var pid); return pid == 0 ? null : (int)pid; }
+
     static string SafeName(int pid) { try { return Process.GetProcessById(pid).ProcessName; } catch { return "?"; } }
 
     [LibraryImport("user32.dll")]
@@ -131,11 +136,37 @@ public static partial class Foreign
 
     /// <summary>Bounded: an injected window (a message box, notepad) can inherit the output pipe and keep it open, so the
     /// output is read asynchronously and the wait is capped (the first Windows V-5 run hung on ReadToEnd).</summary>
-    internal static string Run(string file, string args)
+    // every visible process's dialog windows, as "<process>: <its static texts> ; " (rev 3.1, H3)
+    static readonly string[] MacDialogScript =
+    [
+        "set out to \"\"",
+        "tell application \"System Events\"",
+        "repeat with p in (every process whose visible is true)",
+        "repeat with w in (windows of p)",
+        "try",
+        "if subrole of w is \"AXDialog\" then set out to out & (name of p) & \": \" & ((value of every static text of w) as text) & \" ; \"",
+        "end try",
+        "end repeat",
+        "end repeat",
+        "end tell",
+        "return out",
+    ];
+
+    internal static string Run(string file, string args) => Run(new ProcessStartInfo(file, args));
+
+    internal static string Run(string file, IEnumerable<string> args)
+    {
+        var psi = new ProcessStartInfo(file);
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        return Run(psi);
+    }
+
+    static string Run(ProcessStartInfo psi)
     {
         try
         {
-            using var proc = new Process { StartInfo = new ProcessStartInfo(file, args) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false } };
+            psi.RedirectStandardOutput = true; psi.RedirectStandardError = true; psi.UseShellExecute = false;
+            using var proc = new Process { StartInfo = psi };
             var sb = new System.Text.StringBuilder();
             proc.OutputDataReceived += (_, e) => { if (e.Data is not null) lock (sb) sb.AppendLine(e.Data); };
             proc.ErrorDataReceived += (_, e) => { if (e.Data is not null) lock (sb) sb.AppendLine(e.Data); };

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # V-6 (spec 909 §9.6): watches the hosted macOS runner's desktop for a system prompt about local network access and
 # records its owner (the process and window that show it, and the requester named in its text). ACTION=observe only
-# records; ACTION=allow or ACTION=deny also answers it once (each answer is a ledgered dismissal, PK3/PK5).
+# records; ACTION=allow or ACTION=deny also answers it once (each answer is a ledgered dismissal, PK3/PK5) — and only
+# a prompt whose text names the runner agent ("hosted-compute-", S11): an app-named prompt is never answered (rev 3.1, H3).
 # usage: mac-dialog-watch.sh <out-dir>   (runs until killed)
 OUT=${1:?out dir}; ACTION=${ACTION:-observe}; mkdir -p "$OUT"
 LOG="$OUT/dialog-watch.jsonl"
@@ -44,7 +45,7 @@ tell application "System Events"
         try
           set t to (value of every static text of w) as text
         end try
-        if t contains "local network" or t contains "Local Network" then
+        if (t contains "local network" or t contains "Local Network") and t contains "hosted-compute-" then
           click button btnName of w
           set done to (name of p) & "||" & btnName
         end if

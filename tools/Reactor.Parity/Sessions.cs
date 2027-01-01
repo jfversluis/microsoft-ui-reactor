@@ -30,6 +30,23 @@ public static class Sessions
 
     public static int? LaunchedPid(AppiumDriver d) => Launched.TryGetValue(d, out var proc) ? proc.Id : null;
 
+    /// <summary>The Windows app's process: the one the harness launched, else the owner of the session's window (WinCore's
+    /// own launch; rev 3.1 — without it the foreign-window detector saw the app itself as foreign).</summary>
+    public static int? AppPid(AppiumDriver d)
+    {
+        if (LaunchedPid(d) is { } pid) return pid;
+        if (!OperatingSystem.IsWindows()) return null;
+        try
+        {
+            var h = d.CurrentWindowHandle;
+            var hwnd = new IntPtr(h.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                ? long.Parse(h[2..], System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture)
+                : long.Parse(h, System.Globalization.CultureInfo.InvariantCulture));
+            return Foreign.ProcessOf(hwnd);
+        }
+        catch (Exception) { return null; }
+    }
+
     /// <summary>Ends a session and, for a harness-launched Windows app, the app with it.</summary>
     public static void Close(AppiumDriver? d)
     {
@@ -118,6 +135,25 @@ public static class Sessions
                 if (maximize) { try { w.Manage().Window.Maximize(); } catch (WebDriverException) { } }
                 return w;
         }
+    }
+
+    /// <summary>PK2/H3: is the app under test still running (before any retry)? null when the driver can't say.</summary>
+    public static bool? AppAlive(AppiumDriver d, PlatformKind p, string appId)
+    {
+        try
+        {
+            if (p == PlatformKind.Windows)
+                return LaunchedPid(d) is { } pid ? !System.Diagnostics.Process.GetProcessById(pid).HasExited : null;
+            var (script, key) = p switch
+            {
+                PlatformKind.MacCatalyst => ("macos: queryAppState", "bundleId"),
+                PlatformKind.Android => ("mobile: queryAppState", "appId"),
+                _ => ("mobile: queryAppState", "bundleId"),
+            };
+            var state = Convert.ToInt32(d.ExecuteScript(script, new Dictionary<string, object> { [key] = appId }), System.Globalization.CultureInfo.InvariantCulture);
+            return state >= 3; // 3 running in the background, 4 in the foreground
+        }
+        catch (Exception) { return null; }
     }
 
     /// <summary>The driver's exact AutomationId strategy (§8): the resource id on Android, accessibility id elsewhere.</summary>

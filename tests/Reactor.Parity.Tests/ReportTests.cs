@@ -74,6 +74,23 @@ public class ControlVerdictTests
         var px = new PixelEvidence("o", "p", "d", new(false, 50, 100, 50, 1, 80), new(0, 0.01, 4, 0.05), new(false, true, true, true, false));
         Assert.Equal(ControlOutcome.Caught, ControlVerdict.Judge(R([Cp(Oracle.Text, true, px)]), Oracle.Pixels).Outcome);
     }
+
+    [Fact] // rev 3.1 (H2): a diagnostic capture (after a validated navigation divergence) is evidence for navigation only;
+           // a no-op mutant whose flow failed on an action has no capture and stays Inconclusive, never Caught; an
+           // unsettled capture is never evidence (H5). Mutants: diagnostic captures counted for every oracle.
+    public void DiagnosticAndUnsettledCapturesAreNotReachedCheckpoints()
+    {
+        var diag = Cp(Oracle.Text, false) with { Reached = false };
+        Assert.False(diag.Passed);
+        Assert.Equal(ControlOutcome.Inconclusive, ControlVerdict.Judge(R([diag]), Oracle.Text).Outcome);
+        var nav = new CheckpointReport("fixture", "ios", "nav", "level1", [new(Oracle.Navigation, false, [new(Oracle.Navigation, "<navigation>", "pages", "a", "b", "value")])], null) { Reached = false };
+        Assert.Equal(ControlOutcome.Caught, ControlVerdict.Judge(R([nav]), Oracle.Navigation).Outcome);
+        var noop = R([]) with { FlowFailures = [new FlowFailure("fixture", "ios", "nav", "port", "port-error", "NoSuchElementException: missing id 'fx_push'")] };
+        Assert.Equal(ControlOutcome.Inconclusive, ControlVerdict.Judge(noop, Oracle.Navigation).Outcome);
+        var unsettled = Cp(Oracle.State, false) with { Unsettled = true };
+        Assert.False(unsettled.Passed);
+        Assert.Equal(ControlOutcome.Inconclusive, ControlVerdict.Judge(R([unsettled]), Oracle.State).Outcome);
+    }
 }
 
 public class ReportMergeTests
@@ -110,6 +127,68 @@ public class ReportMergeTests
         Assert.False(ReportMerge.Gate(dup, [K("one")], new HashSet<CheckpointKey>(), 0).Passed);
         Assert.False(ReportMerge.Gate(ok, [K("one")], new HashSet<CheckpointKey>(), 0).Passed);
         Assert.False(ReportMerge.Gate(ok, [K("one"), K("two")], new HashSet<CheckpointKey>(), 1).Passed); // the exit code disagrees
+    }
+
+    [Fact] // rev 3.1 (H1): every expected checkpoint present and passing, yet a step failed (or the flow failed after its
+           // last checkpoint, or a cell is Failed) -> the merge and the gate fail. Mutants: flow failures ignored; Failed
+           // cells ignored.
+    public void AFlowFailureFailsTheMergeAndTheGate()
+    {
+        var ok = Leg("calc", "Windows", Cp("calc", "Windows", "f", "one", true));
+        Assert.Empty(GateChecks.Failures(ok, []));
+        var stepFailed = ok with { FlowFailures = [new FlowFailure("calc", "Windows", "f", "port", "port-error", "NoSuchElementException: missing id 'calc_7'")] };
+        Assert.NotEmpty(GateChecks.Failures(stepFailed, []));
+        var afterLast = ok with { FlowFailures = [new FlowFailure("calc", "Windows", "f", "port", "port-error", "a step after the last checkpoint")] };
+        Assert.NotEmpty(GateChecks.Failures(ReportMerge.Merge([new(afterLast, global::System.IO.Path.GetFullPath("leg"))], global::System.IO.Path.GetFullPath("out"), "c", null), []));
+        var failedCell = ok with { Matrix = [new MatrixCell("calc", "Windows", CellStatus.Failed)] };
+        Assert.NotEmpty(GateChecks.Failures(failedCell, []));
+        // only the expected apps are gated
+        Assert.Empty(GateChecks.Failures(stepFailed, [], new HashSet<string> { "fixture" }));
+    }
+
+    [Fact] // H5: a skipped step fails unless the inventory names it (app, platform, flow, step)
+    public void ASkippedStepFailsUnlessInventoried()
+    {
+        var r = Leg("fixture", "MacCatalyst", Cp("fixture", "MacCatalyst", "f", "one", true)) with
+        {
+            FlowFailures = [new FlowFailure("fixture", "MacCatalyst", "theme", "original", "skipped-step", "3:SetTheme")],
+        };
+        Assert.NotEmpty(GateChecks.Failures(r, []));
+        Assert.Empty(GateChecks.Failures(r, [new GateChecks.SkipEntry("fixture", "macCatalyst", "theme", "SetTheme", "Mac2 can't switch the appearance")]));
+        Assert.NotEmpty(GateChecks.Failures(r, [new GateChecks.SkipEntry("fixture", "macCatalyst", "theme", "Resize", "other")]));
+    }
+
+    [Fact] // H4: the gate wants every applicable control of every expected app × platform exactly once, as required
+    public void TheGateWantsTheExactControlSet()
+    {
+        var mutants = GateChecks.LoadMutants("""
+            [{"name":"NC-a","oracle":"text"},{"name":"NC-win","oracle":"pixels","platforms":["windows"]},
+             {"name":"NC-hint","oracle":"accessibility","uncovered":["ios"]},{"name":"NC-noop","oracle":"navigation","expect":"Inconclusive"}]
+            """);
+        ControlRow Row(string name, string outcome, string required) => new("fx", "Ios", name, "x", outcome, "") { Required = required };
+        var expected = new[] { new GateChecks.ExpectedControls("fx", "Ios", mutants) };
+        var exact = new[] { Row("NC-a", "Caught", "Caught"), Row("NC-hint", "Uncovered", "Uncovered"), Row("NC-noop", "Inconclusive", "Inconclusive") };
+        Assert.Empty(GateChecks.Controls(expected, exact));
+        Assert.Contains(GateChecks.Controls(expected, exact[..2]), p => p.Contains("NC-noop: missing"));
+        Assert.Contains(GateChecks.Controls(expected, [.. exact, exact[0]]), p => p.Contains("2 results"));
+        Assert.Contains(GateChecks.Controls(expected, [Row("NC-a", "Survived", "Caught"), exact[1], exact[2]]), p => p.Contains("must be Caught"));
+        Assert.Contains(GateChecks.Controls(expected, [exact[0], Row("NC-hint", "StaleUncovered", "Uncovered"), exact[2]]), p => p.Contains("must be Uncovered"));
+        Assert.Contains(GateChecks.Controls(expected, []), p => p.Contains("none ran"));
+        Assert.Contains(GateChecks.Controls(expected, [.. exact, Row("NC-win", "Caught", "Caught")]), p => p.Contains("not declared"));
+        Assert.Equal("Uncovered", GateChecks.Outcome(ControlOutcome.Survived, "Uncovered"));
+        Assert.Equal("StaleUncovered", GateChecks.Outcome(ControlOutcome.Caught, "Uncovered"));
+    }
+
+    [Fact] // H6: gate evidence is built in Release (either app); a leg without the field fails too
+    public void GateEvidenceIsRelease()
+    {
+        IReadOnlyDictionary<string, string> E(string c, string pc) => new Dictionary<string, string> { ["configuration"] = c, ["portConfiguration"] = pc };
+        Assert.Empty(GateChecks.Configurations([("a", E("Release", "Release"))]));
+        Assert.NotEmpty(GateChecks.Configurations([("a", E("Debug", "Debug"))]));
+        Assert.NotEmpty(GateChecks.Configurations([("a", E("Release", "Debug"))]));
+        Assert.NotEmpty(GateChecks.Configurations([("a", new Dictionary<string, string>())]));
+        Assert.Equal("Release", GateChecks.ConfigurationOf("/x/bin/Release/net11.0-android/app-Signed.apk"));
+        Assert.Equal("Debug", GateChecks.ConfigurationOf("/x/bin/Debug/net11.0-ios/iossimulator-arm64/Parity Fixture.app"));
     }
 
     [Fact] // S4: every named coverage loss becomes an Uncovered entry per platform; control verdicts ride along.

@@ -21,7 +21,7 @@ public static class Observer
         Directory.CreateDirectory(dir);
         // PR3/PK3 (V-5): a foreign window is checked before the source and again after the screenshot, so nothing that
         // appeared in between slips into the evidence; either sighting makes the checkpoint an error, never a comparison.
-        var foreignBefore = Foreign.Detect(d, p, appPackage, Foreign.DeviceUdid, Sessions.LaunchedPid(d));
+        var foreignBefore = Foreign.Detect(d, p, appPackage, Foreign.DeviceUdid, Sessions.AppPid(d));
         var sw = Stopwatch.StartNew();
         var xml = d.PageSource;
         File.WriteAllText(Path.Combine(dir, $"{checkpoint}.xml"), xml);
@@ -92,7 +92,7 @@ public static class Observer
             ((ITakesScreenshot)window).GetScreenshot().SaveAsFile(shot);
         }
         else d.GetScreenshot().SaveAsFile(shot);
-        var foreignAfter = Foreign.Detect(d, p, appPackage, Foreign.DeviceUdid, Sessions.LaunchedPid(d));
+        var foreignAfter = Foreign.Detect(d, p, appPackage, Foreign.DeviceUdid, Sessions.AppPid(d));
         var chrome = NavChrome.Read(p, xml, selectedTab);
         var nav = new NavSignature(manifestFile.PagesPresent(nodes, authentic), chrome.Title, chrome.Back, chrome.Tab, chrome.Modal)
         {

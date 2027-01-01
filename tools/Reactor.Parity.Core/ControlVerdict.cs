@@ -11,7 +11,10 @@ public static class ControlVerdict
 
     public static Result Judge(Report report, Oracle target)
     {
-        var failing = report.Checkpoints.Where(c => target == Oracle.Pixels
+        // Evidence (rev 3.1, H2, H5): a settled capture; a diagnostic capture (taken after a validated navigation failure)
+        // counts for the navigation oracle only — for anything else the port simply went elsewhere.
+        var failing = report.Checkpoints.Where(c => !c.Unsettled && (c.Reached || target == Oracle.Navigation))
+            .Where(c => target == Oracle.Pixels
                 ? c.Pixels is { Verdict.Passed: false }
                 : c.Oracles.Any(o => o.Oracle == target && !o.Passed))
             .Select(c => $"{c.Flow}/{c.Checkpoint}").ToList();
@@ -24,8 +27,11 @@ public static class ControlVerdict
             return new(ControlOutcome.Caught, $"{failing.Count} checkpoint(s), e.g. {failing[0]}: {why}");
         }
         var notes = report.Header.Environment.GetValueOrDefault("notes") ?? "";
-        return notes.Length > 0 || report.Checkpoints.Count == 0
-            ? new(ControlOutcome.Inconclusive, notes.Length > 0 ? notes : "no checkpoint compared")
+        var unclean = report.FlowFailures.Count > 0 || report.Checkpoints.Any(c => !c.Reached || c.Unsettled);
+        return notes.Length > 0 || unclean || report.Checkpoints.Count == 0
+            ? new(ControlOutcome.Inconclusive, notes.Length > 0 ? notes
+                : report.FlowFailures.FirstOrDefault() is { } f ? $"{f.Flow}/{f.Side}: {f.Kind}: {f.Detail}"
+                : report.Checkpoints.Count == 0 ? "no checkpoint compared" : "a diagnostic or unsettled capture")
             : new(ControlOutcome.Survived, $"{report.Checkpoints.Count} checkpoint(s) passed {target}");
     }
 }

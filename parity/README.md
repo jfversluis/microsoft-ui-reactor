@@ -76,7 +76,10 @@ captures the flow's next checkpoint as the app stands before stopping, so the or
 CI tags in `parity.yml`: `[run:apps-android]`, `[run:apps-windows]` (each app: PC, calibration, negative controls) and `[run:apple]`
 (one job per platform × app on iOS and Mac Catalyst: ParityFixture's PC5, variants and controls, each app's PC and
 controls; `[calibrate]` adds N = 10 calibration); the `report` job merges whatever legs ran — checkpoints, control
-verdicts and the named coverage losses of `parity/coverage-losses.json` — and `[gate]` turns on gate mode. A mutant with `"platforms"` is built and run only there. `doctor` is not built yet.
+verdicts, structured flow failures and the named coverage losses of `parity/coverage-losses.json` — and fails on any
+flow failure, Failed cell or control not as required; `[gate]` adds the exact checkpoint and control sets and Release
+evidence. A step a platform can't perform fails unless `parity/skip-inventory.json` names it (app, platform, flow,
+step, reason). Every leg builds its apps in Release (gate evidence, P-11). A mutant with `"platforms"` is built and run only there. `doctor` is not built yet.
 
 ## CI
 

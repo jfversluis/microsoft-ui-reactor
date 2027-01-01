@@ -24,6 +24,14 @@ public partial class FieldsPage
         }
     }
 
+    /// <summary>H2's control (rev 3.1), NC-noop-action: navigation is unchanged, but the flow's action fails — the push
+    /// button is renamed, so <c>WaitFor("fx_push")</c> fails before any capture; the control must stay Inconclusive, never
+    /// Caught (a failed action is not a navigation difference).</summary>
+    internal static void InjectActionFailure(Button push)
+    {
+        if (Mutant.Is("nc-noop-action")) push.AutomationId = "fx_push_renamed";
+    }
+
     static void Replace(View old, View replacement)
     {
         var layout = (Layout)old.Parent;

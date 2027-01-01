@@ -63,14 +63,24 @@ public class TaxonomyTests
         Assert.Equal(["x"], Ledger.NeedingRootCause(h, now));
     }
 
-    [Fact] // rev 3.0: the runner agent's prompt seen by the foreign-window detector at an observation is infrastructure;
-           // the app's own dialog, or the same text in another phase, is an assertion. Mutant: every foreign window retried.
-    public void TheRunnerAgentDialogAtAnObservationIsInfrastructure()
+    [Fact] // rev 3.1 (H3): only the runner agent's own prompt (its text names "hosted-compute-") seen at an observation is
+           // infrastructure; a UserNotificationCenter dialog naming the app, the same prompt in another phase, a dead app,
+           // and any other foreign window are assertions. Mutants: the owner alone matched; every foreign window retried.
+    public void OnlyTheRunnerAgentPromptAtAnObservationIsInfrastructure()
     {
-        const string agent = "ForeignWindowException: home: foreign window before the observation: dialog in UserNotificationCenter";
-        Assert.Equal(ErrorClass.Infrastructure, Taxonomy.Classify(new ErrorEvent(agent, Phase.Observe, "UserNotificationCenter"), new AppState(true, false)).Class);
-        Assert.Equal(ErrorClass.Assertion, Taxonomy.Classify(new ErrorEvent(agent, Phase.Step, "UserNotificationCenter"), new AppState(true, false)).Class);
-        Assert.Equal(ErrorClass.Assertion, Taxonomy.Classify(new ErrorEvent("ForeignWindowException: home: foreign window before the observation: dialog in WeatherTwentyOne", Phase.Observe, null), new AppState(true, false)).Class);
-        Assert.Equal(ErrorClass.Assertion, Taxonomy.Classify(new ErrorEvent("ForeignWindowException: x: foreign window after the observation: foreground pid 12 (notepad)", Phase.Observe, null), new AppState(true, false)).Class);
+        const string agent = "ForeignWindowException: home: foreign window before the observation: dialog in UserNotificationCenter: “hosted-compute-agent” would like to find and connect to devices on your local network. ; ";
+        const string app = "ForeignWindowException: home: foreign window before the observation: dialog in UserNotificationCenter: “WeatherTwentyOne” would like to find and connect to devices on your local network. ; ";
+        AppState alive = new(true, false);
+        Assert.Equal(ErrorClass.Infrastructure, Taxonomy.Classify(new ErrorEvent(agent, Phase.Observe, "UserNotificationCenter"), alive).Class);
+        Assert.Equal(ErrorClass.Assertion, Taxonomy.Classify(new ErrorEvent(app, Phase.Observe, "UserNotificationCenter"), alive).Class);
+        Assert.Equal(ErrorClass.Assertion, Taxonomy.Classify(new ErrorEvent(agent, Phase.Step, "UserNotificationCenter"), alive).Class);
+        Assert.Equal(ErrorClass.Assertion, Taxonomy.Classify(new ErrorEvent(agent, Phase.Observe, "UserNotificationCenter"), new AppState(false, false)).Class);
+        Assert.Equal(ErrorClass.Assertion, Taxonomy.Classify(new ErrorEvent("ForeignWindowException: home: foreign window before the observation: dialog in UserNotificationCenter: ; ", Phase.Observe, "UserNotificationCenter"), alive).Class);
+        Assert.Equal(ErrorClass.Assertion, Taxonomy.Classify(new ErrorEvent("ForeignWindowException: x: foreign window after the observation: foreground pid 12 (notepad)", Phase.Observe, null), alive).Class);
+        // the assertion flag persists: an attempt that observed one is never retried, whatever the signature
+        var infra = Taxonomy.Classify(new ErrorEvent(agent, Phase.Observe, "UserNotificationCenter"), alive);
+        Assert.True(Taxonomy.MayRetry(infra, 0, assertionObservedInFlow: false));
+        Assert.False(Taxonomy.MayRetry(infra, 0, assertionObservedInFlow: true));
+        Assert.False(Taxonomy.MayRetry(infra, Taxonomy.MaxRetries, assertionObservedInFlow: false));
     }
 }

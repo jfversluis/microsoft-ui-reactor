@@ -22,7 +22,7 @@ fi
 log() { echo "$platform $APP $1: exit $2 ($3s)" | tee -a out/summary.txt; }
 
 if [ "$APP" = fixture ]; then
-  app=$(ls -d "$GITHUB_WORKSPACE/parity/fixture/ParityFixture/bin/Debug/$tfm"/*.app | head -1)
+  app=$(ls -d "$GITHUB_WORKSPACE/parity/fixture/ParityFixture/bin/Release/$tfm"/*.app | head -1)
   common=("${target[@]}" --original "$app" --original-variant xaml --flows "$(ls "$GITHUB_WORKSPACE"/parity/fixture/flows/bin/Release/net11.0/FixtureFlows.dll)"
     --manifest parity/fixture/manifest.json --observability parity/observability.json)
   for port in xaml direct controls; do

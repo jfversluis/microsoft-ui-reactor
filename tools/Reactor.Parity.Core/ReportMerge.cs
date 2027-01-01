@@ -45,7 +45,10 @@ public static class ReportMerge
         return new Report(header, matrix,
             legs.SelectMany(l => l.Report.Coverage).Distinct().ToList(), checkpoints,
             legs.SelectMany(l => l.Report.Exceptions).Distinct().ToList(),
-            legs.SelectMany(l => l.Report.Retries).ToList());
+            legs.SelectMany(l => l.Report.Retries).ToList())
+        {
+            FlowFailures = legs.SelectMany(l => l.Report.FlowFailures).ToList(),
+        };
     }
 
     /// <summary>Gate mode over a merged report: the expected keys come from the flows (every non-diagnostic flow's

@@ -19,9 +19,18 @@ public sealed record Report(
 
     /// <summary>The negative controls' verdicts (§5.3), one row per app × platform × mutant, merged from the legs (S4).</summary>
     public IReadOnlyList<ControlRow> Controls { get; init; } = [];
+
+    /// <summary>Structured flow failures (rev 3.1, H1).</summary>
+    public IReadOnlyList<FlowFailure> FlowFailures { get; init; } = [];
 }
 
-public sealed record ControlRow(string App, string Platform, string Name, string Oracle, string Outcome, string Detail);
+public sealed record ControlRow(string App, string Platform, string Name, string Oracle, string Outcome, string Detail)
+{
+    /// <summary>What the control had to come out as (§5.3): Caught, Uncovered, or its declared expectation.</summary>
+    public string Required { get; init; } = "Caught";
+
+    public bool AsRequired => Outcome == Required;
+}
 
 /// <summary>A named coverage loss (rev 3.0, S4): something the harness knowingly doesn't compare on a platform, with the
 /// evidence and the control that keeps it honest. Listed in every consolidated report (§11), never silent.</summary>
@@ -44,8 +53,20 @@ public sealed record PixelEvidence(string Original, string Port, string Diff, Di
 
 public sealed record CheckpointReport(string App, string Platform, string Flow, string Checkpoint, IReadOnlyList<OracleRow> Oracles, PixelEvidence? Pixels)
 {
-    public bool Passed => Oracles.All(o => o.Passed) && (Pixels?.Verdict.Passed ?? true);
+    /// <summary>False for a diagnostic capture (rev 3.1, H2): the port's checkpoint taken after a validated navigation
+    /// failure, compared for evidence but never a reached checkpoint, so it never passes.</summary>
+    public bool Reached { get; init; } = true;
+
+    /// <summary>Either app's capture didn't settle (PF5; rev 3.1, H5): the checkpoint fails as unsettled.</summary>
+    public bool Unsettled { get; init; }
+
+    public bool Passed => Reached && !Unsettled && Oracles.All(o => o.Passed) && (Pixels?.Verdict.Passed ?? true);
 }
+
+/// <summary>A structured flow failure (rev 3.1, H1): anything but a compared checkpoint that makes a run fail — a flow defect
+/// on the original, a port error, a checkpoint not reached, an unsettled capture, a step the platform skipped, a stale
+/// known-missing entry. Kept in the report so the merge and the gate can't pass over it.</summary>
+public sealed record FlowFailure(string App, string Platform, string Flow, string Side, string Kind, string Detail);
 
 public sealed record ExceptionUse(string Name, string Kind, string Scope, string? ApprovedBy, bool Stale);
 
@@ -74,16 +95,17 @@ public static class ReportWriter
     /// <summary>One TAP line per checkpoint; a checkpoint passes only when every oracle and the pixels pass.</summary>
     public static string Tap(Report r)
     {
-        var sb = new StringBuilder().AppendLine("TAP version 13").AppendLine($"1..{r.Checkpoints.Count}");
+        var sb = new StringBuilder().AppendLine("TAP version 13").AppendLine($"1..{r.Checkpoints.Count + r.FlowFailures.Count}");
         var n = 0;
         foreach (var c in r.Checkpoints)
         {
-            sb.AppendLine($"{(c.Passed ? "ok" : "not ok")} {++n} - {c.App} {c.Platform} {c.Flow}/{c.Checkpoint}");
+            sb.AppendLine($"{(c.Passed ? "ok" : "not ok")} {++n} - {c.App} {c.Platform} {c.Flow}/{c.Checkpoint}{(c.Reached ? "" : " (diagnostic capture)")}{(c.Unsettled ? " (unsettled)" : "")}");
             foreach (var o in c.Oracles.Where(o => !o.Passed))
                 foreach (var d in o.Differences) sb.AppendLine($"  # {o.Oracle} {d.Subject}.{d.Field}: {d.Original ?? "∅"} | {d.Port ?? "∅"} ({d.Kind})");
             if (c.Pixels is { Verdict.Passed: false } p)
                 sb.AppendLine($"  # pixels: {p.Numbers.Pct:0.###}% (max {p.Thresholds.MaxPct}), cluster {p.Numbers.MaxCluster} (max {p.Thresholds.MaxBlob}), mean {p.Numbers.MeanDelta:0.###} (max {p.Thresholds.MaxMean})");
         }
+        foreach (var f in r.FlowFailures) sb.AppendLine($"not ok {++n} - {f.App} {f.Platform} {f.Flow} {f.Side}: {f.Kind}: {f.Detail}");
         return sb.ToString();
     }
 
@@ -151,11 +173,19 @@ public static class ReportWriter
                     + $"<figure><img src=\"{E(p.Diff)}\"><figcaption>diff</figcaption></figure><figure class=\"overlay\"><img src=\"{E(p.Original)}\"><img src=\"{E(p.Port)}\"><figcaption>hover: original → port</figcaption></figure></div>");
         }
 
+        if (r.FlowFailures.Count > 0)
+        {
+            sb.AppendLine("<h2>Flow failures</h2><table><tr><th>app</th><th>platform</th><th>flow</th><th>side</th><th>kind</th><th>detail</th></tr>");
+            foreach (var f in r.FlowFailures)
+                sb.AppendLine($"<tr class=\"failed\"><td>{E(f.App)}</td><td>{E(f.Platform)}</td><td>{E(f.Flow)}</td><td>{E(f.Side)}</td><td>{E(f.Kind)}</td><td>{E(f.Detail)}</td></tr>");
+            sb.AppendLine("</table>");
+        }
+
         if (r.Controls.Count > 0)
         {
             sb.AppendLine("<h2>Negative controls</h2><table><tr><th>app</th><th>platform</th><th>mutant</th><th>oracle</th><th>outcome</th><th>detail</th></tr>");
             foreach (var c in r.Controls)
-                sb.AppendLine($"<tr class=\"{(c.Outcome is "Caught" or "Uncovered" ? "passed" : "failed")}\"><td>{E(c.App)}</td><td>{E(c.Platform)}</td><td>{E(c.Name)}</td><td>{E(c.Oracle)}</td><td>{E(c.Outcome)}</td><td>{E(c.Detail)}</td></tr>");
+                sb.AppendLine($"<tr class=\"{(c.AsRequired ? "passed" : "failed")}\"><td>{E(c.App)}</td><td>{E(c.Platform)}</td><td>{E(c.Name)}</td><td>{E(c.Oracle)}</td><td>{E(c.Outcome)} (required {E(c.Required)})</td><td>{E(c.Detail)}</td></tr>");
             sb.AppendLine("</table>");
         }
 
