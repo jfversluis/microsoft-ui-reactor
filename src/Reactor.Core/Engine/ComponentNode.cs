@@ -42,4 +42,10 @@ internal class ComponentNode
     /// render; null until then and for class components.
     /// </summary>
     public string? PerfName { get; set; }
+
+    /// <summary>Index of the entry its latest render has in its renderer's <see cref="EffectQueue{TEntry}"/>, or -1.</summary>
+    public int QueuedEffect { get; set; } = -1;
+
+    /// <summary>How many times it has started to render (<see cref="EffectQueue{TEntry}.BeginRender"/>).</summary>
+    public int Renders { get; set; }
 }

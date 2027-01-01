@@ -5,7 +5,8 @@ using Microsoft.UI.Xaml;
 namespace Microsoft.UI.Reactor.Core;
 
 // Component effects (issue #1918). A render only queues its component; the queue runs once the
-// output of every component in the pass is applied to WinUI, in the order they rendered, so an
+// output of every component in the pass is applied to WinUI, in the order they rendered (the core's
+// EffectQueue, which MAUI shares, spec 901 §13.8), so an
 // effect never reads a control that still shows the previous render. A host holds the queue until
 // it has attached the new content and runs it just before the root's own effects. Any other
 // outermost entry (a standalone Reconcile, a row realized during layout) runs it before returning.
@@ -18,9 +19,12 @@ public sealed partial class Reconciler
     /// <summary>A component whose effects wait for the commit, and what surrounded it when it rendered.</summary>
     private readonly record struct QueuedEffect(
         ComponentNode Node, int Render, ErrorBoundaryNode? Boundary, ElementTheme Theme,
-        int ContextStart, int ContextCount, long ContextGeneration);
+        int ContextStart, int ContextCount, long ContextGeneration) : IQueuedEffect
+    {
+        Core.ComponentNode IQueuedEffect.Node => Node;
+    }
 
-    private readonly List<QueuedEffect> _queuedEffects = new();
+    private readonly EffectQueue<QueuedEffect> _queuedEffects = new();
     // The context values of the queued effects, one run per provider stack.
     private readonly List<(ContextBase Context, object? Value)> _queuedContexts = new();
     private long _queuedContextVersion;
@@ -38,11 +42,7 @@ public sealed partial class Reconciler
     /// Called when <paramref name="node"/> starts to render. The effects an earlier render queued
     /// don't run any more: this one's do, unless it fails.
     /// </summary>
-    private static int BeginNodeRender(ComponentNode node)
-    {
-        node.QueuedEffect = -1;
-        return ++node.Renders;
-    }
+    private static int BeginNodeRender(ComponentNode node) => EffectQueue<QueuedEffect>.BeginRender(node);
 
     /// <summary>
     /// Called when <paramref name="node"/> has rendered and its output is about to be reconciled.
@@ -51,7 +51,7 @@ public sealed partial class Reconciler
     /// </summary>
     private void QueueEffects(ComponentNode node, int render)
     {
-        if (node.Renders != render || node.RenderContext is not { HasPendingEffects: true }) return;
+        if (!EffectQueue<QueuedEffect>.ShouldQueue(node, render)) return;
         global::System.Diagnostics.Debug.Assert(_entryDepth > 0 || _effectHold > 0, "Nothing will run these effects.");
         int count = _contextScope.Count;
         int start = _queuedContexts.Count - count;
@@ -62,7 +62,6 @@ public sealed partial class Reconciler
             _contextScope.CopyTo(_queuedContexts);
             _queuedContextVersion = _contextScope.Version;
         }
-        node.QueuedEffect = _queuedEffects.Count;
         _queuedEffects.Add(new(node, render, _currentBoundary, _ambientRequestedTheme, start, count, _contextScope.SnapshotGeneration));
     }
 
@@ -70,10 +69,9 @@ public sealed partial class Reconciler
     private void ClearQueuedEffects()
     {
         const int KeptCapacity = 1024;
-        _queuedEffects.Clear();
+        _queuedEffects.Clear(KeptCapacity);
         _queuedContexts.Clear();
         _effectScope.Clear();
-        if (_queuedEffects.Capacity > KeptCapacity) _queuedEffects.Capacity = 0;
         if (_queuedContexts.Capacity > KeptCapacity) _queuedContexts.Capacity = 0;
     }
 
@@ -137,7 +135,7 @@ public sealed partial class Reconciler
                         if (++generation >= 4 * MaxRerenderReentrancy)
                             throw EffectLoopDetected();
                     }
-                    if (_queuedEffects[next].Node.QueuedEffect == next)
+                    if (_queuedEffects.IsCurrent(next))
                         RunEffects(_queuedEffects[next], inARow >= MaxRerenderReentrancy, ref propagated);
                 }
                 // After every effect of the batch, so a failure doesn't cancel its siblings' effects.

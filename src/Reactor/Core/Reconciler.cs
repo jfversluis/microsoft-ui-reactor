@@ -2019,10 +2019,6 @@ public sealed partial class Reconciler : IDisposable, IDirtyPathProbe<UIElement>
         /// </summary>
         private volatile bool _escalated;
         public bool Escalated { get => _escalated; set => _escalated = value; }
-        /// <summary>Index of the entry its latest render has in <c>_queuedEffects</c>, or -1.</summary>
-        public int QueuedEffect { get; set; } = -1;
-        /// <summary>How many times it has started to render.</summary>
-        public int Renders { get; set; }
         /// <summary>Whether <c>_selfTriggeredNodes</c> holds this node.</summary>
         public bool InSelfTriggeredList { get; set; }
         /// <summary>The control this node is registered under in <c>_componentNodes</c>.</summary>

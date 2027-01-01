@@ -255,6 +255,20 @@ public sealed class EffectParent : Component<EffectProps>
     }
 }
 
+/// <summary>A component in a tree whose effects log their name, the version they ran for, and whether
+/// the component's own native text view is attached under the root view when they run.</summary>
+public sealed record OrderProps(string Name, int Version, Probe Probe, Func<string, bool> Attached, Element?[] Children);
+
+public sealed class OrderNode : Component<OrderProps>
+{
+    public override Element Render()
+    {
+        var (name, version) = (Props.Name, Props.Version);
+        UseEffect(() => Props.Probe.Log.Add($"{name} {version} attached={Props.Attached(name)}"), version);
+        return new BoxElement([new TextElement(name), .. Props.Children]);
+    }
+}
+
 public sealed record HookOrderProps(bool ExtraHook);
 
 public sealed class ConditionalHook : Component<HookOrderProps>
@@ -300,8 +314,8 @@ public sealed class ChangingChild : Component<ObservedProps>
 {
     public override Element Render()
     {
-        // Its effect runs after the commit, before its parent's (deepest first): a change the parent's
-        // subscription must see.
+        // Its effect runs after the commit: a change the parent's subscription, in place since the
+        // parent's render, must see.
         UseEffect(() => Props.Source.Value = 1, Array.Empty<object>());
         return new TextElement("child");
     }
@@ -313,8 +327,9 @@ public class EffectTests
     public void ABuiltInSubscription_IsInPlaceBeforeTheChildrenMount_AndSeesTheirChanges()
     {
         // Upstream sync 2 (issue #1918, WinUI's rule): UseObservable subscribes right after the render
-        // (UseRenderEffect), not after the commit, so a child's effect, which runs before its parent's
-        // here, reaches it. After the commit the parent would subscribe too late and show "value 0".
+        // (UseRenderEffect), not after the commit, so a child's effect reaches it whatever order the
+        // component effects run in. Subscribing with the component effects, the parent could subscribe too
+        // late and show "value 0".
         var probe = new Probe();
         var source = new ObservedValue();
         var host = new TestHost().Render(Component<ObservingParent, ObservedProps>(new(source, probe)));
@@ -345,14 +360,42 @@ public class EffectTests
     }
 
     [Fact]
-    public void Effects_RunAfterCommit_ChildrenFirst_AndReRunOnlyWhenDependenciesChange()
+    public void Effects_RunAfterTheNativeCommit_InRenderOrder_AParentBeforeItsChildren()
+    {
+        // Upstream sync 2 (#1918/#1959, spec 901 §13.8): the core's effect order, WinUI's too. Each effect
+        // also checks that its component's own text view is already under the root view.
+        var probe = new Probe();
+        var host = new TestHost();
+        bool Attached(string name) => host.RootView is { } root && Contains(root, name);
+        static bool Contains(FakeView view, string text) =>
+            view.Text == text || view.Children.Any(child => Contains(child, text));
+        Element Node(string name, int version, params Element?[] children) =>
+            Component<OrderNode, OrderProps>(new(name, version, probe, Attached, children));
+        Element Tree(int a1) => Node("root", 1,
+            Node("a", 1, Node("a1", a1), Node("a2", 1)),
+            Node("b", 1, Node("b1", 1)));
+
+        host.Render(Tree(1));
+        Assert.Equal(
+            ["root 1 attached=True", "a 1 attached=True", "a1 1 attached=True", "a2 1 attached=True",
+             "b 1 attached=True", "b1 1 attached=True"],
+            probe.Log);
+
+        // Only what changed runs again, in the same order.
+        probe.Log.Clear();
+        host.Render(Tree(2));
+        Assert.Equal(["a1 2 attached=True"], probe.Log);
+    }
+
+    [Fact]
+    public void Effects_RunAfterCommit_ParentFirst_AndReRunOnlyWhenDependenciesChange()
     {
         var probe = new Probe();
         var host = new TestHost();
         bool Attached() => host.RootView is not null;
 
         host.Render(Component<EffectParent, EffectProps>(new(1, probe, Attached)));
-        Assert.Equal(["run 1 attached=True", "parent"], probe.Log);
+        Assert.Equal(["parent", "run 1 attached=True"], probe.Log);
 
         probe.Log.Clear();
         host.Render(Component<EffectParent, EffectProps>(new(1, probe, Attached)));
@@ -546,8 +589,11 @@ public class ReviewRegressionTests
     }
 
     [Fact]
-    public void Effects_RunDescendantFirst_WhenAMemoizedComponentSeparatesThem()
+    public void Effects_RunInRenderOrder_WhenAMemoizedComponentSeparatesThem()
     {
+        // Upstream sync 2 (spec 901 §13.8): the ancestor renders first (parents first), the memoized
+        // component between them is skipped, and the descendant renders on its own; their effects run in
+        // that order, as on WinUI. (MAUI ran them deepest first before the sync.)
         var probe = new Probe();
         var host = new TestHost().Render(Component<EffectAncestor, Probe>(probe));
         probe.Log.Clear();
@@ -556,7 +602,7 @@ public class ReviewRegressionTests
         probe.Setters["descendant"](1);
         host.Scheduler.Drain();
 
-        Assert.Equal(["descendant", "ancestor"], probe.Log);
+        Assert.Equal(["ancestor", "descendant"], probe.Log);
     }
 
     [Fact]
