@@ -1,0 +1,52 @@
+# Temporary harvest run (not for merge): the component-lifecycle characterization logs (spec 901 §11.4 step 0) as the
+# sync 2 head records them, untraced and traced, Debug x64, JIT. Every golden lookup is nulled so each step prints
+# its observed log ("golden entry:" lines); the depth-cap fixture is left out (it has no goldens).
+name: Probe lifecycle goldens (sync 2)
+on:
+  push:
+    branches: ['probe/sync2-goldens*']
+permissions:
+  contents: read
+jobs:
+  harvest:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Tree + capture patch
+        shell: pwsh
+        run: |
+          git checkout -q --detach 7c3e8b23975aef7cdb366b6dbe70b5650c98f55f
+          $f = 'tests/Reactor.AppTests.Host/SelfTest/Fixtures/ComponentLifecycleCharacterizationFixtures.cs'
+          $src = Get-Content -Raw $f
+          $anchor = '                    Check(h, check, expected, observed);'
+          if (-not $src.Contains($anchor)) { throw 'anchor missing' }
+          Set-Content -NoNewline $f $src.Replace($anchor, '                    Check(h, check, null, observed);')
+          $reg = 'tests/Reactor.AppTests.Host/SelfTest/SelfTestFixtureRegistry.cs'
+          $r = Get-Content -Raw $reg
+          $line = '        ("Lifecycle_RerenderDepthCap", static harness => new ComponentLifecycleCharacterization.RerenderDepthCap(harness)),'
+          if (-not $r.Contains($line)) { throw 'registry line missing' }
+          Set-Content -NoNewline $reg $r.Replace($line + "`n", '').Replace($line + "`r`n", '')
+          git --no-pager diff --stat
+      - name: Build host (Debug x64)
+        run: dotnet build tests/Reactor.AppTests.Host/Reactor.AppTests.Host.csproj -c Debug -p:Platform=x64
+      - name: Harvest
+        shell: pwsh
+        run: |
+          dotnet run --project tests/Reactor.AppTests.Host --no-build -c Debug -p:Platform=x64 -- --self-test --filter "Lifecycle_" 2>&1 | Out-File -Encoding utf8 lifecycle.tap
+          "exit $LASTEXITCODE"
+          Select-String -Path lifecycle.tap -Pattern 'golden entry:|no golden recorded|Total failures' | Select-Object -First 5 | Out-Host
+          exit 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lifecycle-tap
+          path: lifecycle.tap
