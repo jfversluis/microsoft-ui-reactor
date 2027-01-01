@@ -3,7 +3,7 @@
 # runner image's default can be older or a newer beta (27.3's iOS SDK rejected 27.2 on 2027-01-01, run 53171711340).
 set -euo pipefail
 required=$(ls -d "${DOTNET_ROOT:-/nonexistent}"/packs/Microsoft.MacCatalyst.Sdk.net11.0_* ~/.dotnet/packs/Microsoft.MacCatalyst.Sdk.net11.0_* /usr/local/share/dotnet/packs/Microsoft.MacCatalyst.Sdk.net11.0_* 2>/dev/null \
-  | sed -E 's/.*_([0-9]+\.[0-9]+)$/\1/' | sort -V | tail -1)
+  | sed -E 's/.*_([0-9]+\.[0-9]+)$/\1/' | sort -V | tail -1 || true) # ls fails on the paths that don't exist
 if [ -n "$required" ]; then
   xcode=$(ls -d /Applications/Xcode_"$required"*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1 || true)
 elif [ -n "${1:-}" ] && [ -f "$1" ]; then
