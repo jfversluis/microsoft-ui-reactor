@@ -265,6 +265,7 @@ jobs:
           fi
           echo "$PLATFORM $APP build: $(( $(date +%s)-s ))s" | tee -a out/summary.txt
           dotnet build tools/Reactor.Parity/Reactor.Parity.csproj -c Release -nologo -v:q
+          ls -la tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll; find $RUNNER_TEMP/orig parity/fixture -maxdepth 12 -name '*.app' -type d 2>/dev/null | head -5
       - name: Appium and its driver (XCUITest, or Mac2 with WDA-Mac prebuilt)
         run: |
           sudo automationmodetool enable-automationmode-without-authentication || true

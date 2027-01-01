@@ -5,6 +5,8 @@
 # negative controls. With CALIBRATE=1, N = 10 calibration of the original too (§4). Mac Catalyst names bundles after
 # ApplicationTitle ("Parity Fixture.app"): every path is quoted, arguments are arrays.
 set -u
+# macOS's bash 3.2 treats "${a[@]}" of an empty array as unbound under set -u: every optional array expands as
+# ${a[@]+"${a[@]}"} (run 53206606230 stopped on known[@] and cpx[@])
 platform=$1; APP=$2
 mkdir -p out
 H="$GITHUB_WORKSPACE/tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll"
@@ -20,6 +22,9 @@ else
   target=(--platform mac --systemport 10120); tfm=net11.0-maccatalyst/maccatalyst-arm64
 fi
 log() { echo "$platform $APP $1: exit $2 ($3s)" | tee -a out/summary.txt; }
+# diagnostics (run 53206606230: on Mac both the original's .app and the harness were missing at this point)
+echo "harness: $(ls -la "$H" 2>&1)"
+echo "apps under the original: $(find "$RUNNER_TEMP/orig" -maxdepth 12 -name '*.app' -type d 2>/dev/null | head -5 | tr '\n' ' ')"
 
 # K1: the profile's MAUI version — the fork's workload for the fixture, the pinned one for the originals
 if [ "$APP" = fixture ]; then mv=$(dotnet msbuild parity/fixture/ParityFixture/ParityFixture.csproj -getProperty:MauiVersion -p:TargetFramework=net11.0-ios | tr -d '[:space:]'); else mv=11.0.0; fi
@@ -31,11 +36,11 @@ if [ "$APP" = fixture ]; then
   for port in xaml direct controls; do
     s=$(date +%s)
     known=(); [ $port = xaml ] || known=(--known-missing parity/fixture/known-missing.json)
-    dotnet "$H" run "${common[@]}" --port-variant $port "${known[@]}" "${px[@]}" --out out/run-xaml-vs-$port < /dev/null
+    dotnet "$H" run "${common[@]}" --port-variant $port ${known[@]+"${known[@]}"} ${px[@]+"${px[@]}"} --out out/run-xaml-vs-$port < /dev/null
     log "xaml vs $port" $? $(( $(date +%s)-s ))
   done
   s=$(date +%s)
-  dotnet "$H" controls "${common[@]}" "${cpx[@]}" --port-variant xaml --mutants parity/fixture/mutants.json --default-thresholds parity/thresholds/floors.json --out out/controls < /dev/null
+  dotnet "$H" controls "${common[@]}" ${cpx[@]+"${cpx[@]}"} --port-variant xaml --mutants parity/fixture/mutants.json --default-thresholds parity/thresholds/floors.json --out out/controls < /dev/null
   log controls $? $(( $(date +%s)-s ))
 else
   source parity/ci/app-env.sh "$APP"
@@ -44,7 +49,7 @@ else
   common=("${target[@]}" --maui-version "$mv" --bundle "$BUNDLE" --app-name "$APP" --flows "parity/apps/$APP/flows/bin/Release/net11.0/Flows.dll"
     --manifest "parity/apps/$APP/manifest.json" --observability parity/observability.json $CLOCK_ARGS)
   s=$(date +%s)
-  dotnet "$H" run "${common[@]}" --original "$app" "${px[@]}" --out out/pc < /dev/null
+  dotnet "$H" run "${common[@]}" --original "$app" ${px[@]+"${px[@]}"} --out out/pc < /dev/null
   log PC $? $(( $(date +%s)-s ))
   if [ -d "$RUNNER_TEMP/mutants" ]; then
     mkdir -p "$RUNNER_TEMP/mutant-apps"
@@ -53,7 +58,7 @@ else
       [ -n "$m" ] && echo "$m" > "$RUNNER_TEMP/mutant-apps/$n.path"
     done
     s=$(date +%s)
-    dotnet "$H" controls "${common[@]}" "${cpx[@]}" --original "$app" --mutants "parity/apps/$APP/mutants/mutants.json" \
+    dotnet "$H" controls "${common[@]}" ${cpx[@]+"${cpx[@]}"} --original "$app" --mutants "parity/apps/$APP/mutants/mutants.json" \
       --mutant-apps "$RUNNER_TEMP/mutant-apps" --default-thresholds parity/thresholds/floors.json --out out/controls < /dev/null
     log controls $? $(( $(date +%s)-s ))
   fi
