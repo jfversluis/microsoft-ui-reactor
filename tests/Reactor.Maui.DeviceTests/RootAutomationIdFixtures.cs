@@ -36,7 +36,13 @@ public static partial class Fixtures
         Note($"{root}: plain MAUI with the id [{string.Join(", ", plain)}] (from {plainFrom}); plain without, its label carrying it [{string.Join(", ", labelOnly)}] (from {labelFrom}); Reactor [{string.Join(", ", reactor)}] (from {reactorFrom}), managed {page.AutomationId}");
         c.Unmount();
 
-        Check(plain.Count > 0, $"{root}: plain MAUI puts the id on the platform (positive control: [{string.Join(", ", plain)}])");
+        // Characterized: MAUI's Windows ShellHandler maps from ElementMapper, not ViewMapper, so plain MAUI's Shell puts no
+        // id on the Windows native (an upstream issue, pending approval). There Reactor must match it too (nothing), and the
+        // reader's control and the managed id below still hold; if MAUI starts mapping it, this expectation fails and goes.
+        if (OperatingSystem.IsWindows() && root == "Shell")
+            Check(plain.Count == 0, $"{root}: plain MAUI's Windows Shell puts no id on the native (characterized: [{string.Join(", ", plain)}])");
+        else
+            Check(plain.Count > 0, $"{root}: plain MAUI puts the id on the platform (positive control: [{string.Join(", ", plain)}])");
         Check(labelOnly.Count > 0 && !labelOnly.Intersect(plain).Any(),
             $"{root}: the reader finds the id inside the root, apart from where the root's own goes (the reader's control: [{string.Join(", ", labelOnly)}])");
         Equal(RootId, page.AutomationId, $"{root}: the root page's AutomationId");
