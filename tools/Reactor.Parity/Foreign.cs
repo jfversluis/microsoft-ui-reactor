@@ -41,12 +41,82 @@ public static partial class Foreign
                     if (!OperatingSystem.IsWindows()) return null;
                     var hwnd = GetForegroundWindow();
                     GetWindowThreadProcessId(hwnd, out var pid);
-                    return appPid is { } app && pid == app ? null : $"foreground pid {pid} ({SafeName((int)pid)})";
+                    if (appPid is not { } app || pid != app) return $"foreground pid {pid} ({SafeName((int)pid)})";
+                    // A system alert needn't take the foreground (the foreground lock; V-5 run 53171677888: shown 10/10,
+                    // foreground 0/10), so also: any other process's visible window above the app's and over it.
+                    return WindowAbove(app);
                 }
             }
         }
         catch (Exception ex) { return $"detector error: {ex.Message.Split('\n')[0]}"; }
     }
+
+    /// <summary>Walks the z-order from the top to the app's first visible top-level window; any visible, uncloaked,
+    /// non-minimized window of another process before it whose rectangle overlaps the app's is reported.</summary>
+    static string? WindowAbove(int appPid)
+    {
+        var above = new List<IntPtr>();
+        for (var h = GetTopWindow(IntPtr.Zero); h != IntPtr.Zero; h = GetWindow(h, 2 /* GW_HWNDNEXT */))
+        {
+            if (!Showing(h)) continue;
+            GetWindowThreadProcessId(h, out var pid);
+            if (pid != appPid) { above.Add(h); continue; }
+            var app = Bounds(h);
+            foreach (var w in above)
+            {
+                var r = Bounds(w);
+                var ix = Math.Min(app.Right, r.Right) - Math.Max(app.Left, r.Left);
+                var iy = Math.Min(app.Bottom, r.Bottom) - Math.Max(app.Top, r.Top);
+                if (ix <= 0 || iy <= 0) continue;
+                GetWindowThreadProcessId(w, out var wp);
+                return $"window above the app: pid {wp} ({SafeName((int)wp)}) {r.Right - r.Left}x{r.Bottom - r.Top} at {r.Left},{r.Top}";
+            }
+            return null;
+        }
+        return null;
+    }
+
+    /// <summary>The visible frame (DWMWA_EXTENDED_FRAME_BOUNDS): a maximized window's GetWindowRect reaches 8 px past
+    /// the work area, under the taskbar.</summary>
+    static Rect Bounds(IntPtr h)
+    {
+        if (DwmGetWindowAttribute(h, 9 /* DWMWA_EXTENDED_FRAME_BOUNDS */, out Rect r, Marshal.SizeOf<Rect>()) == 0) return r;
+        GetWindowRect(h, out r);
+        return r;
+    }
+
+    static bool Showing(IntPtr h)
+    {
+        if (!IsWindowVisible(h) || IsIconic(h)) return false;
+        return DwmGetWindowAttribute(h, 14 /* DWMWA_CLOAKED */, out int cloaked, sizeof(int)) != 0 || cloaked == 0;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Rect { public int Left, Top, Right, Bottom; }
+
+    [LibraryImport("user32.dll")]
+    private static partial IntPtr GetTopWindow(IntPtr hWnd);
+
+    [LibraryImport("user32.dll")]
+    private static partial IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool IsWindowVisible(IntPtr hWnd);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool IsIconic(IntPtr hWnd);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetWindowRect(IntPtr hWnd, out Rect rect);
+
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmGetWindowAttribute(IntPtr hWnd, uint attribute, out int value, int size);
+
+    [LibraryImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")]
+    private static partial int DwmGetWindowAttribute(IntPtr hWnd, uint attribute, out Rect value, int size);
 
     static string SafeName(int pid) { try { return Process.GetProcessById(pid).ProcessName; } catch { return "?"; } }
 

@@ -1,0 +1,51 @@
+namespace Microsoft.UI.Reactor.Parity.Tests;
+
+/// <summary>PO4's chrome fields (V-10) on recorded Windows sources from the fixture's nav flow (run 53173525539): the
+/// original at level 1 against NC-nav-back's and NC-nav-modal's ports at the same checkpoint.</summary>
+public class NavChromeTests
+{
+    static string Data(string name) => global::System.IO.File.ReadAllText(global::System.IO.Path.Combine(AppContext.BaseDirectory, "TestData", name));
+
+    [Fact]
+    public void Windows_PushedPage_HasTitleBackAndTab()
+    {
+        var f = NavChrome.Read(PlatformKind.Windows, Data("windows-nav-level1.xml"), selectedTab: "Nav");
+        Assert.Equal("Level 1", f.Title.Value);
+        Assert.Equal("true", f.Back.Value);
+        Assert.Equal("Nav", f.Tab.Value);
+        Assert.False(f.Modal.IsObserved);
+    }
+
+    [Fact]
+    public void Windows_StackRoot_HasNoBack()
+    {
+        var f = NavChrome.Read(PlatformKind.Windows, Data("windows-nav-root.xml"), selectedTab: "Nav");
+        Assert.Equal("Nav", f.Title.Value);
+        Assert.Equal("false", f.Back.Value);
+    }
+
+    [Fact]
+    public void Windows_NoBackMutant_DiffersOnBackOnly()
+    {
+        var original = NavChrome.Read(PlatformKind.Windows, Data("windows-nav-level1.xml"), "Nav");
+        var port = NavChrome.Read(PlatformKind.Windows, Data("windows-nav-level1-noback.xml"), "Nav");
+        Assert.Equal(original.Title, port.Title);
+        Assert.Equal(original.Tab, port.Tab);
+        Assert.Equal("false", port.Back.Value);
+    }
+
+    [Fact]
+    public void Windows_ModalPush_LosesTitleBackAndTabs()
+    {
+        var xml = Data("windows-nav-level1-modal.xml");
+        Assert.False(NavChrome.WindowsHasTabs(xml));
+        var f = NavChrome.Read(PlatformKind.Windows, xml, selectedTab: null);
+        Assert.Equal("", f.Title.Value);
+        Assert.Equal("false", f.Back.Value);
+        Assert.Equal("", f.Tab.Value);
+    }
+
+    [Fact]
+    public void Windows_TabsWithoutTheSelectionRead_AreNotObserved() =>
+        Assert.False(NavChrome.Read(PlatformKind.Windows, Data("windows-nav-level1.xml"), selectedTab: null).Tab.IsObserved);
+}

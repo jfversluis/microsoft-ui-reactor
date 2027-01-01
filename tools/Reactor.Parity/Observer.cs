@@ -50,6 +50,17 @@ public static class Observer
             catch (WebDriverException) { }
             supplementary[n.Id!] = values;
         }
+        // PO4's tab on Windows: SelectionItem.IsSelected isn't in the source, so one find over the tab items (V-10).
+        string? selectedTab = null;
+        if (p == PlatformKind.Windows && NavChrome.WindowsHasTabs(xml))
+        {
+            try
+            {
+                selectedTab = d.FindElements(Sessions.ById(p, NavChrome.WindowsTabItemId))
+                    .FirstOrDefault(e => e.GetAttribute("SelectionItem.IsSelected") == "True")?.GetAttribute("Name") ?? "";
+            }
+            catch (WebDriverException) { selectedTab = null; }
+        }
         var readMs = sw.ElapsedMilliseconds;
 
         var (elements, ambiguous, impostors) = SourceParser.Records(p, nodes, manifestIds, matrix, authentic, supplementary);
@@ -71,12 +82,13 @@ public static class Observer
             ((ITakesScreenshot)window).GetScreenshot().SaveAsFile(shot);
         }
         else d.GetScreenshot().SaveAsFile(shot);
-        var nav = NavSignature.Unobserved with { Pages = manifestFile.PagesPresent(nodes) };
+        var chrome = NavChrome.Read(p, xml, selectedTab);
+        var nav = new NavSignature(manifestFile.PagesPresent(nodes), chrome.Title, chrome.Back, chrome.Tab, chrome.Modal);
         var obs = new Observation(checkpoint, nav, FieldValue.NotObserved, elements, ambiguous);
         File.WriteAllText(Path.Combine(dir, $"{checkpoint}.observation.json"), JsonSerializer.Serialize(new
         {
             checkpoint,
-            pages = nav.Pages.Value,
+            navigation = nav.Parts().ToDictionary(n => n.Name, n => n.Value.ToString()),
             elements = elements.ToDictionary(e => e.Key, e => e.Value.Values.ToDictionary(v => v.Key.ToString(), v => v.Value.IsObserved ? v.Value.Value : "<not observed>")),
             ambiguous,
             impostors,
