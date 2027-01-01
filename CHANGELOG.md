@@ -209,7 +209,8 @@ Conventions for contributors:
 - **MAUI renderer: the page-like roots take an `AutomationId` (spec 904 §4.17; spec 909, pending, phase 5).**
   `Tabs(…)`, `NavigationStack(…)`, `Flyout(…)` and `Shell(…)` accept `with { AutomationId = … }`, which sets the
   `TabbedPage`'s, `NavigationPage`'s, `FlyoutPage`'s or `Shell`'s automation id once, at mount, as a page's does; a later
-  change is ignored and logged once per root. A port of a XAML root declaring `AutomationId` can now keep it.
+  change is ignored and logged once per root. A port of a XAML root declaring `AutomationId` can now keep it. As in plain
+  MAUI, a `Shell`'s id reaches no native view on Windows and Android.
 - **MAUI renderer: behaviors, HybridWebView, hot-reload state migration (spec 907 §4, §6).** `.Behavior(create, update,
   key)` attaches a MAUI behavior to a view, and `Page(...).Behavior(...)` to a page: created once per native view and
   never by a render, updated in place on every render, identified by its key (or its type and place among the element's

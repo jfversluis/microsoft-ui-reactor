@@ -516,7 +516,7 @@ public sealed class App : Component
 - **Page properties in a Shell.** `.NavBarIsVisible(…)`, `.TabBarIsVisible(…)`, `.TitleView(element)`,
   and `with { SearchHandler = …, PresentationMode = …, BackButtonBehavior = new ShellBackButton(…) }`.
 - **A page's or view's `AutomationId`** (`with { AutomationId = … }` on a page or a page-like root, `Tabs`, `NavigationStack`, `Flyout` or `Shell`,
-  `.AutomationId(…)` on a view) is set once, when it mounts: MAUI doesn't allow changing it. A later change is ignored and
+  `.AutomationId(…)` on a view; as in plain MAUI, a `Shell`'s id reaches no native view on Windows and Android) is set once, when it mounts: MAUI doesn't allow changing it. A later change is ignored and
   logged once per page or view as a Reactor warning; to use a new id, give it a new key so it mounts
   again.
 - With `using static Microsoft.UI.Reactor.Maui.Factories;`, `Shell` names the factory; write
