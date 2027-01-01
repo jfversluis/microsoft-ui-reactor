@@ -83,6 +83,9 @@ internal sealed class StallMonitor : IDisposable
         }
     }
 
+    /// <summary>The GCs since this fixture started, as the runtime's events report them (see <see cref="GcEvents"/>).</summary>
+    private readonly int _gcEventsAtStart = GcEvents.Count;
+
     /// <summary>The fixture's line, or null when its main thread never waited <see cref="StallMs"/> or longer.</summary>
     public string? Summary(bool always = false)
     {
@@ -98,7 +101,7 @@ internal sealed class StallMonitor : IDisposable
         var main = string.Create(culture, $"main thread's longest wait {ui.Ms:0} ms at {ui.AtMs / 1000:0.0} s (GC pause {ui.GcPauseMs:0} ms, collections {ui.Gen0}/{ui.Gen1}/{ui.Gen2}), waits of {StallMs} ms or more {stalls}");
         var background = string.Create(culture, $"a background thread's latest wake {tick.Ms:0} ms late at {tick.AtMs / 1000:0.0} s (GC pause {tick.GcPauseMs:0} ms)");
         var gc = string.Create(culture, $"the fixture's GC pause {pause:0} ms, collections {GC.CollectionCount(0) - _countsAtStart[0]}/{GC.CollectionCount(1) - _countsAtStart[1]}/{GC.CollectionCount(2) - _countsAtStart[2]}, heap {_heapAtStart / 1048576.0:0} → {GC.GetTotalMemory(false) / 1048576.0:0} MB");
-        return $"{main}; {background}; {gc}";
+        return $"{main}; {background}; {gc}; {GcEvents.Describe(_gcEventsAtStart)}";
     }
 
     public void Dispose()
@@ -106,5 +109,86 @@ internal sealed class StallMonitor : IDisposable
         _stop = true;
         _ui.Join(1000);
         _ticker.Join(1000);
+    }
+}
+
+/// <summary>
+/// The runtime's own GC events, in process: each collection's generation, reason and type (GCStart), and its pause, from
+/// the suspension's start to the restart's end, split into the suspension (the threads reaching a safe point) and the
+/// rest. The reason tells a collection the allocator needed (AllocSmall) from one something asked for (Induced: a
+/// GC.Collect, or a host such as XAML's reference tracker requesting one).
+/// </summary>
+internal sealed class GcEvents : System.Diagnostics.Tracing.EventListener
+{
+    private static readonly Lock s_gate = new();
+    private static readonly List<Gc> s_gcs = [];
+    private static GcEvents? s_listener;
+    private long _suspendStart, _suspendEnd;
+    private int _gen = -1, _reason = -1, _type = -1;
+
+    internal readonly record struct Gc(int Generation, string Reason, int Type, double SuspendMs, double PauseMs);
+
+    public static void Start() => s_listener ??= new GcEvents();
+
+    public static int Count
+    {
+        get
+        {
+            lock (s_gate) return s_gcs.Count;
+        }
+    }
+
+    private static readonly string[] Reasons =
+        ["AllocSmall", "Induced", "LowMemory", "Empty", "AllocLarge", "OutOfSpaceSOH", "OutOfSpaceLOH", "InducedNotForced",
+            "Internal", "InducedLowMemory", "InducedCompacting", "LowMemoryHost", "PMFullGC", "LowMemoryHostBlocking"];
+
+    protected override void OnEventSourceCreated(System.Diagnostics.Tracing.EventSource source)
+    {
+        if (source.Name == "Microsoft-Windows-DotNETRuntime")
+            EnableEvents(source, System.Diagnostics.Tracing.EventLevel.Informational, (System.Diagnostics.Tracing.EventKeywords)0x1);
+    }
+
+    protected override void OnEventWritten(System.Diagnostics.Tracing.EventWrittenEventArgs e)
+    {
+        var now = Stopwatch.GetTimestamp();
+        int Field(string name) => e.PayloadNames?.IndexOf(name) is >= 0 and var i ? Convert.ToInt32(e.Payload![i], System.Globalization.CultureInfo.InvariantCulture) : -1;
+        var name = e.EventName ?? "";
+        // Without the version suffix: the names differ between runtimes ("GCStart_V2" or "GCStart").
+        if (name.IndexOf("_V", StringComparison.Ordinal) is > 0 and var v) name = name[..v];
+        switch (name)
+        {
+            case "GCSuspendEEBegin":
+                _suspendStart = now;
+                _gen = _reason = _type = -1;
+                break;
+            case "GCSuspendEEEnd":
+                _suspendEnd = now;
+                break;
+            case "GCStart":
+                _gen = Field("Depth");
+                _reason = Field("Reason");
+                _type = Field("Type");
+                break;
+            case "GCRestartEEEnd":
+                if (_suspendStart == 0 || _gen < 0) break;
+                var gc = new Gc(_gen, _reason >= 0 && _reason < Reasons.Length ? Reasons[_reason] : _reason.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    _type, Stopwatch.GetElapsedTime(_suspendStart, _suspendEnd).TotalMilliseconds, Stopwatch.GetElapsedTime(_suspendStart, now).TotalMilliseconds);
+                lock (s_gate) s_gcs.Add(gc);
+                _suspendStart = 0;
+                break;
+        }
+    }
+
+    /// <summary>The GCs from index <paramref name="from"/> on: by generation and reason, with the longest pauses.</summary>
+    public static string Describe(int from)
+    {
+        List<Gc> gcs;
+        lock (s_gate) gcs = s_gcs.Skip(from).ToList();
+        if (gcs.Count == 0) return "runtime GC events: none";
+        var groups = string.Join(", ", gcs.GroupBy(g => (g.Generation, g.Reason)).OrderByDescending(g => g.Count())
+            .Select(g => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{g.Count()}× gen{g.Key.Generation} {g.Key.Reason}")));
+        var longest = string.Join(", ", gcs.OrderByDescending(g => g.PauseMs).Take(3)
+            .Select(g => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"gen{g.Generation} {g.Reason} type {g.Type} {g.PauseMs:0} ms (suspension {g.SuspendMs:0})")));
+        return $"runtime GC events: {groups}; longest {longest}";
     }
 }

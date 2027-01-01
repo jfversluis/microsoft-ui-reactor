@@ -167,6 +167,21 @@ public static class Runner
                 ? !f.OnDemand
                 : filter.Split('|').Any(part => part.Length > 0 && f.Name.Contains(part, StringComparison.OrdinalIgnoreCase)))
             .ToList();
+        // Repeat runs (diagnostics): the selected fixtures N times in one process, in their order.
+        if (int.TryParse(Environment.GetEnvironmentVariable("REACTOR_DEVICE_TEST_REPEAT"), out var repeat) && repeat > 1)
+            fixtures = [.. Enumerable.Range(0, repeat).SelectMany(_ => fixtures)];
+        // GC stress (diagnostics): a full collection every N ms from a background thread, so a window in which a managed
+        // peer can be collected while its native object is still in use is reached far more often than by chance.
+        if (int.TryParse(Environment.GetEnvironmentVariable("REACTOR_GC_STRESS_MS"), out var stressMs) && stressMs > 0)
+            new Thread(() =>
+            {
+                while (true)
+                {
+                    Thread.Sleep(stressMs);
+                    GC.Collect();
+                }
+            }) { IsBackground = true, Name = "GC stress" }.Start();
+        GcEvents.Start();
         var report = new List<string>();
         // Spec 908 (4g): a host that can't read the app's console (a WinUI app launched into another session)
         // names a file that each line is appended to as it is emitted, so a crash keeps the report so far.
@@ -325,6 +340,7 @@ public static class Runner
         if (WinNative.RestoreClientAreaAnimation() is { } motion) Emit($"# teardown: animation effects restored to {motion}");
         WinNative.RestoreAppsUseLightTheme();
 #endif
+        Emit($"# the run's GC events: {GcEvents.Describe(0)}");
         Emit(FormattableString.Invariant($"# the run's GC: pause {GC.GetTotalPauseDuration().TotalMilliseconds:0} ms, collections {GC.CollectionCount(0)}/{GC.CollectionCount(1)}/{GC.CollectionCount(2)}, heap {GC.GetTotalMemory(false) / 1048576.0:0} MB, committed {GC.GetGCMemoryInfo().TotalCommittedBytes / 1048576.0:0} MB, server {System.Runtime.GCSettings.IsServerGC}, latency {System.Runtime.GCSettings.LatencyMode}"));
         Emit($"# passed {fixtures.Count - (from - 1) - failures - skips}, skipped {skips}, failed {failures}");
         Emit($"{DoneMarker} exit={(failures == 0 ? 0 : 1)}");
