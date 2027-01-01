@@ -530,7 +530,7 @@ internal static class RemovedViews
 
     private static void Disconnect(IView view)
     {
-#if IOS || MACCATALYST
+#if false // Diagnostics (not for merge): the mutant, no hold
         ReleasedPeers.Hold(view);
 #endif
         view.DisconnectHandlers();
