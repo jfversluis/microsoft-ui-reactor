@@ -75,7 +75,7 @@ public abstract class ReactorComponent
     /// whatever this returns.
     /// Overriding it is rarely needed: context reads through UseContext are already tracked, and other data
     /// the component shows belongs in state, a context or an observable. A
-    /// <see cref="Component{TProps}"/> never calls this overload; it uses
+    /// <c>Component&lt;TProps&gt;</c> never calls this overload; it uses
     /// <c>ShouldUpdate(oldProps, newProps)</c>.
     /// </summary>
     protected internal virtual bool ShouldUpdate() => false;
@@ -465,7 +465,7 @@ public abstract class ReactorComponent
     /// whatever this returns.
     /// Overriding it is rarely needed: context reads through UseContext are already tracked, and other data
     /// the component shows belongs in state, a context or an observable. A
-    /// <see cref="Component{TProps}"/> never calls this overload; it uses
+    /// <c>Component&lt;TProps&gt;</c> never calls this overload; it uses
     /// <c>ShouldUpdate(oldProps, newProps)</c>.
     /// </summary>
     protected internal virtual bool ShouldUpdate() => false;

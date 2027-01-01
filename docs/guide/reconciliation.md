@@ -278,7 +278,7 @@ type, the native control type and a renderer host. WinUI runs it with `Element`,
 and a host that forwards to the reconciler.
 
 ```csharp
-internal static void Reconcile(
+internal static int[]? Reconcile(
     TElement[] oldChildren,
     TElement[] newChildren,
     IChildList<TNative> children,
@@ -288,7 +288,21 @@ internal static void Reconcile(
 {
     // Filter out nulls and empty elements, keeping each kept child's slot (ChildSlots)
     var oldFiltered = Filter(oldChildren, host, out var oldSlots);
-    var newFiltered = Filter(newChildren, host, out var newSlots);
+
+    // Children that lead to a component which updated its own state. Their elements can be
+    // unchanged — a reused instance, a memoized wrapper, a reused children array — and the
+    // skip arms below must still descend into them, or the pass never reaches the
+    // component. Resolved once here (default when nothing in the pass self-triggered).
+    var dirty = host.ResolveDirtyChildIndices(parentControl, children);
+
+    // Before the key scan, which reads every sibling of an unkeyed list.
+    bool sameChildren = ReferenceEquals(oldChildren, newChildren);
+    if (sameChildren
+        && ReconcileDirtyOnly(oldFiltered, children, host, requestRerender, dirty) is { } visited)
+        return visited;
+
+    var newSlots = oldSlots;
+    var newFiltered = sameChildren ? oldFiltered : Filter(newChildren, host, out newSlots);
 
     bool hasKeys = ChildReconcilerShared.HasAnyKeys(oldFiltered) || ChildReconcilerShared.HasAnyKeys(newFiltered);
 
@@ -300,12 +314,6 @@ internal static void Reconcile(
     if (hasKeys && newFiltered.Length > 1 && !ChildReconcilerShared.SameKeys(oldFiltered, newFiltered))
         host.ReportDuplicateSiblingKeys(newFiltered, parentControl);
 
-    // Children that lead to a component which updated its own state. Their elements can be
-    // unchanged — a reused instance, a memoized wrapper, a reused children array — and the
-    // skip arms below must still descend into them, or the pass never reaches the
-    // component. Resolved once here (default when nothing in the pass self-triggered).
-    var dirty = host.ResolveDirtyChildIndices(parentControl, children);
-
     if (hasKeys)
         ReconcileKeyed(oldFiltered, newFiltered, children, host, requestRerender, dirty);
     // The slot walk also steps past controls an earlier pass left playing an exit
@@ -316,6 +324,7 @@ internal static void Reconcile(
         ReconcileSlotted(oldFiltered, oldSlots, newFiltered, newSlots, children, host, requestRerender, dirty);
     else
         ReconcilePositional(oldFiltered, newFiltered, children, host, requestRerender, parentControl, dirty);
+    return null;
 }
 ```
 
@@ -562,7 +571,7 @@ ForEach(items.Select((item, i) => (item, i)),
 ```
 
 ```csharp
-internal static void Reconcile(
+internal static int[]? Reconcile(
     TElement[] oldChildren,
     TElement[] newChildren,
     IChildList<TNative> children,
@@ -572,7 +581,21 @@ internal static void Reconcile(
 {
     // Filter out nulls and empty elements, keeping each kept child's slot (ChildSlots)
     var oldFiltered = Filter(oldChildren, host, out var oldSlots);
-    var newFiltered = Filter(newChildren, host, out var newSlots);
+
+    // Children that lead to a component which updated its own state. Their elements can be
+    // unchanged — a reused instance, a memoized wrapper, a reused children array — and the
+    // skip arms below must still descend into them, or the pass never reaches the
+    // component. Resolved once here (default when nothing in the pass self-triggered).
+    var dirty = host.ResolveDirtyChildIndices(parentControl, children);
+
+    // Before the key scan, which reads every sibling of an unkeyed list.
+    bool sameChildren = ReferenceEquals(oldChildren, newChildren);
+    if (sameChildren
+        && ReconcileDirtyOnly(oldFiltered, children, host, requestRerender, dirty) is { } visited)
+        return visited;
+
+    var newSlots = oldSlots;
+    var newFiltered = sameChildren ? oldFiltered : Filter(newChildren, host, out newSlots);
 
     bool hasKeys = ChildReconcilerShared.HasAnyKeys(oldFiltered) || ChildReconcilerShared.HasAnyKeys(newFiltered);
 
@@ -584,12 +607,6 @@ internal static void Reconcile(
     if (hasKeys && newFiltered.Length > 1 && !ChildReconcilerShared.SameKeys(oldFiltered, newFiltered))
         host.ReportDuplicateSiblingKeys(newFiltered, parentControl);
 
-    // Children that lead to a component which updated its own state. Their elements can be
-    // unchanged — a reused instance, a memoized wrapper, a reused children array — and the
-    // skip arms below must still descend into them, or the pass never reaches the
-    // component. Resolved once here (default when nothing in the pass self-triggered).
-    var dirty = host.ResolveDirtyChildIndices(parentControl, children);
-
     if (hasKeys)
         ReconcileKeyed(oldFiltered, newFiltered, children, host, requestRerender, dirty);
     // The slot walk also steps past controls an earlier pass left playing an exit
@@ -600,6 +617,7 @@ internal static void Reconcile(
         ReconcileSlotted(oldFiltered, oldSlots, newFiltered, newSlots, children, host, requestRerender, dirty);
     else
         ReconcilePositional(oldFiltered, newFiltered, children, host, requestRerender, parentControl, dirty);
+    return null;
 }
 ```
 
