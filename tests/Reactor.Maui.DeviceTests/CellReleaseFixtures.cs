@@ -22,6 +22,7 @@ public static partial class Fixtures
         .. Renderers.Select(r => new Fixture($"CollectionView_Released_ContentLeavesItsCells [{r.Name}]", c => ReleasedContent(c, r.Create()), 60)),
         .. Renderers.Select(r => new Fixture($"CollectionView_Nested_InnerListsLeaveTheOuterRows [{r.Name}]", c => NestedLists(c, r.Create()), 60)),
         new("Characterize_CV2_ReleasedCell_ContentWalk", ReleasedContentNative, 60, OnDemand: true),
+        new("Characterize_CV2_NestedInnerListsRemoved_PlainMaui", NestedListsNative, 60, OnDemand: true),
     ];
 
     /// <summary>
@@ -177,6 +178,72 @@ public static partial class Fixtures
 #else
         await Task.CompletedTask;
         throw new SkipException("only iOS and Mac Catalyst's cells are native objects with managed peers");
+#endif
+    }
+
+    /// <summary>
+    /// Plain MAUI, the nested fixture's removal step: an outer CollectionView whose rows hold an inner CollectionView with a
+    /// header (and an empty view on odd rows); each inner list is then removed from its row and, once unloaded,
+    /// disconnected, as Reactor does with a removed view. Run first in a fresh app (run.sh, filter on this name): the
+    /// nested fixture's NullReferenceException in StructuredItemsViewController2.InvalidateLayoutIfItemsMeasureChanged
+    /// (a layout pass over an inner list being removed) either happens here too, MAUI's alone, or it doesn't.
+    /// </summary>
+    private static async Task NestedListsNative(FixtureContext c)
+    {
+#if IOS || MACCATALYST
+        var inners = new List<(VerticalStackLayout Row, MauiCollectionView Inner)>();
+        var outer = new MauiCollectionView
+        {
+            ItemsSource = Enumerable.Range(0, 40).ToList(),
+            ItemTemplate = new DataTemplate(() =>
+            {
+                var label = new MauiLabel { TextColor = MColors.Black, HeightRequest = 30 };
+                label.SetBinding(MauiLabel.TextProperty, new Binding(".", stringFormat: "outer {0}"));
+                var inner = new MauiCollectionView
+                {
+                    HeightRequest = 80,
+                    Header = new MauiLabel { Text = "head", TextColor = MColors.Black, HeightRequest = 24 },
+                    EmptyView = new MauiLabel { Text = "empty", TextColor = MColors.Black },
+                    ItemTemplate = new DataTemplate(() =>
+                    {
+                        var innerLabel = new MauiLabel { TextColor = MColors.Black, HeightRequest = 24 };
+                        innerLabel.SetBinding(MauiLabel.TextProperty, ".");
+                        return innerLabel;
+                    }),
+                };
+                var row = new VerticalStackLayout { HeightRequest = 120, Children = { label, inner } };
+                row.BindingContextChanged += (_, _) =>
+                {
+                    if (row.BindingContext is int i) inner.ItemsSource = i % 2 == 0 ? new[] { $"inner {i}a", $"inner {i}b" } : Array.Empty<string>();
+                };
+                inners.Add((row, inner));
+                return row;
+            }),
+            HeightRequest = 480,
+        };
+        c.ShowNative(new VerticalStackLayout { Padding = 10, Children = { outer } });
+        await c.WaitFor(() => c.TryFind<IView>(v => v is ILabel { Text: "outer 0" } && v.Handler is not null) is not null, "outer 0");
+        await c.Settle(500);
+        Check(inners.Count > 0, $"the rows realized their inner lists (positive control): {inners.Count}");
+        foreach (var (row, inner) in inners.ToList())
+        {
+            if (inner.IsLoaded)
+            {
+                void OnUnloaded(object? sender, EventArgs e)
+                {
+                    inner.Unloaded -= OnUnloaded;
+                    inner.DisconnectHandlers();
+                }
+                inner.Unloaded += OnUnloaded;
+            }
+            row.Remove(inner);
+            if (!inner.IsLoaded && inner.Handler is not null) inner.DisconnectHandlers();
+        }
+        await c.Settle(1500);
+        Note($"plain MAUI: {inners.Count} inner lists removed and disconnected; no managed exception reached Objective-C (it would have ended the app)");
+#else
+        await Task.CompletedTask;
+        throw new SkipException("the items handlers' second generation is iOS and Mac Catalyst's");
 #endif
     }
 
