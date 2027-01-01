@@ -17,25 +17,26 @@ xcrun simctl boot $udid || true; xcrun simctl bootstatus $udid -b
 
 for platform in ios mac; do
   if [ $platform = ios ]; then
-    target="--platform ios --udid $udid --wdaport 8120"; tfm=net11.0-ios/iossimulator-arm64
+    target=(--platform ios --udid "$udid" --wdaport 8120); tfm=net11.0-ios/iossimulator-arm64
   else
-    target="--platform mac --systemport 10120"; tfm=net11.0-maccatalyst/maccatalyst-arm64
+    target=(--platform mac --systemport 10120); tfm=net11.0-maccatalyst/maccatalyst-arm64
   fi
-  fxapp=$(ls -d $FX/$tfm/*.app | head -1)
-  fxcommon="$target --original $fxapp --original-variant xaml --flows $fxflows --manifest parity/fixture/manifest.json --observability parity/observability.json"
+  # arrays: Mac Catalyst names the bundle after ApplicationTitle ("Parity Fixture.app"), and word splitting broke it
+  fxapp=$(ls -d "$FX/$tfm"/*.app | head -1)
+  fxcommon=("${target[@]}" --original "$fxapp" --original-variant xaml --flows "$fxflows" --manifest parity/fixture/manifest.json --observability parity/observability.json)
   for port in xaml direct controls; do
     s=$(date +%s)
-    dotnet "$H" run $fxcommon --port-variant $port $([ $port = xaml ] || echo --known-missing parity/fixture/known-missing.json) --pixels measure --out out/$platform/fixture-xaml-vs-$port < /dev/null
+    dotnet "$H" run "${fxcommon[@]}" --port-variant $port $([ $port = xaml ] || echo --known-missing parity/fixture/known-missing.json) --pixels measure --out out/$platform/fixture-xaml-vs-$port < /dev/null
     echo "$platform fixture xaml vs $port: exit $? ($(( $(date +%s)-s ))s)" | tee -a out/summary.txt
   done
   s=$(date +%s)
-  dotnet "$H" controls $fxcommon --port-variant xaml --mutants parity/fixture/mutants.json --default-thresholds parity/thresholds/floors.json --out out/$platform/fixture-controls < /dev/null
+  dotnet "$H" controls "${fxcommon[@]}" --port-variant xaml --mutants parity/fixture/mutants.json --default-thresholds parity/thresholds/floors.json --out out/$platform/fixture-controls < /dev/null
   echo "$platform fixture controls: exit $? ($(( $(date +%s)-s ))s)" | tee -a out/summary.txt
   for APP in ${APPS:-calculator weathertwentyone}; do
     source parity/ci/app-env.sh $APP
     app=$(ls -d "$RUNNER_TEMP/orig/$APP/maui-samples/$PROJ_DIR/bin/Release/$tfm"/*.app | head -1)
     s=$(date +%s)
-    dotnet "$H" run $target --original "$app" --bundle "$BUNDLE" --app-name $APP --flows "parity/apps/$APP/flows/bin/Release/net11.0/Flows.dll" \
+    dotnet "$H" run "${target[@]}" --original "$app" --bundle "$BUNDLE" --app-name $APP --flows "parity/apps/$APP/flows/bin/Release/net11.0/Flows.dll" \
       --manifest parity/apps/$APP/manifest.json --observability parity/observability.json $CLOCK_ARGS --pixels measure --out out/$platform/$APP-pc < /dev/null
     echo "$platform $APP PC: exit $? ($(( $(date +%s)-s ))s)" | tee -a out/summary.txt
   done

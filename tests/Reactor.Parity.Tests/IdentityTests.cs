@@ -277,6 +277,20 @@ public class TemplateIdTests
         Assert.Contains("fx_item_03", M.RecordIds(named));
     }
 
+    [Fact] // iOS: a slot's authenticity is its base id's (run 53176349380: every fx_slot@k was dropped as an impostor, so
+           // NC-item-reorder survived on iOS). Mutant: the slot's own name looked up in the authentic set.
+    public void IosSlotsAreAuthenticByTheirBaseId()
+    {
+        var xml = global::System.IO.File.ReadAllText(global::System.IO.Path.Combine(AppContext.BaseDirectory, "TestData", "ios-slots.xml"));
+        var json = global::System.IO.File.ReadAllText(global::System.IO.Path.Combine(AppContext.BaseDirectory, "TestData", "ios-slots.source.json"));
+        var authentic = IosIdentity.AuthenticIds(json).Keys.ToHashSet(StringComparer.Ordinal);
+        var nodes = M.NameSlots(PlatformKind.Ios, SourceParser.Parse(PlatformKind.Ios, xml));
+        var m = new ObservabilityMatrix().Observe(PlatformKind.Ios, "XCUIElementTypeStaticText", Field.Text);
+        var (els, amb, impostors) = SourceParser.Records(PlatformKind.Ios, nodes, M.RecordIds(nodes), m, authentic);
+        Assert.Equal(["Slot 1", "Slot 2", "Slot 3"], Enumerable.Range(0, 3).Select(k => els[$"fx_slot@{k}"][Field.Text].Value));
+        Assert.DoesNotContain(impostors, i => i.StartsWith("fx_slot", StringComparison.Ordinal));
+    }
+
     [Fact] // PI4.1: raw bound ids with spaces and punctuation are sanitized the same way for both apps
     public void BoundKeysAreSanitized()
     {

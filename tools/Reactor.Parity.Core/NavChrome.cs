@@ -21,8 +21,8 @@ public static class NavChrome
         {
             PlatformKind.Windows => Windows(doc, selectedTab),
             PlatformKind.Android => Android(doc),
-            PlatformKind.Ios => Apple(doc, "type", "XCUIElementType"),
-            PlatformKind.MacCatalyst => Apple(doc, "elementType", null),
+            PlatformKind.Ios => Apple(doc, "name"),
+            PlatformKind.MacCatalyst => Apple(doc, "identifier"),
             _ => None,
         };
     }
@@ -68,5 +68,20 @@ public static class NavChrome
         return new(FieldValue.Of(title), FieldValue.Of(back ? "true" : "false"), FieldValue.Of(tab is null ? "" : A(tab, "content-desc")), FieldValue.NotObserved);
     }
 
-    static Fields Apple(XDocument doc, string typeAttribute, string? prefix) => None;
+    /// <summary>UIKit through XCUITest (and Mac2): the visible navigation bar's title text and its <c>BackButton</c>; the
+    /// tab bar's selected button (<c>value="1"</c>, or <c>selected</c>) by its label. A modal has neither bar and no
+    /// trace of its depth: not observed.</summary>
+    static Fields Apple(XDocument doc, string idAttribute)
+    {
+        var all = doc.Descendants().ToList();
+        static bool Is(XElement e, string type) => e.Name.LocalName == type || A(e, "type") == type;
+        static bool Visible(XElement e) => A(e, "visible") != "false";
+        var bar = all.FirstOrDefault(e => Is(e, "XCUIElementTypeNavigationBar") && Visible(e));
+        var titleText = bar?.Elements().FirstOrDefault(e => Is(e, "XCUIElementTypeStaticText"));
+        var title = bar is null ? "" : titleText is not null ? A(titleText, "label") ?? "" : A(bar, idAttribute) ?? A(bar, "label") ?? "";
+        var back = bar?.Descendants().Any(e => Is(e, "XCUIElementTypeButton") && A(e, idAttribute) == "BackButton" && Visible(e)) == true;
+        var tab = all.Where(e => Is(e, "XCUIElementTypeTabBar") && Visible(e)).SelectMany(t => t.Descendants())
+            .FirstOrDefault(e => Is(e, "XCUIElementTypeButton") && (A(e, "value") == "1" || A(e, "selected") == "true"));
+        return new(FieldValue.Of(title), FieldValue.Of(back ? "true" : "false"), FieldValue.Of(tab is null ? "" : A(tab, "label") ?? ""), FieldValue.NotObserved);
+    }
 }

@@ -112,7 +112,9 @@ public static class SourceParser
         foreach (var group in nodes.Where(n => n.Id is not null && manifest.Contains(n.Id)).GroupBy(n => n.Id!))
         {
             var candidates = group.ToList();
-            if (platform == PlatformKind.Ios && authentic is not null && !authentic.Contains(group.Key))
+            // a viewport slot (PI4.2) is named id@k after parsing: its authenticity is its base id's
+            var at = group.Key.IndexOf('@');
+            if (platform == PlatformKind.Ios && authentic is not null && !authentic.Contains(group.Key) && !(at > 0 && authentic.Contains(group.Key[..at])))
             {
                 impostors.Add(group.Key);
                 continue;

@@ -79,4 +79,28 @@ public class NavChromeTests
         var f = NavChrome.Read(PlatformKind.Android, Data("android-w21-home.xml"));
         Assert.Equal(("St. Louis, Missouri USA", "false", "Home"), (f.Title.Value, f.Back.Value, f.Tab.Value));
     }
+
+    [Fact] // iOS (run 53176349380): the navigation bar's title and BackButton, the tab bar's selected button
+    public void Ios_PushedPage_HasTitleBackAndTab()
+    {
+        var f = NavChrome.Read(PlatformKind.Ios, Data("ios-nav-level1.xml"));
+        Assert.Equal(("Level 1", "true", "Nav"), (f.Title.Value, f.Back.Value, f.Tab.Value));
+        Assert.False(f.Modal.IsObserved);
+    }
+
+    [Fact]
+    public void Ios_NoBackMutant_DiffersOnBackOnly()
+    {
+        var original = NavChrome.Read(PlatformKind.Ios, Data("ios-nav-level1.xml"));
+        var port = NavChrome.Read(PlatformKind.Ios, Data("ios-nav-level1-noback.xml"));
+        Assert.Equal((original.Title, original.Tab), (port.Title, port.Tab));
+        Assert.Equal("false", port.Back.Value);
+    }
+
+    [Fact]
+    public void Ios_ModalPush_LosesTheBars()
+    {
+        var f = NavChrome.Read(PlatformKind.Ios, Data("ios-nav-level1-modal.xml"));
+        Assert.Equal(("", "false", ""), (f.Title.Value, f.Back.Value, f.Tab.Value));
+    }
 }

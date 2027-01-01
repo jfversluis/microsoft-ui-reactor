@@ -25,7 +25,8 @@ public static class Observer
             var json = d.ExecuteScript("mobile: source", new Dictionary<string, object> { ["format"] = "json" });
             var text = json as string ?? JsonSerializer.Serialize(json);
             File.WriteAllText(Path.Combine(dir, $"{checkpoint}.source.json"), text);
-            authentic = IosIdentity.AuthenticIds(text).Keys.ToHashSet(StringComparer.Ordinal);
+            // bound keys are compared sanitized (PI4.1): a raw identifier is authentic under its sanitized name too
+            authentic = IosIdentity.AuthenticIds(text).Keys.SelectMany(id => new[] { id, manifestFile.NormalizeBound(id) }).ToHashSet(StringComparer.Ordinal);
         }
         var sourceMs = sw.ElapsedMilliseconds;
 

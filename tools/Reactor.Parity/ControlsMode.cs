@@ -9,7 +9,7 @@ namespace Microsoft.UI.Reactor.Parity;
 /// controls.json; exits 0 only when every mutant is caught.</summary>
 public static class ControlsMode
 {
-    sealed record MutantSpec(string Name, string Oracle, string? Mutant, string? Flow, string? Change, Dictionary<string, string>? Aliased, List<string>? Platforms);
+    sealed record MutantSpec(string Name, string Oracle, string? Mutant, string? Flow, string? Change, Dictionary<string, string>? Aliased, List<string>? Platforms, List<string>? Uncovered);
 
     static readonly string[] Own = ["mutants", "mutant-apps", "out", "only"];
 
@@ -46,9 +46,15 @@ public static class ControlsMode
             catch (Exception ex) { Console.Error.WriteLine($"{m.Name}: {ex.Message}"); exit = -1; }
             var reportPath = Path.Combine(dir, "report.json");
             var verdict = File.Exists(reportPath) ? ControlVerdict.Judge(ReportWriter.Read(reportPath), oracle) : new(ControlOutcome.Inconclusive, "no report");
-            allCaught &= verdict.Outcome == ControlOutcome.Caught;
-            results.Add(new { m.Name, oracle = oracle.ToString(), outcome = verdict.Outcome.ToString(), verdict.Detail, exit, m.Change });
-            Console.WriteLine($"{m.Name} ({oracle}): {verdict.Outcome} — {verdict.Detail}");
+            // §5.3: where the target field isn't observed and pixels mustn't stand in (accessibility metadata), the mutant is
+            // reported uncovered — and still run, so a platform that starts observing it makes the record stale.
+            var uncovered = m.Uncovered?.Any(p => string.Equals(p, platform.ToString(), StringComparison.OrdinalIgnoreCase)) == true;
+            var outcome = !uncovered ? verdict.Outcome.ToString()
+                : verdict.Outcome == ControlOutcome.Survived ? "Uncovered"
+                : verdict.Outcome == ControlOutcome.Caught ? "StaleUncovered" : verdict.Outcome.ToString();
+            allCaught &= outcome is "Caught" or "Uncovered";
+            results.Add(new { m.Name, oracle = oracle.ToString(), outcome, verdict.Detail, exit, m.Change });
+            Console.WriteLine($"{m.Name} ({oracle}): {outcome} — {verdict.Detail}");
         }
         File.WriteAllText(Path.Combine(outRoot, "controls.json"), JsonSerializer.Serialize(new { platform = platform.ToString(), results }, new JsonSerializerOptions { WriteIndented = true }));
         return allCaught ? 0 : 1;
