@@ -749,7 +749,7 @@ defensible and WinUI's can't change without breaking apps:
 | | WinUI | MAUI |
 |---|---|---|
 | A render error outside every boundary | an in-tree fallback in the component's place; the app keeps running | the root unmounts, then `UnhandledException` is raised (or the error rethrown), as React does |
-| When effects run | after the commit, in render order, a parent before its children (upstream #1918, sync 2, §13.8; before it, right after the component's own render) | after the commit, deepest first, as React's `useEffect` does |
+| When effects run | after the commit, in render order, a parent before its children, and the host's root render function last (upstream #1918, sync 2, §13.8; before it, right after the component's own render) | after the commit, deepest first, as React's `useEffect` does |
 | Built-in subscriptions (`UseRenderEffect`: `UseObservable`, `UseExternalStore`, `UseCollection`, …) | right after the component's render | right after the component's render (sync 2) |
 | Duplicate sibling keys | a diagnostic; the diff continues and matches them to the wrong controls | `InvalidOperationException` before anything changes |
 
@@ -782,7 +782,7 @@ MAUI already did:
   skipped)`, `NeedsFullWalkWhenSkipped` and `CountDirtyOnlyPass`; MAUI answers `false` and no-op, so its behaviour is
   unchanged (it skips every unchanged child either way).
 - **Effects after the commit** (#1918). WinUI queues a nested component's effects and runs them after the pass, in
-  render order with a parent before its children; MAUI runs them after the commit, deepest first, as before. The
+  render order with a parent before its children (the host's root render function last); MAUI runs them after the commit, deepest first, as before. The
   cross-component order therefore still differs (the table above). The core gains `UseRenderEffect` for built-in hooks
   that subscribe to an outside source or acquire during render; both renderers' kernel hosts flush those right after
   the render (`FlushRenderEffects`), MAUI's since this sync.
