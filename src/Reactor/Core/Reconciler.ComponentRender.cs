@@ -41,11 +41,13 @@ public sealed partial class Reconciler
         /// <summary>What <see cref="BeginNodeRender"/> returned for the attempt under way.</summary>
         private int _render;
 
+        // Each attempt (the hot-reload retry is a second one) is a render of its own: the effects an
+        // earlier one queued don't run any more (issue #1918). It begins before an update installs the
+        // props, as upstream's does, so a props failure also retires the earlier attempt's effects.
+        public void BeginAttempt() => _render = BeginNodeRender(Node);
+
         public ReactorElement? Render(ReactorComponent? component, IRenderFunctionElement? function, RenderContext context)
         {
-            // Each attempt (the hot-reload retry is a second one) is a render of its own: the effects
-            // an earlier one queued don't run any more (issue #1918).
-            _render = BeginNodeRender(Node);
             using (ValidationRenderScope.Begin(Reconciler.ReadContext(ValidationContexts.Current)))
             {
                 return ValidationRenderScope.ApplyProvide(component is not null
