@@ -1,0 +1,23 @@
+{
+  "profile": "69a80147cceffd94e5b70fb01d33d95bf02e9f62541b342291c11ab0d8a812a1",
+  "platform": "Windows",
+  "calibrationRun": "53206606230",
+  "hard": {
+    "maui-version": "11.0.0",
+    "structural-masks": "v1:none",
+    "device": "win25-vs2026",
+    "os-runtime": "Microsoft Windows NT 10.0.26100.0",
+    "scale": "100%",
+    "locale": "en-US",
+    "font-scale": "default",
+    "capture-size": "1024x688",
+    "theme": "system",
+    "configuration": "x64"
+  },
+  "thresholds": {
+    "tol": 0,
+    "maxPct": 0.01,
+    "maxBlob": 4,
+    "maxMean": 0.05
+  }
+}

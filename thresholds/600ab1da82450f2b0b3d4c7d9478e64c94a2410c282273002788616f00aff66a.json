@@ -1,0 +1,23 @@
+{
+  "profile": "600ab1da82450f2b0b3d4c7d9478e64c94a2410c282273002788616f00aff66a",
+  "platform": "Android",
+  "calibrationRun": "53206606230",
+  "hard": {
+    "maui-version": "11.0.0",
+    "structural-masks": "v1:none",
+    "device": "sdk_gphone64_x86_64 / emu64xa",
+    "os-runtime": "google/sdk_gphone64_x86_64/emu64xa:15/AE3A.240806.043/12960925:userdebug/dev-keys",
+    "scale": "Physical density: 420",
+    "locale": "en-US",
+    "font-scale": "1.0",
+    "capture-size": "1080x2400",
+    "theme": "light",
+    "configuration": "Release"
+  },
+  "thresholds": {
+    "tol": 0,
+    "maxPct": 0.01,
+    "maxBlob": 4,
+    "maxMean": 0.05
+  }
+}
