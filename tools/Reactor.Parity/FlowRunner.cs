@@ -35,6 +35,8 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                     case EndFocusStep e: Find(e.NeutralId).Click(); break;
                     case BackStep when p is PlatformKind.Android or PlatformKind.Ios: d.Navigate().Back(); break;
                     case BackStep when p is PlatformKind.Windows: Find("NavigationViewBackButton").Click(); break;
+                    // UIKit's navigation-bar back button has the identifier BackButton; Mac2 has no W3C back.
+                    case BackStep when p is PlatformKind.MacCatalyst: Find("BackButton").Click(); break;
                     case ExpectStep x:
                     {
                         var actual = ReadField(x.Id, x.Expectation.Field);

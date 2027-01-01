@@ -4,7 +4,11 @@ public partial class FieldsPage : ContentPage
 {
     bool _flipped;
 
-    public FieldsPage() => InitializeComponent();
+    public FieldsPage()
+    {
+        InitializeComponent();
+        ApplyMutant();
+    }
 
     void OnFlip(object? sender, EventArgs e)
     {
@@ -27,6 +31,16 @@ public partial class FieldsPage : ContentPage
     void OnNextTab(object? sender, EventArgs e)
     {
         if (Parent is TabbedPage tabs) tabs.CurrentPage = tabs.Children[1];
+    }
+
+    void OnNav(object? sender, EventArgs e)
+    {
+        if (Parent is TabbedPage tabs) tabs.CurrentPage = tabs.Children[3];
+    }
+
+    void OnExtras(object? sender, EventArgs e)
+    {
+        if (Parent is TabbedPage tabs) tabs.CurrentPage = tabs.Children[4];
     }
 
     void OnIdentity(object? sender, EventArgs e)

@@ -4,6 +4,39 @@
     "Key"
   ],
   "pages": {
+    "fx_page_extras": [
+      {
+        "id": "fx_slots",
+        "origin": "existing",
+        "type": "CollectionView",
+        "file": "XamlRoot.cs"
+      },
+      {
+        "id": "fx_slot",
+        "origin": "existing",
+        "type": "Label",
+        "file": "XamlRoot.cs",
+        "rule": "viewportSlot"
+      },
+      {
+        "id": "fx_anim",
+        "origin": "existing",
+        "type": "ActivityIndicator",
+        "file": "XamlRoot.cs"
+      },
+      {
+        "id": "fx_animate",
+        "origin": "existing",
+        "type": "Button",
+        "file": "XamlRoot.cs"
+      },
+      {
+        "id": "fx_page_extras",
+        "origin": "existing",
+        "type": "ContentPage",
+        "file": "XamlRoot.cs"
+      }
+    ],
     "fx_page_fields": [
       {
         "id": "fx_page_fields",
@@ -21,6 +54,18 @@
         "id": "fx_status",
         "origin": "existing",
         "type": "Label",
+        "file": "FieldsPage.xaml"
+      },
+      {
+        "id": "fx_go_nav",
+        "origin": "existing",
+        "type": "Button",
+        "file": "FieldsPage.xaml"
+      },
+      {
+        "id": "fx_go_extras",
+        "origin": "existing",
+        "type": "Button",
         "file": "FieldsPage.xaml"
       },
       {
@@ -141,6 +186,74 @@
         "id": "fx_page_list",
         "origin": "existing",
         "type": "ContentPage",
+        "file": "XamlRoot.cs"
+      }
+    ],
+    "fx_page_modal": [
+      {
+        "id": "fx_page_modal",
+        "origin": "existing",
+        "type": "ContentPage",
+        "file": "XamlRoot.cs"
+      },
+      {
+        "id": "fx_modal_close",
+        "origin": "existing",
+        "type": "Button",
+        "file": "XamlRoot.cs"
+      }
+    ],
+    "fx_page_nav": [
+      {
+        "id": "fx_page_nav",
+        "origin": "existing",
+        "type": "ContentPage",
+        "file": "XamlRoot.cs"
+      },
+      {
+        "id": "fx_push",
+        "origin": "existing",
+        "type": "Button",
+        "file": "XamlRoot.cs"
+      },
+      {
+        "id": "fx_modal",
+        "origin": "existing",
+        "type": "Button",
+        "file": "XamlRoot.cs"
+      }
+    ],
+    "fx_page_nav1": [
+      {
+        "id": "fx_page_nav1",
+        "origin": "existing",
+        "type": "ContentPage",
+        "file": "XamlRoot.cs"
+      },
+      {
+        "id": "fx_push2",
+        "origin": "existing",
+        "type": "Button",
+        "file": "XamlRoot.cs"
+      }
+    ],
+    "fx_page_nav2": [
+      {
+        "id": "fx_page_nav2",
+        "origin": "existing",
+        "type": "ContentPage",
+        "file": "XamlRoot.cs"
+      },
+      {
+        "id": "fx_nav_back",
+        "origin": "existing",
+        "type": "Button",
+        "file": "XamlRoot.cs"
+      },
+      {
+        "id": "fx_nav2_label",
+        "origin": "existing",
+        "type": "Label",
         "file": "XamlRoot.cs"
       }
     ],

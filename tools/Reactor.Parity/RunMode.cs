@@ -22,6 +22,8 @@ public static class RunMode
         var portApp = a.Get("port", originalApp);
         var originalEnv = a.Optional("original-variant") is { } ov ? new Dictionary<string, string> { ["PARITY_VARIANT"] = ov } : [];
         var portEnv = a.Optional("port-variant") is { } pv ? new Dictionary<string, string> { ["PARITY_VARIANT"] = pv } : [];
+        // ParityFixture's negative controls are selected at launch (rev 2.7): the port is the original with one mutant.
+        if (a.Optional("port-mutant") is { } pm) portEnv = new Dictionary<string, string>(portEnv) { ["PARITY_MUTANT"] = pm };
         var manifest = LoadManifest(a.Get("manifest"));
         var matrix = a.Optional("observability") is { } o ? ObservabilityMatrix.Load(File.ReadAllText(o)) : ObservabilityMatrix.Empty;
         // Thresholds come only from calibration (§4); `--pixels measure` records the tol-0 numbers without judging them.
@@ -44,7 +46,7 @@ public static class RunMode
         var coverage = new List<CoverageEntry>();
         var notes = new List<string>();
         var failed = false;
-        foreach (var (name, build) in flows.Where(f => only is null || f.Name == only))
+        foreach (var (name, build) in FlowDiscovery.Select(flows, only))
         {
             var steps = build(new FlowBuilder(idiom));
             FlowRunner.Result Side(string side, string app, IReadOnlyDictionary<string, string> env)
@@ -76,7 +78,7 @@ public static class RunMode
             {
                 var pc = port.Captures.FirstOrDefault(c => c.Observation.Checkpoint == oc.Observation.Checkpoint);
                 if (pc is null) { notes.Add($"{name}/{oc.Observation.Checkpoint}: not reached on the port"); failed = true; continue; }
-                var cmp = ObservationComparer.Compare(oc.Observation, pc.Observation, manifest.Elements, enabled);
+                var cmp = ObservationComparer.Compare(oc.Observation, pc.Observation, manifest.Comparable(oc.Observation, pc.Observation), enabled);
                 // PI3a: known missing ids are reported, not failed; an entry the port now satisfies is stale and fails.
                 var km = KnownMissing.Apply(cmp.Differences, platform.ToString(), known, pc.Observation.Elements.Keys.ToList());
                 foreach (var k in km.Used) coverage.Add(new(platform.ToString(), k.Id, CoverageKind.ApprovedRecord, $"known missing id: {k.Reason}; pending {k.Pending}"));

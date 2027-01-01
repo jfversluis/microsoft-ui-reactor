@@ -54,7 +54,7 @@ jobs:
     name: ParityFixture run (Windows; PC5 and the Reactor variants)
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[run:windows]')
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       FIXTURE: parity/fixture/ParityFixture/ParityFixture.csproj
     steps:
@@ -91,6 +91,8 @@ jobs:
             dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll run --platform windows --original $exe --original-variant xaml --port-variant $port --flows $flows --manifest parity/fixture/manifest.json --observability parity/observability.json @known --pixels measure --out out/run-xaml-vs-$port
             "xaml vs ${port}: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
           }
+          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll controls --platform windows --original $exe --original-variant xaml --port-variant xaml --flows $flows --manifest parity/fixture/manifest.json --observability parity/observability.json --mutants parity/fixture/mutants.json --default-thresholds parity/thresholds/floors.json --out out/controls
+          "controls: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
           if ('${{ contains(github.event.head_commit.message, '[calibrate]') }}' -eq 'true') {
             dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll calibrate --platform windows --original $exe --original-variant xaml --flows $flows --manifest parity/fixture/manifest.json --observability parity/observability.json --n 10 --out out/calibrate
             "calibrate: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
@@ -105,7 +107,7 @@ jobs:
     name: ParityFixture run (Android emulator; PC5 and the Reactor variants)
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[run:android]')
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 130
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -130,7 +132,7 @@ jobs:
           APPIUM_HOME=$RUNNER_TEMP/appium/home npx appium driver install uiautomator2@10.5.0
       - name: Emulator runs
         # the runs take ~3 min after boot; the runner's own shutdown can hang (a known hazard), so the step is capped
-        timeout-minutes: 20
+        timeout-minutes: 100
         continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -222,7 +224,7 @@ jobs:
       - name: Build ParityFixture (Debug), Calculator (Release, the fork's MAUI), the flows and the harness
         run: |
           set -e
-          sudo xcode-select -s /Applications/Xcode_27.2.0.app
+          parity/ci/select-xcode.sh
           f=parity/fixture/ParityFixture/ParityFixture.csproj
           c=$RUNNER_TEMP/orig/maui-samples/11.0/Apps/Calculator/src/Calculator/Calculator.csproj
           s=$(date +%s); dotnet build $f -f net11.0-ios -c Debug -p:RuntimeIdentifier=iossimulator-arm64 -nologo -v:q; echo "fixture ios $(( $(date +%s)-s ))s"
@@ -299,12 +301,13 @@ jobs:
           "PC1: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
           dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll calibrate @common --original $exe --n 10 --out out/calibrate
           "calibrate: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
-          foreach ($m in (Get-Content parity/apps/calculator/mutants/mutants.json | ConvertFrom-Json)) {
-            $mexe = (Get-ChildItem "$env:RUNNER_TEMP/mutants/$($m.name)/src" -Recurse -Filter Calculator.exe | Where-Object FullName -like '*bin*Release*' | Select-Object -First 1).FullName
-            dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll run @common --original $exe --port $mexe --app-name calculator --oracles $m.oracle --out "out/controls/$($m.name)"
-            $verdict = if ($LASTEXITCODE -ne 0) { 'caught' } else { 'SURVIVED' }
-            "$($m.name) ($($m.oracle)): exit $LASTEXITCODE -> $verdict" | Tee-Object -Append out/summary.txt
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/mutant-apps" | Out-Null
+          foreach ($d in Get-ChildItem "$env:RUNNER_TEMP/mutants" -Directory) {
+            $mexe = (Get-ChildItem "$($d.FullName)/src" -Recurse -Filter Calculator.exe | Where-Object FullName -like '*bin*Release*' | Select-Object -First 1).FullName
+            Set-Content -Path "$env:RUNNER_TEMP/mutant-apps/$($d.Name).path" -Value $mexe
           }
+          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll controls @common --original $exe --app-name calculator --mutants parity/apps/calculator/mutants/mutants.json --mutant-apps "$env:RUNNER_TEMP/mutant-apps" --default-thresholds parity/thresholds/floors.json --out out/controls
+          "controls: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -1,0 +1,17 @@
+[
+  { "name": "NC-checked-switch", "mutant": "nc-checked-switch", "oracle": "state", "flow": "fields", "change": "the switch starts ON" },
+  { "name": "NC-checked-checkbox", "mutant": "nc-checked-checkbox", "oracle": "state", "flow": "fields", "change": "the check box starts checked" },
+  { "name": "NC-selected-radio", "mutant": "nc-selected-radio", "oracle": "state", "flow": "fields", "change": "radio B checked at launch" },
+  { "name": "NC-range-slider", "mutant": "nc-range-slider", "oracle": "range", "flow": "fields", "change": "the slider starts at 0.4" },
+  { "name": "NC-range-stepper", "mutant": "nc-range-stepper", "oracle": "pixels", "flow": "fields", "change": "the stepper starts at 2 (its value is observed on no platform, rev 2.5)" },
+  { "name": "NC-role", "mutant": "nc-role", "oracle": "role", "flow": "fields", "change": "fx_button a Label with the same id and text" },
+  { "name": "NC-role-alias", "mutant": "nc-role-alias", "oracle": "role", "flow": "fields", "change": "fx_switch a CheckBox (pixels only where aliased: iOS, Mac Catalyst)", "aliased": { "ios": "pixels", "macCatalyst": "pixels" } },
+  { "name": "NC-a11y-label", "mutant": "nc-a11y-label", "oracle": "accessibility", "flow": "fields", "change": "fx_button's description changed" },
+  { "name": "NC-a11y-hint", "mutant": "nc-a11y-hint", "oracle": "accessibility", "flow": "fields", "change": "fx_entry's hint changed (uncovered where F12 isn't observed)" },
+  { "name": "NC-a11y-heading", "mutant": "nc-a11y-heading", "oracle": "accessibility", "flow": "fields", "change": "fx_heading's heading level removed (uncovered where F13 isn't observed)" },
+  { "name": "NC-input-style", "mutant": "nc-input-style", "oracle": "pixels", "flow": "fields", "change": "fx_entry's background tinted" },
+  { "name": "NC-item-reorder", "mutant": "nc-item-reorder", "oracle": "text", "flow": "extras", "change": "the unkeyed list's rows reversed" },
+  { "name": "NC-nav-back", "mutant": "nc-nav-back", "oracle": "navigation", "flow": "nav", "change": "level 1 has no back button" },
+  { "name": "NC-nav-pop", "mutant": "nc-nav-pop", "oracle": "navigation", "flow": "nav", "change": "level 2's back goes to the root" },
+  { "name": "NC-nav-modal", "mutant": "nc-nav-modal", "oracle": "navigation", "flow": "nav", "change": "level 1 pushed modally" }
+]

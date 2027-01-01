@@ -229,3 +229,29 @@ public class PageIdTests
         Assert.Contains(missing.Differences, d => d.Oracle == Oracle.Navigation && d.Field == "pages");
     }
 }
+
+// Spec 909 PI4: bound-key items and viewport slots as the oracles see them.
+public class TemplateIdTests
+{
+    static readonly ManifestFile M = ManifestFile.Parse("""
+        {"pages":{"p":[{"id":"p","type":"ContentPage"},{"id":"fx_list","type":"CollectionView"},
+          {"id":"fx_{0}","type":"view","rule":"boundKey"},{"id":"fx_slot","type":"Label","rule":"viewportSlot"}]}}
+        """);
+
+    [Fact] // mutants: slots in document order instead of position; hidden slots named; a manifest id read as an item
+    public void SlotsAreNamedByPositionAmongTheVisible()
+    {
+        const string xml = "<hierarchy>"
+            + "<android.widget.TextView resource-id=\"com.x:id/fx_slot\" text=\"B\" bounds=\"[0,300][10,340]\" displayed=\"true\"/>"
+            + "<android.widget.TextView resource-id=\"com.x:id/fx_slot\" text=\"A\" bounds=\"[0,100][10,140]\" displayed=\"true\"/>"
+            + "<android.widget.TextView resource-id=\"com.x:id/fx_slot\" text=\"Z\" bounds=\"[0,900][10,940]\" displayed=\"false\"/>"
+            + "<android.widget.TextView resource-id=\"com.x:id/fx_item_03\" text=\"Item 03\" bounds=\"[0,0][1,1]\"/>"
+            + "</hierarchy>";
+        var named = M.NameSlots(PlatformKind.Android, SourceParser.Parse(PlatformKind.Android, xml, "com.x"));
+        Assert.Equal(["fx_slot@0", "fx_slot@1"], named.Where(n => n.Id?.StartsWith("fx_slot") == true).OrderBy(n => n.Id).Select(n => n.Id));
+        Assert.Equal("A", named.Single(n => n.Id == "fx_slot@0").Attributes["text"]);
+        Assert.True(M.IsBoundItem("fx_item_03"));
+        Assert.False(M.IsBoundItem("fx_list"));
+        Assert.Contains("fx_item_03", M.RecordIds(named));
+    }
+}

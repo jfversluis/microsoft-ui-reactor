@@ -34,3 +34,30 @@ public static class Variant
         _ => null,
     };
 }
+
+/// <summary>The fixture's negative controls (spec 909 §5.3, rev 2.7): a mutant is selected at launch, like the variant, and
+/// applied to the XAML variant only, so the one installed app serves every mutant without a build per mutant. The
+/// PARITY_MUTANT environment variable (iOS, Mac Catalyst), `--mutant &lt;name&gt;` (Windows) or a `mutant` intent extra
+/// (Android). Unset, nothing changes.</summary>
+public static class Mutant
+{
+    static string? _override;
+
+    public static void Set(string? name) { if (!string.IsNullOrWhiteSpace(name)) _override = name.Trim().ToLowerInvariant(); }
+
+    public static string? Current
+    {
+        get
+        {
+            if (_override is { } o) return o;
+            if (Environment.GetEnvironmentVariable("PARITY_MUTANT") is { Length: > 0 } e) return e.Trim().ToLowerInvariant();
+            var args = Environment.GetCommandLineArgs();
+            for (int i = 0; i + 1 < args.Length; i++)
+                if (args[i] == "--mutant") return args[i + 1].Trim().ToLowerInvariant();
+            return null;
+        }
+    }
+
+    public static bool Is(string name) => Current == name;
+}
+

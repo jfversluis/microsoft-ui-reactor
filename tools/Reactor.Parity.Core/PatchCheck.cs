@@ -204,7 +204,9 @@ public static partial class PatchCheck
                 var k = existing.FindIndex(x => x.Id == id && x.ElementType == type);
                 if (k >= 0) { o = IdOrigin.Existing; existing.RemoveAt(k); }
             }
-            list.Add(new(PageFor(at), id, o, type, file));
+            // PI4.2: a literal id set inside a DataTemplate's factory is a template id, named per viewport slot.
+            var inTemplate = at.Ancestors().OfType<ObjectCreationExpressionSyntax>().Any(c => c.Type.ToString() == "DataTemplate");
+            list.Add(new(PageFor(at), id, o, type, file, inTemplate ? ItemRule.ViewportSlot : ItemRule.None));
         }
         // PI4.1's C# form: view.SetBinding(<…>.AutomationIdProperty, new Binding(<key>, stringFormat: "<prefix>_{0}")),
         // the key a string literal or nameof(…).

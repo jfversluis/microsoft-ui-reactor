@@ -15,6 +15,11 @@ for port in xaml direct controls; do
     --observability parity/observability.json $([ $port = xaml ] || echo --known-missing parity/fixture/known-missing.json) --pixels measure --out out/run-xaml-vs-$port
   echo "xaml vs $port: exit $?" | tee -a out/summary.txt
 done
+# §5.3: ParityFixture's negative controls, selected at launch (rev 2.7), each against the XAML variant.
+dotnet "$GITHUB_WORKSPACE/tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll" controls --platform android --original "$apk" \
+  --original-variant xaml --port-variant xaml --udid emulator-5554 --flows "$flows" --manifest parity/fixture/manifest.json \
+  --observability parity/observability.json --mutants parity/fixture/mutants.json --default-thresholds parity/thresholds/floors.json --out out/controls < /dev/null
+echo "controls: exit $?" | tee -a out/summary.txt
 # V-2 on the button role's text (the fixture's fx_target text now flips): three launches, analysed in place.
 dotnet "$GITHUB_WORKSPACE/tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll" premises --platform android --server http://127.0.0.1:4723 --app "$apk" --udid emulator-5554 --repeat 3 --reads minimal --variants xaml --out out/premises
 dotnet "$GITHUB_WORKSPACE/tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll" premises-analyze --platform android --in out/premises || true

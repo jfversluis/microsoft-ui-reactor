@@ -29,13 +29,14 @@ public static class Observer
         }
         var sourceMs = sw.ElapsedMilliseconds;
 
-        var nodes = SourceParser.Parse(p, xml, appPackage);
-        var manifestIds = manifestFile.Elements;
+        var nodes = manifestFile.NameSlots(p, SourceParser.Parse(p, xml, appPackage));
+        var manifestIds = manifestFile.RecordIds(nodes);
         var manifest = manifestIds.ToHashSet(StringComparer.Ordinal);
         var supplementary = new Dictionary<string, IReadOnlyDictionary<Field, string?>>(StringComparer.Ordinal);
         sw.Restart();
         foreach (var n in nodes.Where(n => n.Id is not null && manifest.Contains(n.Id)))
         {
+            if (manifestFile.IsSlot(n.Id!)) continue; // a slot has no id of its own to read by
             var reads = matrix.Reads(p, n.NativeRole).ToList();
             if (reads.Count == 0 || supplementary.ContainsKey(n.Id!)) continue;
             var values = new Dictionary<Field, string?>();

@@ -53,3 +53,25 @@ public class ReportTests
         Assert.Equal(1, red);
     }
 }
+
+public class ControlVerdictTests
+{
+    static Report R(IReadOnlyList<CheckpointReport> cps, string notes = "") => new(
+        new("c", null, DateTimeOffset.UnixEpoch, "p", null, new Dictionary<string, string>(), new Dictionary<string, string> { ["notes"] = notes }),
+        [], [], cps, [], []);
+
+    static CheckpointReport Cp(Oracle o, bool passed, PixelEvidence? px = null) =>
+        new("fixture", "ios", "fields", "initial", [new(o, passed, passed ? [] : [new(o, "fx_switch", "Checked", "0", "1", "value")])], px);
+
+    [Fact] // mutants: any non-zero exit counted as caught; a failure on another oracle counted; pixels ignored
+    public void OnlyTheTargetOracleCatches()
+    {
+        Assert.Equal(ControlOutcome.Caught, ControlVerdict.Judge(R([Cp(Oracle.State, false)]), Oracle.State).Outcome);
+        Assert.Equal(ControlOutcome.Survived, ControlVerdict.Judge(R([Cp(Oracle.State, true)]), Oracle.State).Outcome);
+        Assert.Equal(ControlOutcome.Survived, ControlVerdict.Judge(R([Cp(Oracle.Text, false)]), Oracle.State).Outcome);
+        Assert.Equal(ControlOutcome.Inconclusive, ControlVerdict.Judge(R([Cp(Oracle.State, true)], "nav: port: NoSuchElementException"), Oracle.State).Outcome);
+        Assert.Equal(ControlOutcome.Inconclusive, ControlVerdict.Judge(R([]), Oracle.State).Outcome);
+        var px = new PixelEvidence("o", "p", "d", new(false, 50, 100, 50, 1, 80), new(0, 0.01, 4, 0.05), new(false, true, true, true, false));
+        Assert.Equal(ControlOutcome.Caught, ControlVerdict.Judge(R([Cp(Oracle.Text, true, px)]), Oracle.Pixels).Outcome);
+    }
+}

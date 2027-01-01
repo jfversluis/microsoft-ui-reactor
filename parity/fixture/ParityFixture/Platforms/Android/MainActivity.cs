@@ -11,6 +11,7 @@ public class MainActivity : MauiAppCompatActivity
     {
         // The variant comes as an intent extra on Android (Appium: optionalIntentArguments "--es variant direct").
         Variant.Set(Intent?.GetStringExtra("variant"));
+        Mutant.Set(Intent?.GetStringExtra("mutant"));
         base.OnCreate(savedInstanceState);
     }
 }

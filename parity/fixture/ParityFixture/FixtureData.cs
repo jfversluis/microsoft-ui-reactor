@@ -20,6 +20,14 @@ public static class FixtureData
     /// <summary>An item's bound-key id (spec 909 PI4.1), as the XAML variant's binding formats it.</summary>
     public static string ItemId(Item i) => "fx_" + i.Key;
 
+    /// <summary>The unkeyed list's rows (viewport slots, PI4.2): every row's id is the literal template id fx_slot.</summary>
+    public static IReadOnlyList<string> Slots(bool reversed)
+    {
+        var rows = Enumerable.Range(1, 6).Select(i => $"Slot {i}").ToList();
+        if (reversed) rows.Reverse();
+        return rows;
+    }
+
     public static readonly IReadOnlyList<Item> Items =
         Enumerable.Range(0, 40).Select(i => new Item($"item_{i:00}", $"Item {i:00}")).ToList();
 }

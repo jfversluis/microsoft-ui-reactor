@@ -1,0 +1,33 @@
+namespace ParityFixture;
+
+// The fixture's negative controls live in their own file, which patch-check excludes: their replacement views carry
+// manifest ids (fx_button, fx_switch) that are mutants' doing, not the fixture's declarations.
+public partial class FieldsPage
+{
+    /// <summary>The fixture's field-level negative controls (spec 909 §5.3), one change each.</summary>
+    void ApplyMutant()
+    {
+        switch (Mutant.Current)
+        {
+            case "nc-checked-switch": Sw.IsToggled = true; break;
+            case "nc-checked-checkbox": Ck.IsChecked = true; break;
+            case "nc-selected-radio": Rb.IsChecked = true; break;
+            case "nc-range-slider": Sl.Value = 0.4; break;
+            case "nc-range-stepper": St.Value = 2; break;
+            case "nc-a11y-label": SemanticProperties.SetDescription(Bt, "Changed action"); break;
+            case "nc-a11y-hint": SemanticProperties.SetHint(En, "Changed hint"); break;
+            case "nc-a11y-heading": SemanticProperties.SetHeadingLevel(Heading, SemanticHeadingLevel.None); break;
+            case "nc-input-style": En.BackgroundColor = Color.FromRgb(0xDF, 0xFF, 0xFF); break; // a faint tint, under most tolerances per pixel
+            case "nc-role": Replace(Bt, new Label { Text = "Action", AutomationId = "fx_button" }); break;
+            case "nc-role-alias": Replace(Sw, new CheckBox { IsChecked = false, AutomationId = "fx_switch" }); break;
+        }
+    }
+
+    static void Replace(View old, View replacement)
+    {
+        var layout = (Layout)old.Parent;
+        var i = layout.Children.IndexOf(old);
+        layout.Children.RemoveAt(i);
+        layout.Children.Insert(i, replacement);
+    }
+}

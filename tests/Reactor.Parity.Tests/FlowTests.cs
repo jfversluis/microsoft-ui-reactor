@@ -67,9 +67,12 @@ public class FlowTests
     [Fact] // PF1: [Flow] methods taking a FlowBuilder are found and built; others are not
     public void FlowsAreDiscoveredByAttribute()
     {
-        var flows = FlowDiscovery.Discover(typeof(SampleFlows).Assembly).Where(f => f.Name.StartsWith("sample-")).ToList();
+        var flows = FlowDiscovery.Discover(typeof(SampleFlows).Assembly).Where(f => f.Name.StartsWith("sample-") && !f.Diagnostic).ToList();
         Assert.Equal(["sample-a"], flows.Select(f => f.Name));
         Assert.Equal(2, flows[0].Build(new FlowBuilder(Idiom.Phone)).Count);
+        var all = FlowDiscovery.Discover(typeof(SampleFlows).Assembly).Where(f => f.Name.StartsWith("sample-")).ToList();
+        Assert.Equal(["sample-a"], FlowDiscovery.Select(all, null).Select(f => f.Name)); // the diagnostic one only when named
+        Assert.Equal(["sample-diag"], FlowDiscovery.Select(all, "sample-diag").Select(f => f.Name));
     }
 }
 
@@ -79,6 +82,9 @@ public static class SampleFlows
     public static void A(FlowBuilder f) => f.Launch().Checkpoint("x");
 
     public static void NotAFlow(FlowBuilder f) => f.Launch();
+
+    [Flow("sample-diag", Diagnostic = true)]
+    public static void Diag(FlowBuilder f) => f.Launch().Checkpoint("y");
 
     [Flow("sample-wrong-signature")]
     public static void Wrong(string s) { }

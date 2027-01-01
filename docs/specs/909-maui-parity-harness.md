@@ -5,7 +5,7 @@ iOS, Android, Mac Catalyst and Windows. Phase 5 builds the machine that produces
 drives the original and the port with **one script**, compares what each shows (text, control states, navigation,
 semantics, pixels) and writes a report a reviewer can read. It stacks on 4g-3's head (`d00b3b5f5`).
 
-**Status: revision 2.6 (approved at 2.3; 2.4 is a docs update from PR #39's review, §0.6; 2.5 records the orchestrator's decisions on 5-1's first premise results, §0.7; 2.6 records the page-id rule, §0.8). 5-1 (the harness skeleton and the premises) is in progress.** Revision 0 (`407cbbeef`) was reviewed in
+**Status: revision 2.6 (approved at 2.3; 2.4 is a docs update from PR #39's review, §0.6; 2.5 records the orchestrator's decisions on 5-1's first premise results, §0.7; 2.6 records the page-id rule, §0.8; 2.7 records 5-1 implementation choices, §0.9). 5-1 (the harness skeleton and the premises) is in progress.** Revision 0 (`407cbbeef`) was reviewed in
 round 1 (R1–R18, m1–m11; §0.1); revision 1 (`fbb984aab`) in round 2, where both families confirmed R4–R7, R9, R10,
 R12, R13 and R18 resolved and asked for a small revision 2 (T1–T13 and minors; §0.2). §2 is the characterization
 (step 1 of the gate); §2.7 is the field × platform × role observability matrix, read from the probe's recorded page
@@ -164,6 +164,16 @@ minors; the orchestrator's decisions are applied as follows.
 | # | Finding (5-1) | Decision | Where |
 |---|---|---|---|
 | 1 | On iOS and Mac Catalyst MAUI gives a page's AutomationId to its tab-bar item too, so every page id was an *ambiguous id* as an element (apple-runs, run 49194431096) | Page-type ids are **navigation subjects** (PI1a): not compared field by field; their presence is the navigation oracle's `pages` field, so a missing page id still fails (NC-missing-page-id); the headless tests cover the split on a recorded iOS source | PI1a, PO4, §5.3, §5.4 |
+
+### 0.9 Revision 2.7 (5-1 implementation choices; no rule weakened)
+
+| # | Choice | Why | Where |
+|---|---|---|---|
+| 1 | ParityFixture's negative controls are **selected at launch** (`PARITY_MUTANT`, `--mutant`, a `mutant` intent extra), applied to its XAML variant only, instead of one Release build per mutant | the fixture is its own original, so a launch switch gives the same observable difference with one build per platform instead of fifteen (V-13's `build-apple` budget); the switch lives in the fixture, never in the harness, so PC-pa6's "no production bypass" is untouched. Calculator and WeatherTwentyOne mutants stay patches built as the port | §5.3 |
+| 2 | A negative control is **caught only when its target oracle fails** at some checkpoint; a non-zero exit for any other reason (a flow error, a checkpoint the port never reached, a session that didn't start) is *inconclusive* | a crash is not an oracle (headless test `OnlyTheTargetOracleCatches`) | §5.3, §9 item 4 |
+| 3 | Flows carry a **diagnostic** flag: the fixture's `settle-control` (PC-st), its looping animation started by a button so the normal flows settle; diagnostic flows never enter calibration and run only when named | §4.1's corpus rule made mechanical | §4.1, §5.2 |
+| 4 | ParityFixture grew a **Nav** tab (a `NavigationPage`/`NavigationStack` with two levels and a modal; NC-nav-back, NC-nav-pop, NC-nav-modal) and an **Extras** tab (an unkeyed list named by viewport slots, PI4.2, for NC-item-reorder) | V-10 and the slot rule need something to observe | §5.1 |
+| 5 | The harness reinstalls each app per session (`enforceAppInstall`, PA4) | the original and a Calculator mutant share an id and version, so the drivers skipped the install and the "port" was the original (Android's NC-text "survived" twice that way) | PA4 |
 
 ## 1. The phase
 

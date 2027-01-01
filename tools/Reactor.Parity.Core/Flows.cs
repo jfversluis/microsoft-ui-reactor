@@ -7,6 +7,10 @@ namespace Microsoft.UI.Reactor.Parity;
 public sealed class FlowAttribute(string name) : Attribute
 {
     public string Name { get; } = name;
+
+    /// <summary>A control's diagnostic flow (§4.1: the looping animation, the sole-fallback page, injected windows): never
+    /// in the calibration corpus, and run only when named.</summary>
+    public bool Diagnostic { get; init; }
 }
 
 public enum Idiom { Phone, Tablet, Desktop }
@@ -133,10 +137,19 @@ public static class Settle
 public static class FlowDiscovery
 {
     /// <summary>The flows of a compiled flow assembly (PF1): public static methods taking a FlowBuilder, marked [Flow].</summary>
-    public static IReadOnlyList<(string Name, Func<FlowBuilder, IReadOnlyList<Step>> Build)> Discover(Assembly assembly) =>
+    public static IReadOnlyList<DiscoveredFlow> Discover(Assembly assembly) =>
         assembly.GetTypes().SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.Static))
             .Select(m => (Method: m, Attr: m.GetCustomAttribute<FlowAttribute>()))
             .Where(x => x.Attr is not null && x.Method.GetParameters() is [{ ParameterType: var pt }] && pt == typeof(FlowBuilder))
-            .Select(x => (x.Attr!.Name, (Func<FlowBuilder, IReadOnlyList<Step>>)(f => { x.Method.Invoke(null, [f]); return f.Build(); })))
+            .Select(x => new DiscoveredFlow(x.Attr!.Name, x.Attr.Diagnostic, f => { x.Method.Invoke(null, [f]); return f.Build(); }))
             .OrderBy(x => x.Name, StringComparer.Ordinal).ToList();
+
+    /// <summary>The flows a mode runs: the named one (diagnostic or not), else every non-diagnostic flow.</summary>
+    public static IEnumerable<DiscoveredFlow> Select(IEnumerable<DiscoveredFlow> flows, string? only) =>
+        only is null ? flows.Where(f => !f.Diagnostic) : flows.Where(f => f.Name == only);
+}
+
+public sealed record DiscoveredFlow(string Name, bool Diagnostic, Func<FlowBuilder, IReadOnlyList<Step>> Build)
+{
+    public void Deconstruct(out string name, out Func<FlowBuilder, IReadOnlyList<Step>> build) { name = Name; build = Build; }
 }

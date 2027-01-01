@@ -12,7 +12,7 @@ export APPIUM_HOME=$RUNNER_TEMP/appium/home
 (cd "$RUNNER_TEMP/appium" && npx appium --address 127.0.0.1 --port 4723 --keep-alive-timeout 1800 --log "$GITHUB_WORKSPACE/out/appium.log" --log-timestamp &)
 for i in $(seq 1 90); do curl -sf http://127.0.0.1:4723/status >/dev/null && break; sleep 2; done
 
-udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r in sorted(d) if "iOS-27-2" in r for x in d[r] if x["name"]=="iPhone 18 Pro"))')
+udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r in sorted(d, reverse=True) if "iOS-27" in r for x in d[r] if x["name"]=="iPhone 18 Pro"))')
 xcrun simctl boot $udid || true; xcrun simctl bootstatus $udid -b
 ios="--platform ios --udid $udid --wdaport 8120"
 fxapp=$(ls -d $FX/net11.0-ios/iossimulator-arm64/*.app | head -1)

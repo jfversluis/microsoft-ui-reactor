@@ -24,4 +24,49 @@ public static class FixtureFlows
         .Tap("fx_go_identity")
         .WaitFor("fx_genuine")
         .Checkpoint("identity");
+
+    // V-10: a pushed stack, a two-level back (the page's own button, then the platform's back) and a modal.
+    [Flow("nav")]
+    public static void Nav(FlowBuilder f) => f
+        .Launch()
+        .WaitFor("fx_go_nav")
+        .Tap("fx_go_nav")
+        .WaitFor("fx_push")
+        .Checkpoint("root")
+        .Tap("fx_push")
+        .WaitFor("fx_push2")
+        .Checkpoint("level1")
+        .Tap("fx_push2")
+        .WaitFor("fx_nav_back")
+        .Expect("fx_nav2_label", Text("Deep"))
+        .Checkpoint("level2")
+        .Tap("fx_nav_back")
+        .Checkpoint("back-to-level1") // no WaitFor: NC-nav-pop lands elsewhere, and the navigation oracle must say so
+        .Back()
+        .Checkpoint("back-to-root")
+        .Tap("fx_modal")
+        .WaitFor("fx_modal_close")
+        .Checkpoint("modal")
+        .Tap("fx_modal_close")
+        .WaitFor("fx_push")
+        .Checkpoint("modal-closed");
+
+    // Viewport slots (PI4.2): the unkeyed list's rows by position (NC-item-reorder).
+    [Flow("extras")]
+    public static void Extras(FlowBuilder f) => f
+        .Launch()
+        .WaitFor("fx_go_extras")
+        .Tap("fx_go_extras")
+        .WaitFor("fx_slots")
+        .Checkpoint("slots");
+
+    // PC-st: the looping animation must read unsettled (diagnostic: never calibrated, run only by name).
+    [Flow("settle-control", Diagnostic = true)]
+    public static void SettleControl(FlowBuilder f) => f
+        .Launch()
+        .WaitFor("fx_go_extras")
+        .Tap("fx_go_extras")
+        .WaitFor("fx_animate")
+        .Tap("fx_animate")
+        .Checkpoint("animating");
 }

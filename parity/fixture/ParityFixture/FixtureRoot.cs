@@ -17,6 +17,9 @@ public sealed class FixtureRoot : Component
         var (radioB, setRadioB) = UseState(false);
         var (slider, setSlider) = UseState(0.3);
         var (stepper, setStepper) = UseState(1.0);
+        var (depth, setDepth) = UseState(0);
+        var (modal, setModal) = UseState(false);
+        var (animating, setAnimating) = UseState(false);
 
         void Flip()
         {
@@ -28,6 +31,9 @@ public sealed class FixtureRoot : Component
         var fields = Page("Fields", ScrollView(VStack(6,
             Label("Fields").Bold().HeadingLevel(FixtureData.Heading(f)).AutomationId("fx_heading"),
             Label(FixtureData.Status(f)).AutomationId("fx_status"),
+            HStack(6,
+                Button("Nav", () => setTab(3)).AutomationId("fx_go_nav"),
+                Button("Extras", () => setTab(4)).AutomationId("fx_go_extras")),
             Switch(on, setOn).AutomationId("fx_switch"),
             CheckBox(check, setCheck).AutomationId("fx_check"),
             RadioButton("A", !radioB, c => { if (c) setRadioB(false); }, "fx_group").AutomationId("fx_radio_a"),
@@ -54,6 +60,30 @@ public sealed class FixtureRoot : Component
             Label("fx_genuine"),
             Label("fx_sole")).Padding(12)) with { AutomationId = "fx_page_identity" };
 
-        return Tabs(tab, setTab, fields, list, identity);
+        // V-10's stack: two levels and a modal, like the XAML variant's NavigationPage.
+        var navPages = new List<Element?>
+        {
+            Page("Nav", VStack(8,
+                Button("Push", () => setDepth(1)).AutomationId("fx_push"),
+                Button("Modal", () => setModal(true)).AutomationId("fx_modal")).Padding(12)) with { AutomationId = "fx_page_nav" },
+        };
+        if (depth >= 1)
+            navPages.Add(Page("Level 1", VStack(8, Button("Deeper", () => setDepth(2)).AutomationId("fx_push2")).Padding(12)) with { AutomationId = "fx_page_nav1" });
+        if (depth >= 2)
+            navPages.Add(Page("Level 2", VStack(8,
+                Label("Deep").AutomationId("fx_nav2_label"),
+                Button("Back", () => setDepth(1)).AutomationId("fx_nav_back")).Padding(12)) with { AutomationId = "fx_page_nav2" });
+        Element?[] modals = modal
+            ? [Page("Modal", VStack(8, Label("A modal page"), Button("Close", () => setModal(false)).AutomationId("fx_modal_close")).Padding(12)) with { AutomationId = "fx_page_modal" }]
+            : [];
+        var nav = NavigationStack(navPages, popped => setDepth(popped - 1)) with { Title = "Nav", Modals = modals, OnModalDismissed = n => setModal(n > 0) };
+
+        var extras = Page("Extras", VStack(8,
+            Button("Animate", () => setAnimating(true)).AutomationId("fx_animate"),
+            ActivityIndicator(animating).AutomationId("fx_anim"),
+            CollectionView(FixtureData.Slots(reversed: false), s => s, s => Label(s).Padding(12, 10).AutomationId("fx_slot"))
+                .Height(320).AutomationId("fx_slots")).Padding(12)) with { AutomationId = "fx_page_extras" };
+
+        return Tabs(tab, setTab, fields, list, identity, nav, extras);
     }
 }

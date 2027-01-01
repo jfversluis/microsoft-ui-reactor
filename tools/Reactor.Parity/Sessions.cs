@@ -71,7 +71,9 @@ public static class Sessions
                 o.AddAdditionalAppiumOption("enforceAppInstall", true); // PA4, as on iOS
                 o.AddAdditionalAppiumOption("systemPort", t.SystemPort);
                 o.AddAdditionalAppiumOption("uiautomator2ServerInstallTimeout", 120000);
-                if (env.TryGetValue("PARITY_VARIANT", out var v)) o.AddAdditionalAppiumOption("optionalIntentArguments", $"--es variant {v}");
+                var extras = string.Join(" ", new[] { ("PARITY_VARIANT", "variant"), ("PARITY_MUTANT", "mutant") }
+                    .Where(k => env.ContainsKey(k.Item1)).Select(k => $"--es {k.Item2} {env[k.Item1]}"));
+                if (extras.Length > 0) o.AddAdditionalAppiumOption("optionalIntentArguments", extras);
                 return new AndroidDriver(t.Server, o, TimeSpan.FromMinutes(6));
             case PlatformKind.MacCatalyst:
                 o.PlatformName = "Mac"; o.AutomationName = "Mac2";
@@ -83,7 +85,8 @@ public static class Sessions
                 return new MacDriver(t.Server, o, TimeSpan.FromMinutes(15));
             default:
                 o.PlatformName = "Windows"; o.AutomationName = "Wincore";
-                var arguments = env.TryGetValue("PARITY_VARIANT", out var wv) ? $"--variant {wv}" : "";
+                var arguments = string.Join(" ", new[] { ("PARITY_VARIANT", "--variant"), ("PARITY_MUTANT", "--mutant") }
+                    .Where(k => env.ContainsKey(k.Item1)).Select(k => $"{k.Item2} {env[k.Item1]}"));
                 if (HarnessLaunch)
                 {
                     // PR4: the harness launches the app and attaches to its top-level window; WinCore's own launch can't

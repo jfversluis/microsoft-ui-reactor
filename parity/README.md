@@ -22,7 +22,7 @@ dotnet test tests/Reactor.Parity.Tests
 
 # The id manifest (PI1) and the patch rules (PA2/PA3). The fixture has no patch; its Reactor variants are excluded.
 dotnet run --project tools/Reactor.Parity -- patch-check --source parity/fixture/ParityFixture \
-  --prefix fx --item-keys Key --exclude FixtureRoot.cs --out parity/fixture/manifest.json
+  --prefix fx --item-keys Key --exclude FixtureRoot.cs,FieldsPage.Mutants.cs,D8Page.cs --out parity/fixture/manifest.json
 
 # 5-1 premises on a device (raw evidence), then the analysis (V-1 costs, V-2 flip table, V-3 items, V-4 routes)
 dotnet run --project tools/Reactor.Parity -- premises --platform ios|android|mac|windows --app <path> \

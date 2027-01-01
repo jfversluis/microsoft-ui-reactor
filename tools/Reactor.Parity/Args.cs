@@ -20,4 +20,6 @@ public sealed class Args
         _values.TryGetValue(name, out var v) ? v : fallback ?? throw new ArgumentException($"Missing --{name}.");
 
     public string? Optional(string name) => _values.TryGetValue(name, out var v) ? v : null;
+
+    public IReadOnlyDictionary<string, string> All => _values;
 }

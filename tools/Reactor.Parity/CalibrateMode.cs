@@ -27,7 +27,7 @@ public static class CalibrateMode
             var flows = FlowDiscovery.Discover(Assembly.LoadFrom(Path.GetFullPath(a.Get("flows"))));
             StatusBar.Normalize(platform, a.Optional("udid"));
             for (int i = 1; i <= n; i++)
-                foreach (var (name, build) in flows)
+                foreach (var (name, build) in FlowDiscovery.Select(flows, null))
                 {
                     OpenQA.Selenium.Appium.AppiumDriver d;
                     try { d = Sessions.Create(platform, target, env, maximize: true); }

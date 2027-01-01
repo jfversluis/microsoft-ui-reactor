@@ -1,0 +1,6 @@
+{
+  "tol": 0,
+  "maxPct": 0.01,
+  "maxBlob": 4,
+  "maxMean": 0.05
+}

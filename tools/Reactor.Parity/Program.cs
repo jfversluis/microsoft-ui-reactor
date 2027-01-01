@@ -29,9 +29,11 @@ switch (mode)
     }
     case "calibrate":
         return CalibrateMode.Run(rest);
+    case "controls":
+        return ControlsMode.Run(rest);
     case "patch-check":
         return PatchCheckMode.Run(rest);
-    case "controls" or "report" or "doctor":
+    case "report" or "doctor":
         Console.Error.WriteLine($"'{mode}' is not built yet (spec 909 5-1).");
         return 2;
     default:
