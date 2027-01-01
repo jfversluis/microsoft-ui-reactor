@@ -189,6 +189,7 @@ public class ReportMergeTests
         Assert.NotEmpty(GateChecks.Configurations([("a", new Dictionary<string, string>())]));
         Assert.Equal("Release", GateChecks.ConfigurationOf("/x/bin/Release/net11.0-android/app-Signed.apk"));
         Assert.Equal("Debug", GateChecks.ConfigurationOf("/x/bin/Debug/net11.0-ios/iossimulator-arm64/Parity Fixture.app"));
+        Assert.Equal("Release", GateChecks.ConfigurationOf("/x/bin/x64/Release/net11.0-windows10.0.19041.0/win-x64/ParityFixture.exe"));
     }
 
     [Fact] // S4: every named coverage loss becomes an Uncovered entry per platform; control verdicts ride along.

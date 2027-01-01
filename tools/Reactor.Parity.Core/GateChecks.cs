@@ -154,9 +154,10 @@ public static class GateChecks
     /// <summary>H6: the build configuration an app came from, by its output path (…/bin/Release/… or …/bin/Debug/…).</summary>
     public static string ConfigurationOf(string appPath)
     {
+        // …/bin/Release/…, or …/bin/x64/Release/… with a platform folder (run 53210097334 read "x64")
         var parts = Path.GetFullPath(appPath).Replace('\\', '/').Split('/');
         var i = Array.LastIndexOf(parts, "bin");
-        return i >= 0 && i + 1 < parts.Length ? parts[i + 1] : "unknown";
+        return i < 0 ? "unknown" : parts.Skip(i + 1).FirstOrDefault(x => x is "Release" or "Debug") ?? "unknown";
     }
 
     /// <summary>H6: gate evidence comes from Release builds of both apps.</summary>
