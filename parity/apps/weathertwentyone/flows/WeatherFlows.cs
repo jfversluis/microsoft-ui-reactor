@@ -8,14 +8,17 @@ namespace WeatherTwentyOne.Flows;
 // AutomationId), desktop by the locked flyout (its Settings entry is the footer).
 public static class WeatherFlows
 {
+    // Each navigation names its destination page: the step fails unless that page becomes the current one (PF2, S2).
     static FlowBuilder Go(FlowBuilder f, string tab) => f
-        .On(Idiom.Phone, p => p.Tab(char.ToUpperInvariant(tab[0]) + tab[1..]))
-        .On(Idiom.Desktop, d => tab == "settings" ? d.Tap("w21_settings_footer") : d.Flyout(Array.IndexOf(FlyoutOrder, tab), $"w21_fly_{tab}"));
+        .On(Idiom.Phone, p => p.Tab(char.ToUpperInvariant(tab[0]) + tab[1..]).WaitForPage($"w21_page_{tab}"))
+        .On(Idiom.Desktop, d => tab == "settings"
+            ? d.Tap("w21_settings_footer").WaitForPage("w21_page_settings")
+            : d.Flyout(Array.IndexOf(FlyoutOrder, tab), $"w21_fly_{tab}", $"w21_page_{tab}"));
 
     static readonly string[] FlyoutOrder = ["home", "favorites", "map"];
 
-    // A checkpoint follows each navigation once a page shows (WaitForPage), before any page-specific wait, so a
-    // navigation mutant (NC-nav-tab, NC-selected-tab) reaches it and fails the navigation oracle instead of the flow.
+    // A checkpoint follows each navigation before any page-specific wait; a navigation mutant (NC-nav-tab) fails the
+    // navigating step, whose next checkpoint is then captured as it stands (PF3), so the navigation oracle still sees it.
     [Flow("home")]
     public static void Home(FlowBuilder f) => f
         .Launch()
@@ -27,14 +30,12 @@ public static class WeatherFlows
 
     [Flow("favorites")]
     public static void Favorites(FlowBuilder f) => Go(f.Launch().WaitFor("w21_current_temp"), "favorites")
-        .WaitForPage()
         .Checkpoint("favorites")
         .WaitFor("w21_search")
         .Checkpoint("search");
 
     [Flow("settings")]
     public static void Settings(FlowBuilder f) => Go(f.Launch().WaitFor("w21_current_temp"), "settings")
-        .WaitForPage()
         .WaitFor("w21_units_metric")
         .Checkpoint("settings")
         .Tap("w21_units_metric")

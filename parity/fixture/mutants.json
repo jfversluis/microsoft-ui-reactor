@@ -35,6 +35,19 @@
     "change": "the stepper starts at its minimum, 0, not 1: its value is observed on no platform (rev 2.5) and shown on none, so only the bound (a disabled minus) is visible; an interior value change is uncovered (5-1, run 53173525539: 1 \u2192 2 was 0 px on Windows)"
   },
   {
+    "name": "NC-range-stepper-interior",
+    "mutant": "nc-range-stepper-interior",
+    "oracle": "pixels",
+    "flow": "fields",
+    "change": "the stepper starts at 2 instead of 1 (an interior value: shown and exposed by no platform); required Uncovered everywhere, the control of loss:stepper-interior-value",
+    "uncovered": [
+      "ios",
+      "android",
+      "macCatalyst",
+      "windows"
+    ]
+  },
+  {
     "name": "NC-role",
     "mutant": "nc-role",
     "oracle": "role",

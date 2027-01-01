@@ -34,10 +34,29 @@ public sealed record ManifestFile(IReadOnlySet<string> Elements, IReadOnlySet<st
         return new(elements, pages, formats, slots);
     }
 
-    /// <summary>The navigation oracle's <c>pages</c> field: the manifest page ids present anywhere in the source, sorted.
-    /// Presence only (a tab bar shows every page's id); which page is current is V-10's <c>tab</c> and <c>title</c>.</summary>
-    public FieldValue PagesPresent(IReadOnlyList<SourceNode> nodes) =>
-        FieldValue.Of(string.Join(",", nodes.Where(n => n.Id is not null && Pages.Contains(n.Id)).Select(n => n.Id!).Distinct().Order(StringComparer.Ordinal)));
+    /// <summary>The navigation oracle's <c>pages</c> field (rev 3.0, S1): the **current content page(s)** — manifest page
+    /// ids on nodes outside the tab bar, authentic only: on iOS a label fallback never counts, and with the JSON source's
+    /// identifier set (<paramref name="authentic"/>, V-4 route 2) an id that isn't a real identifier doesn't either. A page
+    /// id that survives only as its tab-bar alias is therefore *absent* here (NC-missing-page-id can't hide behind it).</summary>
+    public FieldValue PagesPresent(IReadOnlyList<SourceNode> nodes, IReadOnlySet<string>? authentic = null) =>
+        Join(nodes.Where(n => n.Id is not null && Pages.Contains(n.Id) && !n.Attributes.ContainsKey(SourceParser.InTabBar) && Authentic(n, authentic)));
+
+    /// <summary>The navigation oracle's <c>tabs</c> field (rev 3.0, S1): the manifest ids of the tab bar's items (on Apple a
+    /// page's id rides on its tab item too), authentic only, sorted.</summary>
+    public FieldValue TabIdsPresent(IReadOnlyList<SourceNode> nodes, IReadOnlySet<string>? authentic = null) =>
+        Join(nodes.Where(n => n.Id is not null && (Pages.Contains(n.Id) || Elements.Contains(n.Id)) && n.Attributes.ContainsKey(SourceParser.InTabBar) && Authentic(n, authentic)));
+
+    /// <summary>PO7/F10 on Windows (rev 3.0): the manifest element UIA reports keyboard focus on, or "" when focus is on
+    /// something outside the manifest (the tab strip, the window). Other platforms' sources don't say: not observed.</summary>
+    public FieldValue FocusedId(PlatformKind platform, IReadOnlyList<SourceNode> nodes) => platform != PlatformKind.Windows
+        ? FieldValue.NotObserved
+        : FieldValue.Of(nodes.FirstOrDefault(n => n.Id is not null && n.Attributes.GetValueOrDefault("HasKeyboardfocus") == "True"
+            && (Elements.Contains(n.Id) || IsBoundItem(n.Id) || IsSlot(n.Id)))?.Id ?? "");
+
+    static bool Authentic(SourceNode n, IReadOnlySet<string>? authentic) =>
+        !n.Attributes.ContainsKey(SourceParser.LabelFallback) && (authentic is null || authentic.Contains(n.Id!));
+
+    static FieldValue Join(IEnumerable<SourceNode> nodes) => FieldValue.Of(string.Join(",", nodes.Select(n => n.Id!).Distinct().Order(StringComparer.Ordinal)));
 
     /// <summary>Whether a source id is a bound-key item id (PI4.1): it matches a format and isn't another manifest id.</summary>
     public bool IsBoundItem(string id) =>

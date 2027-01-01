@@ -30,9 +30,12 @@ public sealed record NavSignature(FieldValue Pages, FieldValue Title, FieldValue
 {
     public static readonly NavSignature Unobserved = new(FieldValue.NotObserved, FieldValue.NotObserved, FieldValue.NotObserved, FieldValue.NotObserved, FieldValue.NotObserved);
 
+    /// <summary>The tab bar's item ids (rev 3.0, S1), apart from the current content page.</summary>
+    public FieldValue Tabs { get; init; } = FieldValue.NotObserved;
+
     public IEnumerable<(string Name, FieldValue Value)> Parts()
     {
-        yield return ("pages", Pages); yield return ("title", Title); yield return ("back", Back);
+        yield return ("pages", Pages); yield return ("tabs", Tabs); yield return ("title", Title); yield return ("back", Back);
         yield return ("tab", Tab); yield return ("modal", Modal);
     }
 }

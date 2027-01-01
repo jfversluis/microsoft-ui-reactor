@@ -56,7 +56,7 @@ public static class ControlsMode
             results.Add(new { m.Name, oracle = oracle.ToString(), outcome, verdict.Detail, exit, m.Change });
             Console.WriteLine($"{m.Name} ({oracle}): {outcome} — {verdict.Detail}");
         }
-        File.WriteAllText(Path.Combine(outRoot, "controls.json"), JsonSerializer.Serialize(new { platform = platform.ToString(), results }, new JsonSerializerOptions { WriteIndented = true }));
+        File.WriteAllText(Path.Combine(outRoot, "controls.json"), JsonSerializer.Serialize(new { platform = platform.ToString(), app = a.Get("app-name", "fixture"), results }, new JsonSerializerOptions { WriteIndented = true }));
         return allCaught ? 0 : 1;
     }
 }

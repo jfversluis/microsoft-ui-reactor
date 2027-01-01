@@ -64,6 +64,16 @@ public class FlowTests
         Assert.Equal("source", nr.Phase);
     }
 
+    [Fact] // an unsettled source names what kept changing (the lines that differed in the last two reads)
+    public void AnUnsettledSourceNamesWhatChanged()
+    {
+        var f = new Fake { Source = n => $"w21_a|x=1\nw21_clock|label={n}" };
+        var r = Settle.Wait(f.Probe, [], TimeSpan.FromSeconds(10));
+        Assert.False(r.Settled);
+        Assert.Contains("w21_clock|label=", r.Changed);
+        Assert.DoesNotContain("w21_a", r.Changed);
+    }
+
     [Fact] // PF1: [Flow] methods taking a FlowBuilder are found and built; others are not
     public void FlowsAreDiscoveredByAttribute()
     {

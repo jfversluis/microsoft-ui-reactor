@@ -7,6 +7,14 @@ public static class ReportMerge
 {
     public sealed record Leg(Report Report, string Dir);
 
+    /// <summary>S4: every named coverage loss as a coverage entry per platform, so the consolidated report lists them.</summary>
+    public static Report WithLosses(Report r, IReadOnlyList<CoverageLoss> losses, IReadOnlyList<ControlRow> controls) => r with
+    {
+        Coverage = [.. r.Coverage, .. losses.SelectMany(l => l.Platforms.Select(p => new CoverageEntry(p, l.Id, CoverageKind.Uncovered,
+            $"{l.What} — {l.Why} (evidence: {l.Evidence}{(l.Control is null ? "" : $"; control: {l.Control}")})")))],
+        Controls = [.. r.Controls, .. controls],
+    };
+
     public static Report Merge(IReadOnlyList<Leg> legs, string outDir, string commit, string? workflowRun)
     {
         if (legs.Count == 0) throw new InvalidOperationException("no reports to merge");

@@ -19,6 +19,7 @@ public static class RunMode
         Sessions.Target T(string app) => new(server, app, bundle, a.Optional("udid"), a.Optional("wdaurl"),
             a.Optional("wdaport") is { } p ? int.Parse(p) : null, int.Parse(a.Get("systemport", "8221")));
         var originalApp = a.Get("original");
+        Foreign.DeviceUdid = a.Optional("udid");
         // ParityFixture against another of its variants is a renderer comparison, not PC5: named apart in the report
         var appName = a.Optional("app-name") ?? (a.Optional("original-variant") is { } ov0 && a.Optional("port-variant") is { } pv0 && ov0 != pv0 ? $"fixture-{pv0}" : "fixture");
         var portApp = a.Get("port", originalApp);
@@ -72,7 +73,20 @@ public static class RunMode
                 }
                 finally { Sessions.Close(d); }
             }
-            var original = Side("original", originalApp, originalEnv);
+            // PK4: a flow whose only error is an allowlisted foreign window at an observation is retried (at most twice,
+            // never after an assertion was observed); the retry is a note in the report (PK5).
+            FlowRunner.Result Retried(string side, string app, IReadOnlyDictionary<string, string> env)
+            {
+                for (var retries = 0; ; retries++)
+                {
+                    var r = Side(side, app, env);
+                    if (r.Error is not { } e || !e.StartsWith(nameof(ForeignWindowException), StringComparison.Ordinal)) return r;
+                    var c = Taxonomy.Classify(new ErrorEvent(e, Phase.Observe, e.Contains("UserNotificationCenter", StringComparison.Ordinal) ? "UserNotificationCenter" : null), new AppState(true, false));
+                    if (!Taxonomy.MayRetry(c, retries, r.FailedExpectations.Count > 0)) return r;
+                    notes.Add($"{name}/{side}: retried after infrastructure ({c.Reason}): {e}");
+                }
+            }
+            var original = Retried("original", originalApp, originalEnv);
             // PF7: expectations are validated on the original; a failure there is a flow defect, before any comparison.
             if (original.Error is not null || original.FailedExpectations.Count > 0)
             {
@@ -80,7 +94,7 @@ public static class RunMode
                 failed = true;
                 continue;
             }
-            var port = Side("port", portApp, portEnv);
+            var port = Retried("port", portApp, portEnv);
             if (port.Error is not null) { notes.Add($"{name}: port: {port.Error}"); failed = true; }
             notes.AddRange(original.Notes.Select(n => $"{name}/original: {n}"));
             notes.AddRange(port.Notes.Select(n => $"{name}/port: {n}"));
@@ -119,7 +133,7 @@ public static class RunMode
         var report = new Report(
             new(Environment.GetEnvironmentVariable("GITHUB_SHA") ?? "local", Environment.GetEnvironmentVariable("GITHUB_RUN_ID"), DateTimeOffset.UtcNow,
                 "uncalibrated", null, new Dictionary<string, string> { ["original"] = $"{originalApp} {string.Join(",", originalEnv.Values)}", ["port"] = $"{portApp} {string.Join(",", portEnv.Values)}" },
-                new Dictionary<string, string> { ["platform"] = platform.ToString(), ["notes"] = string.Join(" | ", notes), ["statusBar"] = statusBar ? string.Join(" | ", notesPrefix) : "not normalized (--no-status-bar)" }),
+                new Dictionary<string, string> { ["platform"] = platform.ToString(), ["winInput"] = platform == PlatformKind.Windows ? Environment.GetEnvironmentVariable("PARITY_WIN_INPUT") ?? "mouse" : "n/a", ["notes"] = string.Join(" | ", notes), ["statusBar"] = statusBar ? string.Join(" | ", notesPrefix) : "not normalized (--no-status-bar)" }),
             [new(appName, platform.ToString(), failed ? CellStatus.Failed : CellStatus.Passed)],
             coverage.GroupBy(c => (c.Platform, c.Subject, c.Kind))
                 .Select(g => new CoverageEntry(g.Key.Platform, g.Key.Subject, g.Key.Kind, $"{g.Count()} checkpoint(s), e.g. {g.First().Detail}"))

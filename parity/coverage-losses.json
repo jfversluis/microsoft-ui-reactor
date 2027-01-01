@@ -1,0 +1,42 @@
+[
+  {
+    "id": "loss:stepper-interior-value",
+    "platforms": ["ios", "android", "macCatalyst", "windows"],
+    "what": "a stepper's interior value (between its bounds)",
+    "why": "no platform shows or exposes it: iOS and Mac expose XCUIElementTypeStepper without a value, Android a layout of two buttons, Windows two buttons <id>Minus/<id>Plus (rev 2.5, F9); only a bound is visible (the disabled minus), which NC-range-stepper catches by pixels",
+    "evidence": "run 53173525539 (1 -> 2 was 0 px on Windows)",
+    "control": "NC-range-stepper-interior, required Uncovered on every platform (Caught would make this record stale)"
+  },
+  {
+    "id": "loss:android-kept-focus",
+    "platforms": ["android"],
+    "what": "the appearance of a checkpoint that keeps a text input focused",
+    "why": "V-7 failed on Android: the caret and its handle vary over 53 x 112 px, and two of twenty series over the whole screen; Android checkpoints end focus first (PX4.1) and kept-focus appearance is unvalidated",
+    "evidence": "run 53174419925 (V-7 Android)",
+    "control": "NC-input-style caught on the unfocused checkpoint (fields/initial, 105,768 px, run 53187234539)"
+  },
+  {
+    "id": "loss:modal-depth",
+    "platforms": ["ios", "android", "macCatalyst", "windows"],
+    "what": "the navigation signature's modal depth",
+    "why": "no driver's tree carries it: a modal replaces the window's content (Windows, Android, iOS); the modal's loss of title, back and tabs is compared instead",
+    "evidence": "V-10: runs 53177356851 (Windows), 53187234539 (Android), 53176349380 (iOS); Mac pending its nav sources",
+    "control": "NC-nav-modal caught by title/back/tab (Windows, Android) and pages (iOS)"
+  },
+  {
+    "id": "loss:a11y-hint-apple",
+    "platforms": ["ios", "macCatalyst"],
+    "what": "SemanticProperties.Hint (F12)",
+    "why": "neither XCUITest's nor Mac2's source or reads expose an accessibility hint; pixels never stand in for accessibility metadata",
+    "evidence": "V-2 ten runs (run 53174419925): no hint cell on iOS or Mac; NC-a11y-hint survived on iOS (run 53176349380)",
+    "control": "NC-a11y-hint, required Uncovered on iOS and Mac Catalyst"
+  },
+  {
+    "id": "loss:launch-focus-visual",
+    "platforms": ["windows"],
+    "what": "the keyboard focus rectangle WinUI draws on the initially focused control",
+    "why": "PR4a's mouse normalization before each launch means it is never drawn, for both apps; whether a port draws it after keyboard input is not compared",
+    "evidence": "runs 53191956541 (Shift tap: drawn in every session), 53195489938 (mouse: never)",
+    "control": null
+  }
+]

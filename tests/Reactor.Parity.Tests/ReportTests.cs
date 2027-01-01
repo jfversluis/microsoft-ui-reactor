@@ -112,6 +112,28 @@ public class ReportMergeTests
         Assert.False(ReportMerge.Gate(ok, [K("one"), K("two")], new HashSet<CheckpointKey>(), 1).Passed); // the exit code disagrees
     }
 
+    [Fact] // S4: every named coverage loss becomes an Uncovered entry per platform; control verdicts ride along.
+           // Mutant: losses dropped from the consolidated report.
+    public void NamedCoverageLossesAreListed()
+    {
+        var r = ReportMerge.WithLosses(Leg("calc", "Windows", Cp("calc", "Windows", "f", "one", true)),
+            [new CoverageLoss("loss:x", ["ios", "android"], "what", "why", "run 1", "NC-x")],
+            [new ControlRow("fixture", "Windows", "NC-x", "pixels", "Uncovered", "")]);
+        Assert.Equal(["android", "ios"], r.Coverage.Where(c => c.Subject == "loss:x" && c.Kind == CoverageKind.Uncovered).Select(c => c.Platform).Order());
+        Assert.Single(r.Controls);
+        Assert.Contains("Negative controls", ReportWriter.Html(r));
+    }
+
+    [Fact] // the repository's losses file parses, and every loss names its evidence
+    public void TheRepositorysLossesParse()
+    {
+        var dir = AppContext.BaseDirectory;
+        while (!global::System.IO.File.Exists(global::System.IO.Path.Combine(dir, "parity", "coverage-losses.json"))) dir = global::System.IO.Path.GetDirectoryName(dir)!;
+        var losses = global::System.Text.Json.JsonSerializer.Deserialize<List<CoverageLoss>>(global::System.IO.File.ReadAllText(global::System.IO.Path.Combine(dir, "parity", "coverage-losses.json")), ReportWriter.Json)!;
+        Assert.Contains(losses, l => l.Id == "loss:stepper-interior-value" && l.Platforms.Count == 4);
+        Assert.All(losses, l => Assert.False(string.IsNullOrWhiteSpace(l.Evidence)));
+    }
+
     [Fact] // expected checkpoints come from the flows, per idiom, diagnostic flows excluded
     public void ExpectedCheckpointsComeFromTheFlows()
     {

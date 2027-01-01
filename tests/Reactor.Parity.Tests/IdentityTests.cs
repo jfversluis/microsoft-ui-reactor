@@ -231,24 +231,54 @@ public class PageIdTests
         Assert.Equal(["calc_page", "fx_page_identity", "fx_tabs"], m.Pages.Order());
     }
 
-    [Fact] // the recorded iOS identity page: each page id appears twice (the page and its tab-bar item) — never ambiguous
-           // here, because presence is all the navigation field compares; a page id missing from the port fails the
-           // navigation oracle (NC-missing-id on a page id). Mutant: page ids left as elements (ambiguous); pages ignored.
-    public void AMissingPageIdFailsNavigation()
+    static readonly ManifestFile TwoPages = ManifestFile.Parse("""{"pages":{"fx_page_identity":[{"id":"fx_page_identity","type":"new()"},{"id":"fx_genuine","type":"Label"}],"fx_page_fields":[{"id":"fx_page_fields","type":"ContentPage"}]}}""");
+
+    static IReadOnlyList<SourceNode> IosIdentity() => SourceParser.Parse(PlatformKind.Ios,
+        global::System.IO.File.ReadAllText(global::System.IO.Path.Combine(AppContext.BaseDirectory, "TestData", "ios-identity.xml")));
+
+    static Observation Obs(NavSignature nav) => new("identity", nav, FieldValue.NotObserved, new Dictionary<string, ElementRecord>(), []);
+
+    static NavSignature Nav(ManifestFile m, IReadOnlyList<SourceNode> nodes) =>
+        NavSignature.Unobserved with { Pages = m.PagesPresent(nodes), Tabs = m.TabIdsPresent(nodes) };
+
+    [Fact] // S1 (rev 3.0), the recorded iOS identity page: a page id appears as the content page and as its tab-bar item;
+           // pages is the content page only, tabs the tab bar's ids. Mutant: tab aliases counted as pages.
+    public void PagesAreTheContentPageAndTabsTheTabBar()
     {
-        var m = ManifestFile.Parse("""{"pages":{"fx_page_identity":[{"id":"fx_page_identity","type":"new()"},{"id":"fx_genuine","type":"Label"}],"fx_page_fields":[{"id":"fx_page_fields","type":"ContentPage"}]}}""");
-        var xml = global::System.IO.File.ReadAllText(global::System.IO.Path.Combine(AppContext.BaseDirectory, "TestData", "ios-identity.xml"));
-        var nodes = SourceParser.Parse(PlatformKind.Ios, xml);
+        var nodes = IosIdentity();
         Assert.Equal(2, nodes.Count(n => n.Id == "fx_page_identity"));
-        var present = m.PagesPresent(nodes);
-        Assert.Equal("fx_page_fields,fx_page_identity", present.Value);
-        var withoutPage = nodes.Where(n => n.Id != "fx_page_identity").ToList();
-        Observation Obs(FieldValue pages) => new("identity", NavSignature.Unobserved with { Pages = pages }, FieldValue.NotObserved, new Dictionary<string, ElementRecord>(), []);
-        var same = ObservationComparer.Compare(Obs(present), Obs(m.PagesPresent(nodes)), m.Elements);
-        Assert.True(same.Passed(Oracle.Navigation));
-        var missing = ObservationComparer.Compare(Obs(present), Obs(m.PagesPresent(withoutPage)), m.Elements);
-        Assert.False(missing.Passed(Oracle.Navigation));
-        Assert.Contains(missing.Differences, d => d.Oracle == Oracle.Navigation && d.Field == "pages");
+        Assert.Equal("fx_page_identity", TwoPages.PagesPresent(nodes).Value);
+        Assert.Equal("fx_page_fields,fx_page_identity", TwoPages.TabIdsPresent(nodes).Value);
+    }
+
+    [Fact] // S1's control: the content page's id removed while its tab-bar alias stays must fail navigation (pages), and
+           // a page id gone from both fails too. Mutant: PagesPresent counting the alias (the content removal passes).
+    public void RemovingOnlyTheContentPageIdFailsNavigation()
+    {
+        var nodes = IosIdentity();
+        var contentOnlyRemoved = nodes.Select(n => n.Id == "fx_page_identity" && !n.Attributes.ContainsKey(SourceParser.InTabBar) ? n with { Id = null } : n).ToList();
+        Assert.Contains(contentOnlyRemoved, n => n.Id == "fx_page_identity"); // the alias is still there
+        Assert.True(ObservationComparer.Compare(Obs(Nav(TwoPages, nodes)), Obs(Nav(TwoPages, nodes)), TwoPages.Elements).Passed(Oracle.Navigation));
+        var r = ObservationComparer.Compare(Obs(Nav(TwoPages, nodes)), Obs(Nav(TwoPages, contentOnlyRemoved)), TwoPages.Elements);
+        var d = Assert.Single(r.Differences);
+        Assert.Equal(("pages", "fx_page_identity", ""), (d.Field, d.Original, d.Port));
+        var bothRemoved = nodes.Where(n => n.Id != "fx_page_identity").ToList();
+        Assert.Equal(["pages", "tabs"], ObservationComparer.Compare(Obs(Nav(TwoPages, nodes)), Obs(Nav(TwoPages, bothRemoved)), TwoPages.Elements).Differences.Select(x => x.Field).Order());
+    }
+
+    [Fact] // S1's second control: a page id present only as an iOS label fallback (a text equal to the id) is rejected,
+           // with or without the JSON source's identifier set. Mutant: label fallbacks counted.
+    public void ASoleLabelFallbackIsNotAPage()
+    {
+        var nodes = IosIdentity().Where(n => n.Id != "fx_page_identity").ToList();
+        var fallback = new SourceNode("fx_page_identity", "XCUIElementTypeStaticText",
+            new Dictionary<string, string> { ["label"] = "fx_page_identity", [SourceParser.LabelFallback] = "1" });
+        Assert.Equal("", TwoPages.PagesPresent([.. nodes, fallback]).Value);
+        var xml = "<AppiumAUT><XCUIElementTypeStaticText type=\"XCUIElementTypeStaticText\" name=\"fx_page_identity\" label=\"fx_page_identity\"/></AppiumAUT>";
+        Assert.Equal("", TwoPages.PagesPresent(SourceParser.Parse(PlatformKind.Ios, xml)).Value);
+        // the identifier set also rejects an id no element genuinely carries
+        var genuine = IosIdentity();
+        Assert.Equal("", TwoPages.PagesPresent(genuine, authentic: new HashSet<string> { "fx_page_fields" }).Value);
     }
 }
 

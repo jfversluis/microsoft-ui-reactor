@@ -38,6 +38,9 @@ public static class Taxonomy
         // V-6, reproduced twice (runs 49168283934, 49173843430): macOS's Local Network prompt for the runner agent, shown
         // by UserNotificationCenter about a minute into every hosted macOS job, requester named in its text.
         Sig("runner-agent-tcc-dialog", @"hosted-compute-.{0,40}local network", "UserNotificationCenter", Phase.Setup, Phase.Session, Phase.Install, Phase.Launch, Phase.Step, Phase.Observe, Phase.Teardown),
+        // The same V-6 prompt as the foreign-window detector sees it at an observation (PK3; rev 3.0): the watcher answers
+        // it within seconds, so the flow is retried — never its assertions.
+        Sig("runner-agent-dialog-at-observation", @"foreign window .*dialog in UserNotificationCenter", "UserNotificationCenter", Phase.Observe),
         Sig("emulator-shutdown-hang", @"emu kill|Saving snapshot", "emulator", Phase.Teardown),
     ];
 

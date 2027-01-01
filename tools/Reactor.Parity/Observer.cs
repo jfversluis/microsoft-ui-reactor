@@ -8,6 +8,9 @@ namespace Microsoft.UI.Reactor.Parity;
 /// <summary>Observes a checkpoint on a device (spec 909 PO1, PI1–PI3): one page source; on iOS, WDA's JSON source for
 /// identifier authenticity (V-4 route 2); the supplementary reads the observability matrix asks for, scoped to the
 /// manifest ids present; and the screenshot. Writes the raw evidence beside the observation.</summary>
+/// <summary>A foreign window at an observation (PK3): an infrastructure error when PK1's allowlist names it, else an assertion.</summary>
+public sealed class ForeignWindowException(string message) : Exception(message);
+
 public static class Observer
 {
     public sealed record Capture(Observation Observation, IReadOnlyList<string> Impostors, long SourceMs, long ReadMs, string Screenshot);
@@ -16,6 +19,9 @@ public static class Observer
         ObservabilityMatrix matrix, string appPackage, string dir)
     {
         Directory.CreateDirectory(dir);
+        // PR3/PK3 (V-5): a foreign window is checked before the source and again after the screenshot, so nothing that
+        // appeared in between slips into the evidence; either sighting makes the checkpoint an error, never a comparison.
+        var foreignBefore = Foreign.Detect(d, p, appPackage, Foreign.DeviceUdid, Sessions.LaunchedPid(d));
         var sw = Stopwatch.StartNew();
         var xml = d.PageSource;
         File.WriteAllText(Path.Combine(dir, $"{checkpoint}.xml"), xml);
@@ -86,20 +92,29 @@ public static class Observer
             ((ITakesScreenshot)window).GetScreenshot().SaveAsFile(shot);
         }
         else d.GetScreenshot().SaveAsFile(shot);
+        var foreignAfter = Foreign.Detect(d, p, appPackage, Foreign.DeviceUdid, Sessions.LaunchedPid(d));
         var chrome = NavChrome.Read(p, xml, selectedTab);
-        var nav = new NavSignature(manifestFile.PagesPresent(nodes), chrome.Title, chrome.Back, chrome.Tab, chrome.Modal);
-        var obs = new Observation(checkpoint, nav, FieldValue.NotObserved, elements, ambiguous);
+        var nav = new NavSignature(manifestFile.PagesPresent(nodes, authentic), chrome.Title, chrome.Back, chrome.Tab, chrome.Modal)
+        {
+            Tabs = manifestFile.TabIdsPresent(nodes, authentic),
+        };
+        var obs = new Observation(checkpoint, nav, manifestFile.FocusedId(p, nodes), elements, ambiguous);
         File.WriteAllText(Path.Combine(dir, $"{checkpoint}.observation.json"), JsonSerializer.Serialize(new
         {
             checkpoint,
             navigation = nav.Parts().ToDictionary(n => n.Name, n => n.Value.ToString()),
+            focused = obs.FocusedId.ToString(),
             elements = elements.ToDictionary(e => e.Key, e => e.Value.Values.ToDictionary(v => v.Key.ToString(), v => v.Value.IsObserved ? v.Value.Value : "<not observed>")),
             ambiguous,
             impostors,
             sourceMs,
             readMs,
             windowsClientCrop = crop?.Client,
+            foreignBefore,
+            foreignAfter,
         }, new JsonSerializerOptions { WriteIndented = true }));
+        if ((foreignBefore ?? foreignAfter) is { } foreign)
+            throw new ForeignWindowException($"{checkpoint}: foreign window {(foreignBefore is null ? "after" : "before")} the observation: {foreign}");
         return new(obs, impostors, sourceMs, readMs, shot);
     }
 

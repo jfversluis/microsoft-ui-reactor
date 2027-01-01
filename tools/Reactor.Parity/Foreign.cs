@@ -10,6 +10,9 @@ namespace Microsoft.UI.Reactor.Parity;
 /// Windows' foreground window's process. Returns null when the app is in front, else what is.</summary>
 public static partial class Foreign
 {
+    /// <summary>The device a run drives (adb -s / simctl), set by the mode from --udid.</summary>
+    public static string? DeviceUdid { get; set; }
+
     public static string? Detect(AppiumDriver d, PlatformKind p, string appId, string? udid, int? appPid)
     {
         try

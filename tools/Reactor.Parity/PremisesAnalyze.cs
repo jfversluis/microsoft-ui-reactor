@@ -194,7 +194,7 @@ public static partial class PremisesAnalyze
             md.AppendLine("## V-7 / V-8 caret (ten captures 150 ms apart, entry focused)").AppendLine();
             md.AppendLine("| run | variant | series | captures differing from the first | varying region (x, y, w × h) |").AppendLine("|---|---|---|---|---|");
             foreach (var v in Directory.EnumerateDirectories(caret, "*", SearchOption.AllDirectories).Where(d => Directory.EnumerateFiles(d, "*-00.png").Any()).Order(StringComparer.Ordinal))
-                foreach (var series in new[] { "blink", "steady", "ended-escape", "ended-tab" })
+                foreach (var series in new[] { "blink", "steady", "ended-escape", "ended-tab", "ended-tap", "ended-hide", "ended-tap-hide" })
                 {
                     var files = Directory.EnumerateFiles(v, $"{series}-*.png").Order(StringComparer.Ordinal).ToList();
                     if (files.Count == 0) continue;

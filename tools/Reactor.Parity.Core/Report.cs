@@ -16,7 +16,16 @@ public sealed record Report(
     IReadOnlyList<RetryRecord> Retries)
 {
     public string Schema { get; init; } = "parity-report/1";
+
+    /// <summary>The negative controls' verdicts (§5.3), one row per app × platform × mutant, merged from the legs (S4).</summary>
+    public IReadOnlyList<ControlRow> Controls { get; init; } = [];
 }
+
+public sealed record ControlRow(string App, string Platform, string Name, string Oracle, string Outcome, string Detail);
+
+/// <summary>A named coverage loss (rev 3.0, S4): something the harness knowingly doesn't compare on a platform, with the
+/// evidence and the control that keeps it honest. Listed in every consolidated report (§11), never silent.</summary>
+public sealed record CoverageLoss(string Id, IReadOnlyList<string> Platforms, string What, string Why, string Evidence, string? Control);
 
 public sealed record ReportHeader(string Commit, string? WorkflowRun, DateTimeOffset Date, string ProfileHash, string? CalibrationRun,
     IReadOnlyDictionary<string, string> Apps, IReadOnlyDictionary<string, string> Environment);
@@ -140,6 +149,14 @@ public static class ReportWriter
             if (c.Pixels is { } p)
                 sb.AppendLine($"<div class=\"trio\"><figure><img src=\"{E(p.Original)}\"><figcaption>original</figcaption></figure><figure><img src=\"{E(p.Port)}\"><figcaption>port</figcaption></figure>"
                     + $"<figure><img src=\"{E(p.Diff)}\"><figcaption>diff</figcaption></figure><figure class=\"overlay\"><img src=\"{E(p.Original)}\"><img src=\"{E(p.Port)}\"><figcaption>hover: original → port</figcaption></figure></div>");
+        }
+
+        if (r.Controls.Count > 0)
+        {
+            sb.AppendLine("<h2>Negative controls</h2><table><tr><th>app</th><th>platform</th><th>mutant</th><th>oracle</th><th>outcome</th><th>detail</th></tr>");
+            foreach (var c in r.Controls)
+                sb.AppendLine($"<tr class=\"{(c.Outcome is "Caught" or "Uncovered" ? "passed" : "failed")}\"><td>{E(c.App)}</td><td>{E(c.Platform)}</td><td>{E(c.Name)}</td><td>{E(c.Oracle)}</td><td>{E(c.Outcome)}</td><td>{E(c.Detail)}</td></tr>");
+            sb.AppendLine("</table>");
         }
 
         sb.AppendLine("<h2>Exceptions</h2><table><tr><th>name</th><th>kind</th><th>scope</th><th>approved by</th><th>stale</th></tr>");

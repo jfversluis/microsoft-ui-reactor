@@ -57,9 +57,11 @@ parity/fixture/known-missing.json` (ids a port can't declare yet, reported not f
 (V-12: the app's local hour on a target — `TZ` per launch on Apple, `persist.sys.timezone` on Android, a `tzutil`
 zone on Windows), `--port-mutant <name>` (ParityFixture's launch-selected negative controls).
 
-Flow steps beyond taps and checkpoints: `Back()`, `Tab(title)` and `Flyout(index, id)` (the platform's own navigation
-chrome, where MAUI doesn't carry an AutomationId onto it), `WaitForPage()` (after a navigation: wait until a manifest
-page shows, never failing, so a navigation mutant reaches the next checkpoint).
+Flow steps beyond taps and checkpoints (PF2/PF3): `Back()`, `Tab(title)` (exactly one tab item with that title) and
+`Flyout(index, itemId, pageId)` (the template id, else the platform's n-th item; fails unless `pageId` becomes the
+current page) — the platform's own navigation chrome, where MAUI doesn't carry an AutomationId onto it — and
+`WaitForPage(pageId?)` (the validated current page is `pageId`, or a new one; a timeout fails the step). A failed step
+captures the flow's next checkpoint as the app stands before stopping, so the oracles still compare.
 
 `parity/observability.json` is the field × role × platform matrix V-2 decided, each cell citing its run.
 
@@ -72,8 +74,9 @@ page shows, never failing, so a navigation mutant reaches the next checkpoint).
 | `parity/apps/weathertwentyone/` | the same; item keys `Name` (favourites) and `Title` (flyout items); the clock fixture (`clockHour`, V-12); mutants NC-selected-radio, NC-selected-tab, NC-nav-tab, NC-item-missing, NC-chrome-win |
 
 CI tags in `parity.yml`: `[run:apps-android]`, `[run:apps-windows]` (each app: PC, calibration, negative controls) and `[run:apple]`
-(ParityFixture and both apps on iOS and Mac Catalyst); the `report` job merges whatever legs ran, and `[gate]` turns
-on gate mode. A mutant with `"platforms"` is built and run only there. `doctor` is not built yet.
+(one job per platform × app on iOS and Mac Catalyst: ParityFixture's PC5, variants and controls, each app's PC and
+controls; `[calibrate]` adds N = 10 calibration); the `report` job merges whatever legs ran — checkpoints, control
+verdicts and the named coverage losses of `parity/coverage-losses.json` — and `[gate]` turns on gate mode. A mutant with `"platforms"` is built and run only there. `doctor` is not built yet.
 
 ## CI
 

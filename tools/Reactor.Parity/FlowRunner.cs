@@ -20,15 +20,17 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
         var captures = new List<Observer.Capture>();
         var notes = new List<string>();
         var failed = new List<string>();
+        var at = 0;
         try
         {
-            foreach (var step in steps)
+            for (; at < steps.Count; at++)
             {
+                var step = steps[at];
                 switch (step)
                 {
                     case LaunchStep: break; // the session launched the app (PF6)
                     case TapStep t: _pagesBefore = Pages(); Find(t.Id).Click(); break;
-                    case WaitForPageStep: notes.AddRange(WaitForPage()); break;
+                    case WaitForPageStep w: WaitForPage(w.PageId); break;
                     case TypeStep t: Find(t.Id).SendKeys(t.Text); break;
                     case ClearStep c: Find(c.Id).Clear(); break;
                     case WaitForStep w: Find(w.Id, 30); break;
@@ -36,7 +38,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                     case EndFocusStep e: Find(e.NeutralId).Click(); break;
                     case BackStep when p is PlatformKind.Android or PlatformKind.Ios: d.Navigate().Back(); break;
                     case TabStep t: _pagesBefore = Pages(); TabItem(t.Title).Click(); break;
-                    case FlyoutStep fl: _pagesBefore = Pages(); FlyoutItem(fl).Click(); break;
+                    case FlyoutStep fl: _pagesBefore = Pages(); FlyoutItem(fl).Click(); WaitForPage(fl.PageId); break;
                     case BackStep when p is PlatformKind.Windows: Find("NavigationViewBackButton").Click(); break;
                     // UIKit's navigation-bar back button has the identifier BackButton; Mac2 has no W3C back.
                     case BackStep when p is PlatformKind.MacCatalyst: Find("BackButton").Click(); break;
@@ -50,7 +52,11 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                     {
                         var masks = Array.Empty<PixelRect>(); // declared masks come with differences.md (PX5)
                         var settle = Settle.Wait(new Settle.Probe(ManifestDigest, Screenshot, t => Thread.Sleep(t), Elapsed), masks, SettleBound);
-                        if (!settle.Settled) notes.Add($"{c.Name}: unsettled ({settle.Phase}, {settle.Took.TotalSeconds:0.0} s)");
+                        if (!settle.Settled)
+                        {
+                            notes.Add($"{c.Name}: unsettled ({settle.Phase}, {settle.Took.TotalSeconds:0.0} s, {settle.SourceReads} source reads)");
+                            if (settle.Changed is { } ch && Directory.CreateDirectory(dir) is not null) File.WriteAllText(Path.Combine(dir, $"{c.Name}.unsettled.txt"), ch.Replace(" ‖ ", "\n") + "\n");
+                        }
                         captures.Add(Observer.Observe(d, p, c.Name, manifest, matrix, appPackage, dir));
                         break;
                     }
@@ -61,7 +67,19 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
         }
         catch (Exception ex)
         {
-            return new(flow, captures, notes, failed, $"{ex.GetType().Name}: {ex.Message.Split('\n')[0]}");
+            // PF3 (rev 3.0): a failed step stops the flow, and its next checkpoint is captured as the app stands, so the
+            // oracles still compare where the port went (a navigation mutant fails navigation there, not only the flow).
+            var error = $"{ex.GetType().Name}: {ex.Message.Split('\n')[0]}";
+            if (steps.Skip(at + 1).OfType<CheckpointStep>().FirstOrDefault() is { } next)
+            {
+                try
+                {
+                    captures.Add(Observer.Observe(d, p, next.Name, manifest, matrix, appPackage, dir));
+                    notes.Add($"{next.Name}: captured after the failed step ({error})");
+                }
+                catch (Exception obs) { notes.Add($"{next.Name}: not captured after the failed step ({obs.GetType().Name})"); }
+            }
+            return new(flow, captures, notes, failed, error);
         }
     }
 
@@ -72,17 +90,17 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
 
     string Pages() => manifest.PagesPresent(SourceParser.Parse(p, d.PageSource, appPackage)).Value ?? "";
 
-    IEnumerable<string> WaitForPage(int seconds = 30)
+    void WaitForPage(string? pageId, int seconds = 30)
     {
         var until = DateTime.UtcNow.AddSeconds(seconds);
         string now;
-        while ((now = Pages()).Length == 0 || now == _pagesBefore)
+        bool Arrived(string pages) => pageId is not null
+            ? pages.Split(',').Contains(pageId, StringComparer.Ordinal)
+            : pages.Length > 0 && pages != _pagesBefore;
+        while (!Arrived(now = Pages()))
         {
             if (DateTime.UtcNow > until)
-            {
-                yield return now.Length == 0 ? $"no manifest page shown within {seconds} s" : $"pages unchanged ({now}) after {seconds} s";
-                break;
-            }
+                throw new WebDriverTimeoutException($"WaitForPage{(pageId is null ? "" : $"({pageId})")}: current page '{now}' after {seconds} s");
             Thread.Sleep(250);
         }
         _pagesBefore = null;
@@ -90,22 +108,29 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
 
     IWebElement FlyoutItem(FlyoutStep fl)
     {
-        if (fl.Id is not null && d.FindElements(Sessions.ById(p, fl.Id)) is { Count: 1 } byId) return byId[0];
+        // Find: unique or it throws ambiguous; a bound template id is found through its raw form (PI4.1)
+        try { return Find(fl.ItemId, 3); } catch (NoSuchElementException) { }
         if (p == PlatformKind.Windows && d.FindElements(Sessions.ById(p, "navItem")) is var items && items.Count > fl.Index) return items[fl.Index];
-        throw new NoSuchElementException($"no flyout item {fl.Index}{(fl.Id is null ? "" : $" ('{fl.Id}')")} on {p}");
+        throw new NoSuchElementException($"no flyout item '{fl.ItemId}' (index {fl.Index}) on {p}");
     }
 
     IWebElement TabItem(string title)
     {
         if (p == PlatformKind.Windows)
-            return d.FindElements(Sessions.ById(p, NavChrome.WindowsTabItemId)).FirstOrDefault(e => e.GetAttribute("Name") == title)
-                ?? throw new NoSuchElementException($"no tab item '{title}'");
+            return One(d.FindElements(Sessions.ById(p, NavChrome.WindowsTabItemId)).Where(e => e.GetAttribute("Name") == title).ToList(), title);
         var xpath = p == PlatformKind.Android
             ? $"//*[contains(@resource-id,'navigationlayout_bottomtabs') or contains(@resource-id,'navigationlayout_toptabs')]//*[@content-desc='{title}']"
             : $"//XCUIElementTypeTabBar//XCUIElementTypeButton[@label='{title}']";
-        var found = d.FindElements(By.XPath(xpath));
-        return found.Count > 0 ? found[0] : throw new NoSuchElementException($"no tab item '{title}'");
+        return One(d.FindElements(By.XPath(xpath)).ToList(), title);
     }
+
+    // PF2 (rev 3.0, S2): a tab title names exactly one item, or the step fails
+    static IWebElement One(IReadOnlyList<IWebElement> found, string title) => found.Count switch
+    {
+        1 => found[0],
+        0 => throw new NoSuchElementException($"no tab item '{title}'"),
+        _ => throw new InvalidOperationException($"ambiguous tab title '{title}' ({found.Count} items)"),
+    };
 
     IWebElement Find(string id, int seconds = 10)
     {

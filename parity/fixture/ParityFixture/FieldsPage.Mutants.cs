@@ -13,6 +13,7 @@ public partial class FieldsPage
             case "nc-checked-checkbox": Ck.IsChecked = true; break;
             case "nc-selected-radio": Rb.IsChecked = true; break;
             case "nc-range-slider": Sl.Value = 0.4; break;
+            case "nc-range-stepper-interior": St.Value = 2; break; // interior: visible nowhere (loss:stepper-interior-value)
             case "nc-range-stepper": St.Value = 0; break; // the minimum: no platform shows or exposes a stepper's value, only its disabled "−" (5-1)
             case "nc-a11y-label": SemanticProperties.SetDescription(Bt, "Changed action"); break;
             case "nc-a11y-hint": SemanticProperties.SetHint(En, "Changed hint"); break;

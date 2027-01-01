@@ -62,4 +62,15 @@ public class TaxonomyTests
         var h = new[] { R("x", now.AddDays(-1)), R("x", now.AddDays(-10)), R("x", now.AddDays(-29)), R("y", now.AddDays(-1)), R("y", now.AddDays(-2)), R("y", now.AddDays(-31)) };
         Assert.Equal(["x"], Ledger.NeedingRootCause(h, now));
     }
+
+    [Fact] // rev 3.0: the runner agent's prompt seen by the foreign-window detector at an observation is infrastructure;
+           // the app's own dialog, or the same text in another phase, is an assertion. Mutant: every foreign window retried.
+    public void TheRunnerAgentDialogAtAnObservationIsInfrastructure()
+    {
+        const string agent = "ForeignWindowException: home: foreign window before the observation: dialog in UserNotificationCenter";
+        Assert.Equal(ErrorClass.Infrastructure, Taxonomy.Classify(new ErrorEvent(agent, Phase.Observe, "UserNotificationCenter"), new AppState(true, false)).Class);
+        Assert.Equal(ErrorClass.Assertion, Taxonomy.Classify(new ErrorEvent(agent, Phase.Step, "UserNotificationCenter"), new AppState(true, false)).Class);
+        Assert.Equal(ErrorClass.Assertion, Taxonomy.Classify(new ErrorEvent("ForeignWindowException: home: foreign window before the observation: dialog in WeatherTwentyOne", Phase.Observe, null), new AppState(true, false)).Class);
+        Assert.Equal(ErrorClass.Assertion, Taxonomy.Classify(new ErrorEvent("ForeignWindowException: x: foreign window after the observation: foreground pid 12 (notepad)", Phase.Observe, null), new AppState(true, false)).Class);
+    }
 }

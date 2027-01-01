@@ -103,4 +103,17 @@ public class NavChromeTests
         var f = NavChrome.Read(PlatformKind.Ios, Data("ios-nav-level1-modal.xml"));
         Assert.Equal(("", "false", ""), (f.Title.Value, f.Back.Value, f.Tab.Value));
     }
+
+    [Fact] // PO7 on Windows (rev 3.0): the focused manifest element, "" when focus sits outside the manifest; a port whose
+           // launch focus lands on a manifest control differs. Mutant: HasKeyboardfocus ignored.
+    public void Windows_FocusedIdIsTheManifestElementWithKeyboardFocus()
+    {
+        var m = ManifestFile.Parse("""{"pages":{"p":[{"id":"fx_push2","type":"Button"},{"id":"fx_page_nav1","type":"ContentPage"}]}}""");
+        var xml = Data("windows-nav-level1.xml");
+        Assert.Equal("", m.FocusedId(PlatformKind.Windows, SourceParser.Parse(PlatformKind.Windows, xml)).Value);
+        var focusedPush = xml.Replace("HasKeyboardfocus=\"True\"", "HasKeyboardfocus=\"False\"")
+            .Replace("AutomationId=\"fx_push2\" ClassName=\"Button\" FrameworkId=\"XAML\" HasKeyboardfocus=\"False\"", "AutomationId=\"fx_push2\" ClassName=\"Button\" FrameworkId=\"XAML\" HasKeyboardfocus=\"True\"");
+        Assert.Equal("fx_push2", m.FocusedId(PlatformKind.Windows, SourceParser.Parse(PlatformKind.Windows, focusedPush)).Value);
+        Assert.False(m.FocusedId(PlatformKind.Ios, SourceParser.Parse(PlatformKind.Windows, xml)).IsObserved);
+    }
 }

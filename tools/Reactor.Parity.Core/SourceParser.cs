@@ -31,10 +31,27 @@ public static class SourceParser
                 PlatformKind.Android => attrs.GetValueOrDefault("class") ?? e.Name.LocalName,
                 _ => attrs.GetValueOrDefault("LocalizedControlType") ?? e.Name.LocalName,
             };
+            // S1 (rev 3.0): a node inside the platform's tab bar is a tab alias, never the current content page
+            if (e.Ancestors().Any(a => IsTabContainer(platform, a))) attrs[InTabBar] = "1";
+            if (platform == PlatformKind.Ios && !string.IsNullOrEmpty(id) && attrs.GetValueOrDefault("label") == id) attrs[LabelFallback] = "1";
             nodes.Add(new SourceNode(string.IsNullOrEmpty(id) ? null : id, role, attrs));
         }
         return nodes;
     }
+
+    /// <summary>Set on a node inside the platform's tab bar (a synthetic attribute, never a driver's).</summary>
+    public const string InTabBar = "@inTabBar";
+
+    static bool IsTabContainer(PlatformKind platform, XElement e) => platform switch
+    {
+        PlatformKind.Ios or PlatformKind.MacCatalyst => e.Name.LocalName == "XCUIElementTypeTabBar",
+        PlatformKind.Android => (e.Attribute("resource-id")?.Value ?? "") is var r
+            && (r.EndsWith(":id/navigationlayout_bottomtabs", StringComparison.Ordinal) || r.EndsWith(":id/navigationlayout_toptabs", StringComparison.Ordinal)),
+        _ => e.Attribute("ClassName")?.Value == "Microsoft.UI.Xaml.Controls.NavigationViewItem",
+    };
+
+    /// <summary>Set on an iOS node whose accessibility id is only its label (PI2's label fallback), not an identifier.</summary>
+    public const string LabelFallback = "@labelFallback";
 
     /// <summary>The source attribute a field comes from on a platform (§2.7's src cells); null where the field needs a
     /// supplementary read or isn't observable from the source.</summary>

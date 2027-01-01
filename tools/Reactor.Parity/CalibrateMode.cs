@@ -12,6 +12,7 @@ public static class CalibrateMode
     {
         var platform = Sessions.ParsePlatform(a.Get("platform"));
         Sessions.HarnessLaunch = a.Optional("harness-launch") is not null;
+        Foreign.DeviceUdid = a.Optional("udid");
         var outRoot = Directory.CreateDirectory(a.Get("out")).FullName;
         var capturesRoot = a.Optional("captures") ?? Path.Combine(outRoot, "captures");
         // V-14: a calibration counts only when every flow finished in every session; a flow that failed is listed and

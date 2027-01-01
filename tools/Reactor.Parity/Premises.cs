@@ -243,6 +243,22 @@ public static class Premises
                     Thread.Sleep(1000);
                     Series("ended-tab");
                 }
+                if (platform == PlatformKind.Android)
+                {
+                    // V-7's Android sub-premise (rev 3.0, S3): which EndFocus route ends editing with the caret gone. Each
+                    // route starts from the entry focused again; premises-analyze compares each series to the unfocused one.
+                    void Route(string name, Action act)
+                    {
+                        entry.Click(); Thread.Sleep(1500);
+                        try { act(); Rec("route", new { name }); }
+                        catch (Exception ex) { Rec("route-error", new { name, ex.Message }); }
+                        Thread.Sleep(1000);
+                        Series($"ended-{name}");
+                    }
+                    Route("tap", () => (WaitFor(d, platform, "fx_status", 10) ?? throw new InvalidOperationException("fx_status not found")).Click());
+                    Route("hide", () => d.ExecuteScript("mobile: hideKeyboard"));
+                    Route("tap-hide", () => { (WaitFor(d, platform, "fx_status", 10) ?? throw new InvalidOperationException("fx_status not found")).Click(); d.ExecuteScript("mobile: hideKeyboard"); });
+                }
                 if (platform == PlatformKind.Windows)
                 {
                     previous = Caret.StopBlinking();

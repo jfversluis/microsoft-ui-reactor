@@ -43,22 +43,26 @@ public sealed record ClearStep(string Id) : Step;
 public sealed record SwipeStep(string Id, SwipeDirection Direction) : Step;
 public sealed record ScrollToStep(string ContainerId, string ItemId) : Step;
 public sealed record BackStep : Step;
-/// <summary>A tap on the platform's own tab or Shell-tab item by its title: chrome, like Back, where MAUI doesn't carry
-/// the Tab's AutomationId onto the native item (Android's bottom navigation, 5-1 run 53176329519).</summary>
+/// <summary>PF2 (rev 3.0, S2): a tap on the platform's own tab or Shell-tab item by its title — chrome, like Back, where MAUI
+/// doesn't carry the Tab's AutomationId onto the native item (Android's bottom navigation, run 53176329519). Exactly one
+/// item must carry the title: none or several fails the step.</summary>
 public sealed record TabStep(string Title) : Step;
-/// <summary>A Shell flyout item: its template's id where the platform carries it, else the platform's own n-th flyout item
-/// (Windows' NavigationViewItems expose neither the template's content nor the item's title, 5-1 run 53185450139).</summary>
-public sealed record FlyoutStep(int Index, string? Id) : Step;
+/// <summary>PF2 (rev 3.0, S2): a Shell flyout item, by its template's <paramref name="ItemId"/> where the platform exposes it
+/// (it must then be unique), else the platform's own <paramref name="Index"/>-th item (Windows' NavigationViewItems expose
+/// neither their template nor their title, run 53185450139); either way the step **fails unless <paramref name="PageId"/>
+/// becomes the validated current page** (as <see cref="WaitForPageStep"/>), so a wrong index can't pass silently.</summary>
+public sealed record FlyoutStep(int Index, string ItemId, string PageId) : Step;
 public sealed record EndFocusStep(string NeutralId) : Step;
 public sealed record SetThemeStep(Theme Theme) : Step;
 public sealed record RotateStep(Orientation Orientation) : Step;
 public sealed record ResizeStep(int Width, int Height) : Step;
 public sealed record AnswerSystemPromptStep(string Kind, string Choice) : Step;
 public sealed record WaitForStep(string Id) : Step;
-/// <summary>Waits until a manifest page id (PI1a) is shown — a different one from before the last navigating step, when
-/// there was one — and never fails: a page that doesn't change is the navigation oracle's to report at the next
-/// checkpoint, so a navigation mutant reaches it instead of stopping the flow (NC-nav-tab, NC-selected-tab).</summary>
-public sealed record WaitForPageStep : Step;
+/// <summary>PF2 (rev 3.0, S2): waits until the **validated current page** (the navigation oracle's <c>pages</c>: content
+/// page ids outside the tab bar, label fallbacks rejected) is <paramref name="PageId"/>, or — without one — until it is
+/// non-empty and differs from the one before the last navigating step. A timeout **fails the step** (PF3); the flow's next
+/// checkpoint is then captured as it stands, so a navigation mutant still meets the navigation oracle.</summary>
+public sealed record WaitForPageStep(string? PageId = null) : Step;
 public sealed record ExpectStep(string Id, Expectation Expectation) : Step;
 public sealed record CheckpointStep(string Name, IReadOnlyList<string> Masks) : Step;
 
@@ -87,7 +91,7 @@ public sealed class FlowBuilder
     public FlowBuilder Swipe(string id, SwipeDirection direction) => Add(new SwipeStep(Id(id), direction));
     public FlowBuilder ScrollTo(string containerId, string itemId) => Add(new ScrollToStep(Id(containerId), Id(itemId)));
     public FlowBuilder Back() => Add(new BackStep());
-    public FlowBuilder Flyout(int index, string? id = null) => Add(new FlyoutStep(index, id is null ? null : Id(id)));
+    public FlowBuilder Flyout(int index, string itemId, string pageId) => Add(new FlyoutStep(index, Id(itemId), Id(pageId)));
     public FlowBuilder Tab(string title) => title.Contains('\'') ? throw new ArgumentException("a tab title with a quote", nameof(title)) : Add(new TabStep(title));
     public FlowBuilder EndFocus(string neutralId) => Add(new EndFocusStep(Id(neutralId)));
     public FlowBuilder SetTheme(Theme theme) => Add(new SetThemeStep(theme));
@@ -95,7 +99,7 @@ public sealed class FlowBuilder
     public FlowBuilder Resize(int width, int height) => Add(new ResizeStep(width, height));
     public FlowBuilder AnswerSystemPrompt(string kind, string choice) => Add(new AnswerSystemPromptStep(kind, choice));
     public FlowBuilder WaitFor(string id) => Add(new WaitForStep(Id(id)));
-    public FlowBuilder WaitForPage() => Add(new WaitForPageStep());
+    public FlowBuilder WaitForPage(string? pageId = null) => Add(new WaitForPageStep(pageId is null ? null : Id(pageId)));
     public FlowBuilder Expect(string id, Expectation expectation) => Add(new ExpectStep(Id(id), expectation));
 
     public FlowBuilder Checkpoint(string name, params string[] masks)
@@ -121,7 +125,16 @@ public static class Settle
 {
     public sealed record Probe(Func<string> Source, Func<RgbaImage> Screenshot, Action<TimeSpan> Sleep, Func<TimeSpan> Elapsed);
 
-    public sealed record Result(bool Settled, string Phase, int SourceReads, int Screenshots, TimeSpan Took);
+    /// <param name="Changed">For an unsettled source: the digest lines that differed between the last two reads (before →
+    /// after), so the report names what kept changing instead of only that something did.</param>
+    public sealed record Result(bool Settled, string Phase, int SourceReads, int Screenshots, TimeSpan Took, string? Changed = null);
+
+    static string Changes(string before, string after)
+    {
+        var a = before.Split('\n').ToHashSet(StringComparer.Ordinal);
+        var b = after.Split('\n').ToHashSet(StringComparer.Ordinal);
+        return string.Join(" ‖ ", a.Except(b).Take(3).Select(l => "- " + l).Concat(b.Except(a).Take(3).Select(l => "+ " + l)));
+    }
 
     public static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(250);
 
@@ -130,12 +143,13 @@ public static class Settle
         int reads = 0, shots = 0;
         var start = p.Elapsed();
         var last = p.Source(); reads++;
+        string? changed = null;
         while (true)
         {
-            if (p.Elapsed() - start > bound) return new(false, "source", reads, shots, p.Elapsed() - start);
+            if (p.Elapsed() - start > bound) return new(false, "source", reads, shots, p.Elapsed() - start, changed);
             p.Sleep(Interval);
             var next = p.Source(); reads++;
-            if (next != last) { last = next; continue; }
+            if (next != last) { changed = Changes(last, next); last = next; continue; }
             var a = p.Screenshot(); shots++;
             p.Sleep(Interval);
             var b = p.Screenshot(); shots++;
