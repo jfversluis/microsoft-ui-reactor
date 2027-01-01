@@ -454,6 +454,40 @@ internal sealed class DirectViewHost : Grid
     }
 }
 
+#if IOS || MACCATALYST
+/// <summary>
+/// iOS and Mac Catalyst (spec 905 §4.12, the nested-list hang): a disconnected view's native and the native it sits in
+/// (a direct view's host Grid, which nothing else keeps once the view is gone) keep their managed peers until Core
+/// Animation's next commit is over. The disconnect leaves the pair detached but marks the view for layout; if the host's
+/// peer were collected before that commit, its native would still be alive (its release queued for a later turn) and
+/// MAUI's safe-area walk from the view (<c>UIView.Superview</c>) couldn't marshal it: the exception lands in AppKit's
+/// commit observer on Mac Catalyst, which spins (CI: CollectionView_Nested_InnerListsLeaveTheOuterRows [direct]).
+/// </summary>
+internal static class ReleasedPeers
+{
+    private static List<Foundation.NSObject>? s_held;
+
+    public static void Hold(IView view)
+    {
+        if (view.Handler?.PlatformView is not UIKit.UIView native) return;
+        var first = s_held is null;
+        (s_held ??= []).Add(native);
+        try
+        {
+            if (native.Superview is { } host) s_held.Add(host);
+        }
+        catch (ObjCRuntime.RuntimeException)
+        {
+            // Its peer is gone already: nothing to hold.
+        }
+        if (!first) return;
+        // A block queued now runs after this turn's commit; the one it queues, after the next turn's.
+        CoreFoundation.DispatchQueue.MainQueue.DispatchAsync(static () =>
+            CoreFoundation.DispatchQueue.MainQueue.DispatchAsync(static () => s_held = null));
+    }
+}
+#endif
+
 /// <summary>What happens to a view once Reactor has removed it.</summary>
 internal static class RemovedViews
 {
@@ -482,7 +516,7 @@ internal static class RemovedViews
                 if (!MountRecords.MayRelease(loaded, null)) return;
                 try
                 {
-                    if (loaded.Handler is not null) loaded.DisconnectHandlers();
+                    if (loaded.Handler is not null) Disconnect(loaded);
                 }
                 catch (Exception ex)
                 {
@@ -491,6 +525,14 @@ internal static class RemovedViews
             });
             return;
         }
+        Disconnect(view);
+    }
+
+    private static void Disconnect(IView view)
+    {
+#if IOS || MACCATALYST
+        ReleasedPeers.Hold(view);
+#endif
         view.DisconnectHandlers();
     }
 
