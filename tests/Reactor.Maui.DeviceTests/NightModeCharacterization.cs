@@ -1,0 +1,201 @@
+using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hosting;
+using Microsoft.UI.Reactor.Maui;
+using Microsoft.UI.Reactor.Maui.Direct;
+using Microsoft.UI.Reactor.Maui.Handlers;
+using static Microsoft.UI.Reactor.Maui.Factories;
+using static Reactor.Maui.DeviceTests.FixtureContext;
+using MauiButton = Microsoft.Maui.Controls.Button;
+using MauiEntry = Microsoft.Maui.Controls.Entry;
+using MauiLabel = Microsoft.Maui.Controls.Label;
+
+namespace Reactor.Maui.DeviceTests;
+
+/// <summary>
+/// Spec 909 V-15 (phase 5's parity harness): on Android, a system night-mode switch changed only text colours, and
+/// ParityFixture's plain-MAUI and Reactor variants changed different ones. This characterizes a page with a label, a
+/// button and an entry (no colour set anywhere) as plain MAUI built in C#, Reactor direct and Reactor Controls, in the
+/// system's light, dark and light again: what the window shows behind the page, the page's and window's backgrounds,
+/// each view's text colour and the button's background. It asserts nothing but that the switch happened.
+/// </summary>
+public static partial class Fixtures
+{
+    private static IEnumerable<Fixture> NightModeFixtures() =>
+    [
+        new("Characterize_NightMode_Defaults [plain]", c => NightModeDefaults(c, null, "plain"), 120, OnDemand: true),
+        .. Renderers.Select(r => new Fixture($"Characterize_NightMode_Defaults [{r.Name}]", c => NightModeDefaults(c, r.Create(), r.Name), 120, OnDemand: true)),
+    ];
+
+    internal sealed record NightState(string Theme, string Behind, string PageBackground, string WindowBackground,
+        string Label, string Button, string ButtonBackground, string Entry);
+
+    private static async Task<List<NightState>> NightModeRun(FixtureContext c, ElementHandlerRegistry? registry, string variant)
+    {
+        var app = Application.Current!;
+        app.UserAppTheme = AppTheme.Unspecified;
+        if (app.RequestedTheme != AppTheme.Light && !await SystemAppearance("light", () => app.RequestedTheme == AppTheme.Light))
+            throw new SkipException("no host sets the system appearance (REACTOR_HOST_APPEARANCE=1)");
+        await c.Settle(800);
+
+        if (registry is null)
+        {
+            var page = new ContentPage
+            {
+                AutomationId = "nm-page",
+                Content = new VerticalStackLayout
+                {
+                    Padding = 12,
+                    Spacing = 8,
+                    Children =
+                    {
+                        new MauiLabel { Text = "label", AutomationId = "nm-label" },
+                        new MauiButton { Text = "button", AutomationId = "nm-button" },
+                        new MauiEntry { Text = "entry", AutomationId = "nm-entry" },
+                    },
+                },
+            };
+            c.Pages.Set(page);
+        }
+        else
+        {
+            c.Show(Page("night", VStack(8,
+                Label("label").AutomationId("nm-label"),
+                Button("button", () => { }).AutomationId("nm-button"),
+                Entry("entry").AutomationId("nm-entry")).Padding(12)) with { AutomationId = "nm-page" }, registry);
+        }
+        var label = await Loaded<IView>(c, "nm-label");
+        var button = c.ById<IView>("nm-button");
+        var entry = c.ById<IView>("nm-entry");
+        var pageView = c.ById<IView>("nm-page");
+        Console.WriteLine($"#   {variant}: label {label.GetType().Name}, button {button.GetType().Name}, entry {entry.GetType().Name}, page {pageView.GetType().Name}");
+        await c.Settle(600);
+
+        var states = new List<NightState>();
+        NightState Read(string theme) => new(theme,
+            NightPlatform.Behind(pageView), NightPlatform.Background(pageView), NightPlatform.WindowBackground(pageView),
+            LookPlatform.Describe(LookPlatform.TextColor(label)), LookPlatform.Describe(LookPlatform.TextColor(button)),
+            NightPlatform.ButtonBackground(button), LookPlatform.Describe(LookPlatform.TextColor(entry)));
+        states.Add(Read("light"));
+        foreach (var to in new[] { AppTheme.Dark, AppTheme.Light })
+        {
+            var name = to == AppTheme.Dark ? "dark" : "light";
+            Check(await SystemAppearance(name, () => app.RequestedTheme == to), $"the system appearance became {name} (MAUI's RequestedTheme)");
+            await c.Settle(1500);
+            states.Add(Read(name));
+        }
+        foreach (var s in states)
+            Console.WriteLine($"#   {variant} {s.Theme,-5}: behind the page {s.Behind}; page bg {s.PageBackground}; window bg {s.WindowBackground}; " +
+                              $"label {s.Label}; button text {s.Button}, bg {s.ButtonBackground}; entry {s.Entry}");
+        c.Unmount();
+        return states;
+    }
+
+    private static async Task NightModeDefaults(FixtureContext c, ElementHandlerRegistry? registry, string variant)
+    {
+#if WINDOWS || MACCATALYST
+        await Task.CompletedTask;
+        throw new SkipException("Android and iOS: the system appearance is switched by the host");
+#else
+        await NightModeRun(c, registry, variant);
+#endif
+    }
+}
+
+/// <summary>Reads for <see cref="Fixtures"/>' night-mode characterization.</summary>
+internal static class NightPlatform
+{
+    /// <summary>What the window shows over the page's bottom area (no view there): the window's composed pixels.</summary>
+    public static string Behind(IView page)
+    {
+#if ANDROID
+        var native = (Android.Views.View)page.Handler!.PlatformView!;
+        var decor = native.RootView!;
+        using var bitmap = Android.Graphics.Bitmap.CreateBitmap(decor.Width, decor.Height, Android.Graphics.Bitmap.Config.Argb8888!)!;
+        using (var canvas = new Android.Graphics.Canvas(bitmap)) decor.Draw(canvas);
+        var at = new int[2];
+        native.GetLocationInWindow(at);
+        var x = at[0] + native.Width / 2;
+        var y = at[1] + (int)(native.Height * 0.85);
+        var pixel = bitmap.GetPixel(x, y);
+        return $"#{pixel & 0xFFFFFF:X6}";
+#elif IOS
+        var native = (UIKit.UIView)page.Handler!.PlatformView!;
+        var window = native.Window ?? throw new CheckFailedException("the page isn't in a window");
+        var point = native.ConvertPointToView(new CoreGraphics.CGPoint(native.Bounds.Width / 2, native.Bounds.Height * 0.85), window);
+        var format = new UIKit.UIGraphicsImageRendererFormat { Scale = 1 };
+        var renderer = new UIKit.UIGraphicsImageRenderer(window.Bounds.Size, format);
+        var image = renderer.CreateImage(_ => window.DrawViewHierarchy(window.Bounds, afterScreenUpdates: true));
+        using var cg = image.CGImage!;
+        var bytes = new byte[4];
+        using var space = CoreGraphics.CGColorSpace.CreateSrgb();
+        using (var context = new CoreGraphics.CGBitmapContext(bytes, 1, 1, 8, 4, space, CoreGraphics.CGImageAlphaInfo.PremultipliedLast))
+            context.DrawImage(new CoreGraphics.CGRect(-point.X, point.Y - window.Bounds.Height + 1, window.Bounds.Width, window.Bounds.Height), cg);
+        return $"#{bytes[0]:X2}{bytes[1]:X2}{bytes[2]:X2}";
+#else
+        return "-";
+#endif
+    }
+
+    /// <summary>The page's own native background.</summary>
+    public static string Background(IView page)
+    {
+#if ANDROID
+        return Drawable(((Android.Views.View)page.Handler!.PlatformView!).Background);
+#elif IOS
+        return Ui(((UIKit.UIView)page.Handler!.PlatformView!).BackgroundColor, ((UIKit.UIView)page.Handler!.PlatformView!).TraitCollection);
+#else
+        return "-";
+#endif
+    }
+
+    /// <summary>The window's background (Android: the decor view's; iOS: the UIWindow's).</summary>
+    public static string WindowBackground(IView page)
+    {
+#if ANDROID
+        return Drawable(((Android.Views.View)page.Handler!.PlatformView!).RootView?.Background);
+#elif IOS
+        var w = ((UIKit.UIView)page.Handler!.PlatformView!).Window;
+        return w is null ? "-" : Ui(w.BackgroundColor, w.TraitCollection);
+#else
+        return "-";
+#endif
+    }
+
+    public static string ButtonBackground(IView button)
+    {
+#if ANDROID
+        return button.Handler?.PlatformView switch
+        {
+            Google.Android.Material.Button.MaterialButton m => m.BackgroundTintList is { } list ? $"#{list.DefaultColor & 0xFFFFFF:X6}" : "tint null",
+            Android.Views.View v => Drawable(v.Background),
+            _ => "-",
+        };
+#elif IOS
+        return button.Handler?.PlatformView switch
+        {
+            UIKit.UIButton b => Ui(b.BackgroundColor, b.TraitCollection),
+            _ => "-",
+        };
+#else
+        return "-";
+#endif
+    }
+
+#if ANDROID
+    private static string Drawable(Android.Graphics.Drawables.Drawable? d) => d switch
+    {
+        null => "none",
+        Android.Graphics.Drawables.ColorDrawable cd => $"#{cd.Color.ToArgb() & 0xFFFFFF:X6}",
+        _ => d.GetType().Name,
+    };
+#elif IOS
+    private static string Ui(UIKit.UIColor? color, UIKit.UITraitCollection traits)
+    {
+        if (color is null) return "none";
+        color.GetRGBA(out var r, out var g, out var b, out var a);
+        var resolved = color.GetResolvedColor(traits);
+        resolved.GetRGBA(out r, out g, out b, out a);
+        return $"#{(int)Math.Round(r * 255):X2}{(int)Math.Round(g * 255):X2}{(int)Math.Round(b * 255):X2}{(a < 0.999 ? $"@{a:0.00}" : "")}";
+    }
+#endif
+}

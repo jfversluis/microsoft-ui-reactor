@@ -1,0 +1,55 @@
+# TEMPORARY (maui/fix-android-theme, V-15): the Android device tests on a CI emulator, for sessions that can't run the
+# local one. A push whose head commit message contains [run:android-probe] runs the filtered device tests below on an
+# API 35 emulator (ParityFixture's V-15 measurement ran on the same image), with the host answering appearance
+# requests. Remove before merging.
+name: Android device probe (temporary)
+
+on:
+  push:
+    branches: [maui/fix-android-theme]
+
+permissions:
+  contents: read
+
+jobs:
+  android-probe:
+    if: contains(github.event.head_commit.message, '[run:android-probe]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      PROBE_FILTER: Characterize_NightMode_Defaults
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Install the maui-android workload (infrastructure retries)
+        run: for i in 1 2 3 4; do dotnet workload install maui-android && exit 0; echo "::warning::workload install attempt $i failed (infrastructure)"; sleep 180; done; exit 1
+      - name: Build the device tests (Android, x64)
+        run: dotnet build tests/Reactor.Maui.DeviceTests -f net11.0-android -r android-x64 -c Debug -p:EmbedAssembliesIntoApk=true -nologo -v:q
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Device tests
+        timeout-minutes: 80
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          REACTOR_HOST_APPEARANCE: "1"
+          REACTOR_DEVICE_TEST_TIMEOUT: "2400"
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_7
+          ram-size: 4096M
+          cores: 4
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot-save -noaudio -no-boot-anim
+          emulator-boot-timeout: 900
+          script: adb shell cmd uimode night no; REACTOR_DEVICE_TEST_FILTER="$PROBE_FILTER" bash tests/Reactor.Maui.DeviceTests/run.sh android; echo "run.sh exit $?" > artifacts/device-tests/exit.txt; adb shell cmd uimode night no
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-device-probe
+          path: artifacts/device-tests/

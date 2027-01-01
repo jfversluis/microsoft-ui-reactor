@@ -80,6 +80,7 @@ public static partial class Fixtures
         .. InputInFlightFixtures(),
         .. EntryAutocapFixtures(),
         .. EntryParityFixtures(),
+        .. NightModeFixtures(),
         .. WindowsGateFixtures(),
         .. WindowsDesktopFixtures(),
         .. CarouselWindowsFixtures(),
