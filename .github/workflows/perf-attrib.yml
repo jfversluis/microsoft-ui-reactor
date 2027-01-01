@@ -1,0 +1,80 @@
+# Temporary attribution run (not for merge): the fork stack's cost on the new upstream main (sync 2), and
+# upstream's own drift since sync 1. Mirrors perf-compare.yml's shards (trusted scripts from this branch = upstream
+# main 3cc7e955 + this file; base and head each in their own worktree; interleaved on one runner per job).
+name: Perf attribution (sync 2)
+on:
+  push:
+    branches: ['perf/attrib-*']
+permissions:
+  contents: read
+jobs:
+  perf:
+    name: ${{ matrix.name }}
+    runs-on: windows-latest
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 'jit-stocks-a upstream 3cc7e955 vs sync2', legs: 'Headline,SkipFloor,RowMemo', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7c3e8b23975aef7cdb366b6dbe70b5650c98f55f' }
+          - { name: 'jit-stocks-b upstream 3cc7e955 vs sync2', legs: 'Headline,SkipFloor,RowMemo', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7c3e8b23975aef7cdb366b6dbe70b5650c98f55f' }
+          - { name: 'jit-workloads upstream 3cc7e955 vs sync2', legs: 'KeyedList,Flex,DataGrid', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7c3e8b23975aef7cdb366b6dbe70b5650c98f55f' }
+          - { name: 'jit-micro upstream 3cc7e955 vs sync2', legs: 'Micro', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7c3e8b23975aef7cdb366b6dbe70b5650c98f55f' }
+          - { name: 'aot-stocks upstream 3cc7e955 vs sync2', legs: 'Headline,SkipFloor', mode: aot, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7c3e8b23975aef7cdb366b6dbe70b5650c98f55f' }
+          - { name: 'aot-keyed upstream 3cc7e955 vs sync2', legs: 'KeyedList', mode: aot, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7c3e8b23975aef7cdb366b6dbe70b5650c98f55f' }
+          - { name: 'aot-flex upstream 3cc7e955 vs sync2', legs: 'Flex', mode: aot, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7c3e8b23975aef7cdb366b6dbe70b5650c98f55f' }
+          - { name: 'aot-datagrid upstream 3cc7e955 vs sync2', legs: 'DataGrid', mode: aot, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7c3e8b23975aef7cdb366b6dbe70b5650c98f55f' }
+          - { name: 'drift jit-stocks upstream 7d7284f9 vs 3cc7e955', legs: 'Headline,SkipFloor,RowMemo', mode: jit, base: '7d7284f94e64b50d72ba2beec9430415e13c949c', head: '3cc7e955f2d06a07188959367a0e2ba5de83353e' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Base + head worktrees
+        id: resolve
+        shell: pwsh
+        env:
+          BASE: ${{ matrix.base }}
+          HEAD_REF: ${{ matrix.head }}
+        run: |
+          $prTree = Join-Path $env:RUNNER_TEMP 'pr-tree'; $baseTree = Join-Path $env:RUNNER_TEMP 'base-tree'
+          git worktree add --force --detach $prTree $env:HEAD_REF 2>&1 | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "head $env:HEAD_REF" }
+          git worktree add --force --detach $baseTree $env:BASE 2>&1 | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "base $env:BASE" }
+          "pr_tree=$prTree" | Out-File $env:GITHUB_OUTPUT -Append
+          "base_tree=$baseTree" | Out-File $env:GITHUB_OUTPUT -Append
+      - name: Run perf benchmark
+        shell: pwsh
+        env:
+          PR_TREE: ${{ steps.resolve.outputs.pr_tree }}
+          BASE_TREE: ${{ steps.resolve.outputs.base_tree }}
+          HEAD_SHA: ${{ matrix.head }}
+          BASE_SHA: ${{ matrix.base }}
+          SHARD_MODE: ${{ matrix.mode }}
+          SHARD_LEGS: ${{ matrix.legs }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OUT_DIR: ${{ runner.temp }}\perf-out
+        run: |
+          $extra = @{}
+          if ($env:SHARD_MODE -eq 'aot') { $extra['Aot'] = $true }
+          ./tests/stress_perf/ci/Run-PerfBenchmark.ps1 `
+            -Root $env:PR_TREE -BaselineRoot $env:BASE_TREE `
+            -Legs ($env:SHARD_LEGS -split ',') `
+            -Percent 50 -Duration 10 -Reps 12 -Warmup 2 -PinAffinity `
+            -DefenderExclude -HeadSha $env:HEAD_SHA -BaseSha $env:BASE_SHA `
+            -RunUrl $env:RUN_URL -OutDir $env:OUT_DIR @extra
+          if (Test-Path "$env:OUT_DIR/comment.md") { Get-Content "$env:OUT_DIR/comment.md" | Out-File $env:GITHUB_STEP_SUMMARY -Append }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: perf-${{ strategy.job-index }}
+          path: |
+            ${{ runner.temp }}/perf-out
+            !${{ runner.temp }}/perf-out/aot
