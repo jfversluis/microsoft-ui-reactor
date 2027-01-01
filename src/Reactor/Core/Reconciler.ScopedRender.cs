@@ -26,7 +26,11 @@ public sealed partial class Reconciler
             Owner = owner;
             Node = node;
             Parent = parent;
-            Root = parent.Target is ComponentRerender above && above.Owner == owner ? above.Root : parent;
+            // An ancestor is recognised by its exact callback: anything else, such as a handler's multicast
+            // `before + ctx.RequestRerender`, is the request to call as it is (the fork's
+            // Lifecycle_DepthCap_MulticastParentIsInvoked, spec 901 §12.4), not walked past.
+            Root = parent.Target is ComponentRerender above && ReferenceEquals(parent, above.Callback) && above.Owner == owner
+                ? above.Root : parent;
             Callback = Invoke;
         }
 
