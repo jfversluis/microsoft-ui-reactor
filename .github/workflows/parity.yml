@@ -317,7 +317,7 @@ jobs:
           $flows = (Get-ChildItem parity/apps/$env:APP/flows/bin/Release -Recurse -Filter Flows.dll | Select-Object -First 1).FullName
           $common = @('--platform','windows','--harness-launch','--flows',$flows,'--manifest',"parity/apps/$env:APP/manifest.json",'--observability','parity/observability.json')
           if ($clock) { $common += @('--clock-hour', $clock) }
-          if ('${{ contains(github.event.head_commit.message, '[win-input:mouse]') }}' -eq 'true') { $env:PARITY_WIN_INPUT = 'mouse' }
+          if ('${{ contains(github.event.head_commit.message, '[win-input:keyboard]') }}' -eq 'true') { $env:PARITY_WIN_INPUT = 'keyboard' }
           dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll run @common --original $exe --app-name $env:APP --pixels measure --out out/pc
           "PC: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
           dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll calibrate @common --original $exe --n 10 --out out/calibrate

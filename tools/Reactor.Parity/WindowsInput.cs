@@ -9,11 +9,12 @@ public static partial class WindowsInput
     const byte VkShift = 0x10;
     const uint KeyUp = 0x0002;
 
-    /// <summary>The normalization before each launch: a Shift tap (keyboard: the focus rectangle always drawn), or with
-    /// <c>PARITY_WIN_INPUT=mouse</c> a one-pixel mouse move and back (never drawn) — V-9 measures both.</summary>
+    /// <summary>The normalization before each launch (V-9): a one-pixel mouse move and back, so the focus rectangle is
+    /// never drawn (Calculator 12/12, W21 12/12 sessions, run 53195489938). <c>PARITY_WIN_INPUT=keyboard</c> takes a Shift
+    /// tap instead, which draws it in every session (run 53191956541) — kept for measurement.</summary>
     public static void Normalize()
     {
-        if (Environment.GetEnvironmentVariable("PARITY_WIN_INPUT") == "mouse") MouseNudge(); else ShiftTap();
+        if (Environment.GetEnvironmentVariable("PARITY_WIN_INPUT") == "keyboard") ShiftTap(); else MouseNudge();
     }
 
     public static void MouseNudge()

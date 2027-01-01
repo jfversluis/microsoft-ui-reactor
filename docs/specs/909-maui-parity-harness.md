@@ -5,7 +5,7 @@ iOS, Android, Mac Catalyst and Windows. Phase 5 builds the machine that produces
 drives the original and the port with **one script**, compares what each shows (text, control states, navigation,
 semantics, pixels) and writes a report a reviewer can read. It stacks on 4g-3's head (`d00b3b5f5`).
 
-**Status: revision 2.6 (approved at 2.3; 2.4 is a docs update from PR #39's review, §0.6; 2.5 records the orchestrator's decisions on 5-1's first premise results, §0.7; 2.6 records the page-id rule, §0.8; 2.7 records 5-1 implementation choices, §0.9; 2.8 records 5-1's first results after the pause, §0.10). 5-1 (the harness skeleton and the premises) is in progress.** Revision 0 (`407cbbeef`) was reviewed in
+**Status: revision 2.6 (approved at 2.3; 2.4 is a docs update from PR #39's review, §0.6; 2.5 records the orchestrator's decisions on 5-1's first premise results, §0.7; 2.6 records the page-id rule, §0.8; 2.7 records 5-1 implementation choices, §0.9; 2.8 records 5-1's first results after the pause, §0.10; 2.9 adds Windows input normalization and the Android theme finding, §0.11). 5-1 (the harness skeleton and the premises) is in progress.** Revision 0 (`407cbbeef`) was reviewed in
 round 1 (R1–R18, m1–m11; §0.1); revision 1 (`fbb984aab`) in round 2, where both families confirmed R4–R7, R9, R10,
 R12, R13 and R18 resolved and asked for a small revision 2 (T1–T13 and minors; §0.2). §2 is the characterization
 (step 1 of the gate); §2.7 is the field × platform × role observability matrix, read from the probe's recorded page
@@ -187,6 +187,14 @@ minors; the orchestrator's decisions are applied as follows.
 | 6 | MAUI doesn't carry a Shell `Tab`'s AutomationId onto Android's bottom-navigation item (WeatherTwentyOne, run 53176329519) | Flows get a **Tab(title)** chrome step, like Back: the platform's own tab item by its title. The Tab ids stay in the manifest and are compared where they surface | PF2 |
 | 7 | Calibration exited 0 with a flow that failed in all ten sessions (WeatherTwentyOne's favorites) | A calibration counts only when every flow finished in every session; flow errors are listed in `calibration.json` and fail it | §4, V-14 |
 | 8 | V-12 on Windows: `Set-Date` read back the target, but the app launched after it rendered the real hour and the runner's clock ended 8 h ahead (the VM's time sync undid the move; run 53179472509) | Windows takes V-12 (1)'s `tzutil` route: a fixed-offset, no-DST system zone per offset, restored after the run. Android's `persist.sys.timezone` route rendered the target hour in both apps (run 53176329519) | V-12 |
+
+### 0.11 Revision 2.9 (V-9 on Windows; no rule weakened)
+
+| # | Finding (5-1) | Change | Where |
+|---|---|---|---|
+| 1 | WinUI draws the initially focused element's focus rectangle only when the desktop's last input was the keyboard, and that varied between sessions: WeatherTwentyOne's Home flyout item had it in some launches and not others (PC port vs original, 804 px; all ten calibration captures with it in run 53179472509, without it in run 53189383136) | **PR4a. Windows input normalization:** before every launch the harness moves the mouse one pixel and back, so the rectangle is never drawn (Calculator 12/12 and WeatherTwentyOne 12/12 sessions, run 53195489938); a Shift tap instead drew it in every session (run 53191956541), kept as a measurement switch only. Both apps get the same normalization | PR4, V-9 |
+| 2 | V-9 measured on Calculator and WeatherTwentyOne (runs 53191956541, 53195489938): client 1024 × 688 at (8, 40) in every capture; ten launches 0 px apart on all eight Calculator checkpoints; NC-offset-win (26,791 px) and NC-chrome-win (46,256 px) caught | V-9 **passes** with PR4a | V-9 |
+| 3 | V-15 on Android: `cmd uimode night` changes only text colours (MAUI's activity handles the uiMode change itself; the page background keeps its light colour), 10/10 stable — and ParityFixture's XAML and Reactor direct variants respond **differently** (XAML: the entry text turns white; direct: the labels turn white and the button text black) | A renderer finding, filed with the evidence (run 53174419925), not a harness change; Android's theme flows compare what the switch shows | V-15 |
 
 ## 1. The phase
 
@@ -712,6 +720,9 @@ a field whose cell says **read**.
 - **PR4. Windows launch** (m11): the harness starts the exe, polls the process's main window handle every 250 ms for
   up to 60 s (an untitled window has one, A2), then attaches WinCore with `appTopLevelWindow`; no handle in 60 s is
   *app did not show a window* (an assertion, unless PK1's allowlist names the cause).
+- **PR4a. Windows input normalization** (rev 2.9, V-9): before every launch the harness moves the mouse one pixel and
+  back, so WinUI never draws the initial focus rectangle (it draws it only after keyboard input, which varied between
+  sessions); the same for both apps.
 - **PR5. Emulator lifecycle** (m11): the emulator runs with `-no-snapshot-save`; the harness kills it itself at the
   end (`adb emu kill`, then the process), within a bounded step (S10).
 - **PR6. Android's fallback ingestion contract** (R4, m10). A local Android run (this Mac's `emulator-5560`) is
