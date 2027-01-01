@@ -787,7 +787,13 @@ MAUI already did:
   that subscribe to an outside source or acquire during render; both renderers' kernel hosts flush those right after
   the render (`FlushRenderEffects`), MAUI's since this sync.
 - **The render scope** a component renders under is the core's thread-static `ContextScope.Current`, which WinUI's
-  built-in strings read (#1871).
+  built-in strings read (#1871). MAUI restores the outer value after each render.
+- **Keyed moves** (#2021). The core's diff already moves a keyed child; WinUI's host now moves it in place
+  (`UIElementCollection.Move`), so it stays loaded and keeps focus. MAUI's host still removes it and inserts it
+  again, since a MAUI `Layout` has no move: a reordered MAUI child is detached and reattached.
+- **The render-purity analyzers** (#1926, REACTOR_STATE_002–008) bind to `Microsoft.UI.Reactor.Core.Component`, MAUI's
+  component type too, and ship in both packages. `ShouldUpdate()` is declared on the core's `ReactorComponent`, so
+  the analyzer looks for it on `Component`'s bases.
 
 ## 14. Phase 3c: echo
 

@@ -258,13 +258,20 @@ Conventions for contributors:
 
 ### Changed
 
+- **MAUI renderer (spec 901 §13.8).** The built-in hooks that subscribe to a source outside the tree
+  (`UseObservable`, `UseObservableProperty`, `UseExternalStore`, `UseCollection`) subscribe right after
+  their component renders, as on WinUI (#1918), so a change raised while the children mount isn't missed.
+  A component's own effects still run after the commit, deepest first. Upstream's render-purity analyzers
+  (REACTOR_STATE_002–008) ship in the MAUI package too and apply to MAUI components.
+
 - **Reordering keyed children no longer raises `Unloaded` and `Loaded` on them (spec 042).** `VStack`,
   `FlexColumn`, `Grid` and the other panels now move a child in place instead of removing it and adding
   it back, so it also keeps keyboard focus. The same goes for a replaced child with an exit
   `.Transition(...)`, which now stays loaded until its exit ends. If that child also has
   `.LayoutAnimation()` or `.Animate()`, it glides to its place behind the replacement while it exits,
   where it used to jump there. If native code counted on those events to notice a reorder, it needs
-  another signal.
+  another signal. This is WinUI's: the MAUI renderer still removes a moved child and adds it back, since
+  MAUI layouts have no move (spec 901 §13.8).
 
 ### Deprecated
 
