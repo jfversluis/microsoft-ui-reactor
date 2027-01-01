@@ -88,6 +88,9 @@ public sealed record PageElement(string? Title, Element? Content) : Element
 /// </summary>
 public sealed record NavigationStackElement(Element?[] Pages) : Element
 {
+    /// <summary>Automation id of the navigation page, applied once at mount (as a page's).</summary>
+    public string? AutomationId { get; init; }
+
     public Action<int>? OnPopped { get; init; }
 
     /// <summary>
@@ -128,6 +131,9 @@ public sealed record TabsElement(Element?[] Pages, int SelectedIndex, Action<int
 /// <summary>A flyout (drawer) beside a detail page. Controlled by <see cref="IsPresented"/>.</summary>
 public sealed record FlyoutElement(Element? Flyout, Element? Detail, bool IsPresented, Action<bool>? OnIsPresentedChanged = null) : Element
 {
+    /// <summary>Automation id of the flyout page, applied once at mount (as a page's).</summary>
+    public string? AutomationId { get; init; }
+
     public FlyoutLayoutBehavior? LayoutBehavior { get; init; }
 }
 

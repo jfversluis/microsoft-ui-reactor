@@ -552,6 +552,7 @@ internal sealed class ShellHandler : Reactor.Hosting.IElementHandler<ShellElemen
     public ReactorShell Mount(HandlerContext<ShellElement> context, ShellElement element)
     {
         var shell = new ReactorShell { Declared = element.Selected };
+        if (element.AutomationId is { } automationId) shell.AutomationId = automationId;
         var node = context.Node;
         shell.ReportSelected = key =>
         {
@@ -587,6 +588,7 @@ internal sealed class ShellHandler : Reactor.Hosting.IElementHandler<ShellElemen
 
     public void Update(HandlerContext<ShellElement> context, ShellElement oldElement, ShellElement newElement, ReactorShell control)
     {
+        AutomationIds.WarnIfChanged(control, oldElement.AutomationId, newElement.AutomationId, "Shell.AutomationId");
         // A render's presentation is applied at the end of SyncSlots, after the items and selection are
         // staged; a restore (the same element) syncs nothing, so it is applied here.
         var restore = ReferenceEquals(oldElement, newElement);

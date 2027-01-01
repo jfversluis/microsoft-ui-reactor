@@ -10,6 +10,9 @@ namespace Microsoft.UI.Reactor.Maui;
 /// </summary>
 public sealed record ShellElement(string? Selected, Action<string>? OnSelectedChanged, Element?[] Items) : Element
 {
+    /// <summary>Automation id of the Shell, applied once at mount (as a page's).</summary>
+    public string? AutomationId { get; init; }
+
     public string? Title { get; init; }
     public FlyoutBehavior? FlyoutBehavior { get; init; }
 

@@ -206,9 +206,10 @@ Conventions for contributors:
   device tier that runs on the real platform controls. Apart from the animation and input types' moves to
   the shared core (below) and the services types (next entry), it doesn't change the WinUI packages.
 
-- **MAUI renderer: `Tabs` takes an `AutomationId` (spec 909, spec 904 §4.17).** `Tabs(…) with { AutomationId = … }` sets
-  the tabbed page's automation id once, at mount, as a page's does; a later change is ignored and logged once per tabbed
-  page. A port of a XAML `TabbedPage` declaring `AutomationId` can now keep it.
+- **MAUI renderer: the page-like roots take an `AutomationId` (spec 904 §4.17; spec 909, pending, phase 5).**
+  `Tabs(…)`, `NavigationStack(…)`, `Flyout(…)` and `Shell(…)` accept `with { AutomationId = … }`, which sets the
+  `TabbedPage`'s, `NavigationPage`'s, `FlyoutPage`'s or `Shell`'s automation id once, at mount, as a page's does; a later
+  change is ignored and logged once per root. A port of a XAML root declaring `AutomationId` can now keep it.
 - **MAUI renderer: behaviors, HybridWebView, hot-reload state migration (spec 907 §4, §6).** `.Behavior(create, update,
   key)` attaches a MAUI behavior to a view, and `Page(...).Behavior(...)` to a page: created once per native view and
   never by a render, updated in place on every render, identified by its key (or its type and place among the element's

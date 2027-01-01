@@ -304,8 +304,17 @@ public static partial class MatrixCases
         yield return C(typeof(PageElement), nameof(PageElement.AutomationId), typeof(PageAuditTests), nameof(PageAuditTests.APagesAutomationId_IsSetAtMount_AndAChange_WritesNothing_ThrowsNothing_AndWarnsOncePerPage),
             "set at mount; a change writes nothing and throws nothing; warns once per page (an equal render and later changes don't); another page warns; both registries",
             $"the per-page dedup dropped (A1) and the warning dropped (A2): red {Spec}");
-        yield return C(typeof(TabsElement), nameof(TabsElement.AutomationId), typeof(PageAuditTests), nameof(PageAuditTests.TabsAutomationId_IsSetAtMount_AndAChange_WritesNothing_ThrowsNothing_AndWarnsOncePerTabs),
-            "set at mount on the tabbed page; a change writes nothing and throws nothing; warns once per tabbed page; unset leaves MAUI's default; both registries",
+        yield return C(typeof(TabsElement), nameof(TabsElement.AutomationId), typeof(PageAuditTests), nameof(PageAuditTests.APageLikeRootsAutomationId_IsSetAtMount_AndAChange_WritesNothing_ThrowsNothing_AndWarnsOncePerRoot),
+            "set at mount on the tabbed page; a change writes nothing and throws nothing; warns once per tabbed page (another one warns once more); unset leaves MAUI's default, and a later declaration writes nothing and warns; both registries",
+            $"the mount write dropped and the warning dropped: red {Spec}");
+        yield return C(typeof(NavigationStackElement), nameof(NavigationStackElement.AutomationId), typeof(PageAuditTests), nameof(PageAuditTests.APageLikeRootsAutomationId_IsSetAtMount_AndAChange_WritesNothing_ThrowsNothing_AndWarnsOncePerRoot),
+            "set at mount on the navigation page; a change writes nothing and throws nothing; warns once per navigation page (another one warns once more); unset leaves MAUI's default, and a later declaration writes nothing and warns; both registries",
+            $"the mount write dropped and the warning dropped: red {Spec}");
+        yield return C(typeof(FlyoutElement), nameof(FlyoutElement.AutomationId), typeof(PageAuditTests), nameof(PageAuditTests.APageLikeRootsAutomationId_IsSetAtMount_AndAChange_WritesNothing_ThrowsNothing_AndWarnsOncePerRoot),
+            "set at mount on the flyout page; a change writes nothing and throws nothing; warns once per flyout page (another one warns once more); unset leaves MAUI's default, and a later declaration writes nothing and warns; both registries",
+            $"the mount write dropped and the warning dropped: red {Spec}");
+        yield return C(typeof(ShellElement), nameof(ShellElement.AutomationId), typeof(PageAuditTests), nameof(PageAuditTests.APageLikeRootsAutomationId_IsSetAtMount_AndAChange_WritesNothing_ThrowsNothing_AndWarnsOncePerRoot),
+            "set at mount on the Shell; a change writes nothing and throws nothing; warns once per Shell (another one warns once more); unset leaves MAUI's default, and a later declaration writes nothing and warns; both registries",
             $"the mount write dropped and the warning dropped: red {Spec}");
         yield return C(typeof(PageElement), nameof(PageElement.OnAppearing), typeof(PageAuditTests), nameof(PageAuditTests.APagesLifecycle_ReachesTheCurrentCallbacks_AndNothingAfterUnmount),
             "a window-hosted page; each trigger re-armed; the page's own event witnesses every trigger, after unmount too; the current callback; nothing after unmount; both registries",
