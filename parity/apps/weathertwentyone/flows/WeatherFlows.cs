@@ -4,11 +4,12 @@ using static Microsoft.UI.Reactor.Parity.Expectations;
 namespace WeatherTwentyOne.Flows;
 
 // WeatherTwentyOne's flows (spec 909 §5.1, PC2): Home, Favorites and Settings; the Map tab's WebView is excluded (network).
-// Phone idioms navigate by the Shell tab bar, desktop by the locked flyout (its Settings entry is the footer).
+// Phone idioms navigate by the Shell tab bar, by title (Android's bottom navigation doesn't carry the Tab's
+// AutomationId), desktop by the locked flyout (its Settings entry is the footer).
 public static class WeatherFlows
 {
     static FlowBuilder Go(FlowBuilder f, string tab) => f
-        .On(Idiom.Phone, p => p.Tap($"w21_tab_{tab}"))
+        .On(Idiom.Phone, p => p.Tab(char.ToUpperInvariant(tab[0]) + tab[1..]))
         .On(Idiom.Desktop, d => tab == "settings" ? d.Tap("w21_settings_footer") : d.Tap($"w21_fly_{tab}"));
 
     [Flow("home")]

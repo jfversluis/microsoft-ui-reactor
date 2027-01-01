@@ -88,7 +88,8 @@ public static class RunMode
                 if (pc is null) { notes.Add($"{name}/{oc.Observation.Checkpoint}: not reached on the port"); failed = true; continue; }
                 var cmp = ObservationComparer.Compare(oc.Observation, pc.Observation, manifest.Comparable(oc.Observation, pc.Observation), enabled);
                 // PI3a: known missing ids are reported, not failed; an entry the port now satisfies is stale and fails.
-                var km = KnownMissing.Apply(cmp.Differences, platform.ToString(), known, pc.Observation.Elements.Keys.ToList());
+                var km = KnownMissing.Apply(cmp.Differences, platform.ToString(), known,
+                    pc.Observation.Elements.Keys.Concat((pc.Observation.Nav.Pages.Value ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries)).ToList());
                 foreach (var k in km.Used) coverage.Add(new(platform.ToString(), k.Id, CoverageKind.ApprovedRecord, $"known missing id: {k.Reason}; pending {k.Pending}"));
                 foreach (var k in km.Stale) { notes.Add($"{name}/{oc.Observation.Checkpoint}: known-missing entry '{k.Id}' is stale (the port declares it)"); failed = true; }
                 var oracles = Enum.GetValues<Oracle>().Where(x => x != Oracle.Pixels && enabled.Contains(x))

@@ -34,6 +34,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                     case EndFocusStep when p == PlatformKind.MacCatalyst: Sessions.MacKey(d, Sessions.MacEscape); Thread.Sleep(300); break;
                     case EndFocusStep e: Find(e.NeutralId).Click(); break;
                     case BackStep when p is PlatformKind.Android or PlatformKind.Ios: d.Navigate().Back(); break;
+                    case TabStep t: TabItem(t.Title).Click(); break;
                     case BackStep when p is PlatformKind.Windows: Find("NavigationViewBackButton").Click(); break;
                     // UIKit's navigation-bar back button has the identifier BackButton; Mac2 has no W3C back.
                     case BackStep when p is PlatformKind.MacCatalyst: Find("BackButton").Click(); break;
@@ -64,6 +65,18 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
 
     readonly Stopwatch _clock = Stopwatch.StartNew();
     TimeSpan Elapsed() => _clock.Elapsed;
+
+    IWebElement TabItem(string title)
+    {
+        if (p == PlatformKind.Windows)
+            return d.FindElements(Sessions.ById(p, NavChrome.WindowsTabItemId)).FirstOrDefault(e => e.GetAttribute("Name") == title)
+                ?? throw new NoSuchElementException($"no tab item '{title}'");
+        var xpath = p == PlatformKind.Android
+            ? $"//*[contains(@resource-id,'navigationlayout_bottomtabs') or contains(@resource-id,'navigationlayout_toptabs')]//*[@content-desc='{title}']"
+            : $"//XCUIElementTypeTabBar//XCUIElementTypeButton[@label='{title}']";
+        var found = d.FindElements(By.XPath(xpath));
+        return found.Count > 0 ? found[0] : throw new NoSuchElementException($"no tab item '{title}'");
+    }
 
     IWebElement Find(string id, int seconds = 10)
     {

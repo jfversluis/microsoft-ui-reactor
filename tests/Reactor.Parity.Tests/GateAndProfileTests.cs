@@ -96,6 +96,21 @@ public class KnownMissingTests
         Assert.Equal([Tabs], KnownMissing.Apply([], "windows", [Tabs], ["fx_tabs"]).Stale);
     }
 
+    [Fact] // a known page id (PI1a) absent from the port's pages is excused only when it is the whole difference
+           // (5-1, Android: fx_tabs surfaces as a page id in the XAML variant). Mutants: any pages difference excused;
+           // the known id excused while another page also differs.
+    public void AKnownPageIdIsExcusedOnlyWhenItIsTheWholePagesDifference()
+    {
+        Difference Pages(string o, string p) => new(Oracle.Navigation, "<navigation>", "pages", o, p, "value");
+        var only = KnownMissing.Apply([Pages("fx_page_nav1,fx_tabs", "fx_page_nav1")], "android", [Tabs], ["fx_page_nav1"]);
+        Assert.Empty(only.Remaining);
+        Assert.Equal([Tabs], only.Used);
+        Assert.Single(KnownMissing.Apply([Pages("fx_page_nav1,fx_tabs", "fx_page_nav")], "android", [Tabs], ["fx_page_nav"]).Remaining);
+        Assert.Single(KnownMissing.Apply([Pages("fx_page_nav1", "fx_page_nav")], "android", [Tabs], ["fx_page_nav"]).Remaining);
+        Assert.Single(KnownMissing.Apply([Pages("fx_page_nav1,fx_tabs", "fx_page_nav1")], "ios", [Tabs], ["fx_page_nav1"]).Remaining);
+        Assert.Equal([Tabs], KnownMissing.Apply([], "android", [Tabs], ["fx_page_nav1", "fx_tabs"]).Stale);
+    }
+
     [Fact]
     public void TheFixturesSetLoads()
     {

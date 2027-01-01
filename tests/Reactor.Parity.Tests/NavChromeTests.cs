@@ -48,4 +48,35 @@ public class NavChromeTests
     [Fact]
     public void Windows_TabsWithoutTheSelectionRead_AreNotObserved() =>
         Assert.False(NavChrome.Read(PlatformKind.Windows, Data("windows-nav-level1.xml"), selectedTab: null).Tab.IsObserved);
+
+    [Fact]
+    public void Android_PushedPage_HasTitleBackAndTab()
+    {
+        var f = NavChrome.Read(PlatformKind.Android, Data("android-nav-level1.xml"));
+        Assert.Equal(("Level 1", "true", "Nav"), (f.Title.Value, f.Back.Value, f.Tab.Value));
+        Assert.False(f.Modal.IsObserved);
+    }
+
+    [Fact] // NC-nav-back (run 53173525539, where it survived with pages alone): only back differs
+    public void Android_NoBackMutant_DiffersOnBackOnly()
+    {
+        var original = NavChrome.Read(PlatformKind.Android, Data("android-nav-level1.xml"));
+        var port = NavChrome.Read(PlatformKind.Android, Data("android-nav-level1-noback.xml"));
+        Assert.Equal((original.Title, original.Tab), (port.Title, port.Tab));
+        Assert.Equal("false", port.Back.Value);
+    }
+
+    [Fact]
+    public void Android_ModalPush_LosesTheAppBarAndTabs()
+    {
+        var f = NavChrome.Read(PlatformKind.Android, Data("android-nav-level1-modal.xml"));
+        Assert.Equal(("", "false", ""), (f.Title.Value, f.Back.Value, f.Tab.Value));
+    }
+
+    [Fact] // Shell's bottom navigation (WeatherTwentyOne, run 53176329519)
+    public void Android_ShellBottomTabs_NameTheSelectedTab()
+    {
+        var f = NavChrome.Read(PlatformKind.Android, Data("android-w21-home.xml"));
+        Assert.Equal(("St. Louis, Missouri USA", "false", "Home"), (f.Title.Value, f.Back.Value, f.Tab.Value));
+    }
 }

@@ -18,7 +18,7 @@ public static class KnownMissing
 
     static bool Applies(KnownMissingId k, string platform) => k.Platforms.Any(p => string.Equals(p, platform, StringComparison.OrdinalIgnoreCase));
 
-    /// <param name="portDeclares">the ids present in the port's observation at this checkpoint.</param>
+    /// <param name="portDeclares">the ids present in the port's observation at this checkpoint, its page ids included.</param>
     public static Result Apply(IReadOnlyList<Difference> diffs, string platform, IReadOnlyList<KnownMissingId> known, IReadOnlyCollection<string> portDeclares)
     {
         var applicable = known.Where(k => Applies(k, platform)).ToList();
@@ -26,6 +26,17 @@ public static class KnownMissing
         var remaining = new List<Difference>();
         foreach (var d in diffs)
         {
+            if (d.Subject == "<navigation>" && d.Field == "pages")
+            {
+                // a page id (PI1a) the port can't declare: the pages differ by exactly the known ids, nothing else
+                static HashSet<string> Set(string? v) => (v ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+                var o = Set(d.Original); var p = Set(d.Port);
+                var absent = applicable.Where(k => o.Contains(k.Id) && !p.Contains(k.Id)).ToList();
+                o.ExceptWith(absent.Select(k => k.Id));
+                if (absent.Count == 0 || !o.SetEquals(p)) { remaining.Add(d); continue; }
+                foreach (var a in absent) if (!used.Contains(a)) used.Add(a);
+                continue;
+            }
             var k = d.Kind == "missing-id" ? applicable.FirstOrDefault(k => k.Id == d.Subject) : null;
             if (k is null) { remaining.Add(d); continue; }
             if (!used.Contains(k)) used.Add(k);

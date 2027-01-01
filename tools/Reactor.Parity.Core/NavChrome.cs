@@ -51,7 +51,22 @@ public static class NavChrome
 
     public const string WindowsTabItemId = "navViewItem";
 
-    static Fields Android(XDocument doc) => None;
+    /// <summary>MAUI on Android: the navigation layout's app bar (<c>navigationlayout_appbar</c>) holds the toolbar, whose
+    /// TextView is the title and whose "Navigate up" ImageButton is the back affordance; tabs are the items of
+    /// <c>navigationlayout_toptabs</c> (TabbedPage) or <c>navigationlayout_bottomtabs</c> (Shell), the selected one named by
+    /// its <c>content-desc</c>. A modal replaces the window's content with no trace of its depth: not observed.</summary>
+    static Fields Android(XDocument doc)
+    {
+        var all = doc.Descendants().ToList();
+        XElement? ById(string name) => all.FirstOrDefault(e => (A(e, "resource-id") ?? "").EndsWith(":id/" + name, StringComparison.Ordinal));
+        static bool Is(XElement e, string cls) => (A(e, "class") ?? "").EndsWith(cls, StringComparison.Ordinal);
+        var toolbar = ById("navigationlayout_appbar")?.Elements().FirstOrDefault();
+        var title = toolbar?.Elements().FirstOrDefault(e => Is(e, "TextView")) is { } t ? A(t, "text") ?? "" : "";
+        var back = toolbar?.Elements().Any(e => Is(e, "ImageButton") && A(e, "content-desc") == "Navigate up" && A(e, "displayed") != "false") == true;
+        var tab = new[] { "navigationlayout_toptabs", "navigationlayout_bottomtabs" }.Select(ById).OfType<XElement>()
+            .SelectMany(t => t.Descendants()).FirstOrDefault(e => A(e, "selected") == "true" && !string.IsNullOrEmpty(A(e, "content-desc")));
+        return new(FieldValue.Of(title), FieldValue.Of(back ? "true" : "false"), FieldValue.Of(tab is null ? "" : A(tab, "content-desc")), FieldValue.NotObserved);
+    }
 
     static Fields Apple(XDocument doc, string typeAttribute, string? prefix) => None;
 }
