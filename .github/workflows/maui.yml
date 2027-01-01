@@ -43,6 +43,9 @@ on:
       trap:
         description: "Diagnostics: REACTOR_MARSHALED_EXCEPTION_TRAP (1: keep AppKit's trap)"
         default: ""
+      viewhold:
+        description: "Diagnostics: REACTOR_RELEASED_VIEW_HOLD (0: the mutant)"
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
@@ -273,6 +276,7 @@ jobs:
           REACTOR_GC_STRESS_MS: ${{ inputs.gcms }}
           REACTOR_MARSHALED_EXCEPTION_TRAP: ${{ inputs.trap }}
           REACTOR_MARSHAL_DIAG: '1'
+          REACTOR_RELEASED_VIEW_HOLD: ${{ inputs.viewhold }}
 
       - name: Interop acceptance (spec 907 §3.5, §4.5, §5.4, a ReactorInterop=true build)
         # The third-party libraries (BlazorWebView, Syncfusion, SkiaSharp, Maps, CommunityToolkit; spec 907 §5's generated
