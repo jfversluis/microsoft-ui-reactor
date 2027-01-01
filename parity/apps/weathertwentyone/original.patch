@@ -1,5 +1,5 @@
 diff --git a/AppShell.xaml b/AppShell.xaml
-index 15560d9..a23f4c9 100644
+index 15560d9..5334957 100644
 --- a/AppShell.xaml
 +++ b/AppShell.xaml
 @@ -7,7 +7,7 @@
@@ -32,15 +32,15 @@ index 15560d9..a23f4c9 100644
                      <ShellContent ContentTemplate="{DataTemplate page:SettingsPage}"/>
                  </Tab>
              </TabBar>
-@@ -59,7 +59,7 @@
- 
-             <Shell.ItemTemplate>
+@@ -61,7 +61,7 @@
                  <DataTemplate x:DataType="FlyoutItem">
--                    <Grid WidthRequest="44" HeightRequest="68"
-+                    <Grid AutomationId="{Binding Title, StringFormat='w21_fly_{0}'}" WidthRequest="44" HeightRequest="68"
+                     <Grid WidthRequest="44" HeightRequest="68"
                            ColumnDefinitions="44" RowDefinitions="68">
-                         <Image Source="{Binding FlyoutIcon}"
+-                        <Image Source="{Binding FlyoutIcon}"
++                        <Image AutomationId="{Binding Title, StringFormat='w21_fly_{0}'}" Source="{Binding FlyoutIcon}"
                                 VerticalOptions="Center"
+                                HorizontalOptions="Center"                               
+                                HeightRequest="38"
 diff --git a/Pages/FavoritesPage.xaml b/Pages/FavoritesPage.xaml
 index a8e4a52..401629d 100644
 --- a/Pages/FavoritesPage.xaml

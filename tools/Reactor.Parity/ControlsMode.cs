@@ -33,7 +33,9 @@ public static class ControlsMode
             else
             {
                 var app = Path.Combine(a.Get("mutant-apps"), m.Name);
-                var resolved = File.Exists(app) || Directory.Exists(app) ? app : File.Exists(app + ".path") ? File.ReadAllText(app + ".path").Trim() : app;
+                // <name>.apk (UiAutomator2 rejects a path without the extension), <name>.app, <name>, or <name>.path naming it
+                var resolved = new[] { app + ".apk", app + ".app", app }.FirstOrDefault(c => File.Exists(c) || Directory.Exists(c))
+                    ?? (File.Exists(app + ".path") ? File.ReadAllText(app + ".path").Trim() : app);
                 args.AddRange(["--port", resolved]);
             }
             if (oracle == Parity.Oracle.Pixels && a.Optional("thresholds") is null) args.AddRange(["--thresholds", a.Get("default-thresholds")]);

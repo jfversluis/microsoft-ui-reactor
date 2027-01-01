@@ -14,6 +14,10 @@ public static class CalibrateMode
         Sessions.HarnessLaunch = a.Optional("harness-launch") is not null;
         var outRoot = Directory.CreateDirectory(a.Get("out")).FullName;
         var capturesRoot = a.Optional("captures") ?? Path.Combine(outRoot, "captures");
+        // V-14: a calibration counts only when every flow finished in every session; a flow that failed is listed and
+        // fails the calibration (5-1: WeatherTwentyOne's favorites failed 10/10 and calibration still exited 0).
+        var errors = new List<string>();
+        void Fail(string e) { errors.Add(e); Console.Error.WriteLine(e); }
         if (a.Optional("captures") is null)
         {
             var n = int.Parse(a.Get("n", "10"));
@@ -21,6 +25,10 @@ public static class CalibrateMode
             var target = new Sessions.Target(new Uri(a.Get("server", "http://127.0.0.1:4723")), a.Get("original"), bundle, a.Optional("udid"), a.Optional("wdaurl"),
                 a.Optional("wdaport") is { } p ? int.Parse(p) : null, int.Parse(a.Get("systemport", "8221")));
             var env = a.Optional("original-variant") is { } ov ? new Dictionary<string, string> { ["PARITY_VARIANT"] = ov } : [];
+            // the same clock fixture as `run` (V-12): calibration measures the captures the runs will compare
+            var (restoreClock, clockNote, launchTz) = DeviceClock.Fixture(platform, a.Optional("clock-hour"), a.Optional("udid"));
+            if (launchTz is not null) env["TZ"] = launchTz;
+            if (clockNote.Length > 0) Console.WriteLine(clockNote);
             var manifest = RunMode.LoadManifest(a.Get("manifest"));
             var matrix = a.Optional("observability") is { } o ? ObservabilityMatrix.Load(File.ReadAllText(o)) : ObservabilityMatrix.Empty;
             var idiom = Enum.Parse<Idiom>(a.Get("idiom", platform is PlatformKind.Windows or PlatformKind.MacCatalyst ? "Desktop" : "Phone"), ignoreCase: true);
@@ -31,15 +39,16 @@ public static class CalibrateMode
                 {
                     OpenQA.Selenium.Appium.AppiumDriver d;
                     try { d = Sessions.Create(platform, target, env, maximize: true); }
-                    catch (Exception ex) { Console.Error.WriteLine($"{name} #{i}: session: {ex.Message.Split('\n')[0]}"); continue; }
+                    catch (Exception ex) { Fail($"{name} #{i}: session: {ex.Message.Split('\n')[0]}"); continue; }
                     try
                     {
                         d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
                         var r = new FlowRunner(d, platform, manifest, matrix, bundle, Path.Combine(capturesRoot, name, $"{i:00}")).Run(name, build(new FlowBuilder(idiom)));
-                        if (r.Error is not null) Console.Error.WriteLine($"{name} #{i}: {r.Error}");
+                        if (r.Error is not null) Fail($"{name} #{i}: {r.Error}");
                     }
                     finally { Sessions.Close(d); }
                 }
+            restoreClock();
         }
 
         // captures/<flow>/<NN>/<checkpoint>.png → checkpoint "<flow>/<checkpoint>"
@@ -57,9 +66,11 @@ public static class CalibrateMode
             thresholds = result.Thresholds,
             unstable = result.Unstable,
             failure = result.Failure,
+            flowErrors = errors,
             noiseAtTol0 = noise,
         }, ReportWriter.Json));
         Console.WriteLine(result.Failure is null ? $"thresholds {result.Thresholds}; unstable: {string.Join(", ", result.Unstable)}" : $"calibration failed: {result.Failure}");
-        return result.Failure is null && result.Unstable.Count == 0 ? 0 : 1;
+        if (errors.Count > 0) Console.WriteLine($"calibration incomplete: {errors.Count} flow error(s)");
+        return result.Failure is null && result.Unstable.Count == 0 && errors.Count == 0 ? 0 : 1;
     }
 }

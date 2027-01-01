@@ -24,19 +24,11 @@ public static class RunMode
         IReadOnlyDictionary<string, string> portEnv = a.Optional("port-variant") is { } pv ? new Dictionary<string, string> { ["PARITY_VARIANT"] = pv } : new Dictionary<string, string>();
         // V-12 (1): the clock fixture, identical for both apps (PF8). iOS and Mac Catalyst take the zone per launch through
         // the environment; Android and Windows set it on the device before the run and restore it after.
-        var clockNote = "";
-        Action restoreClock = () => { };
-        if (a.Optional("clock-hour") is { } ch)
+        var (restoreClock, clockNote, launchTz) = DeviceClock.Fixture(platform, a.Optional("clock-hour"), a.Optional("udid"));
+        if (launchTz is not null)
         {
-            var offset = ClockFixture.OffsetHours(DateTime.UtcNow, int.Parse(ch));
-            var zone = ClockFixture.IanaZone(offset);
-            clockNote = $"clock: local hour {ch} via {zone} (offset {offset:+0;-0;0} h)";
-            if (platform is PlatformKind.Ios or PlatformKind.MacCatalyst)
-            {
-                originalEnv = new Dictionary<string, string>(originalEnv) { ["TZ"] = zone };
-                portEnv = new Dictionary<string, string>(portEnv) { ["TZ"] = zone };
-            }
-            else restoreClock = DeviceClock.Set(platform, a.Optional("udid"), zone, offset, int.Parse(ch), ref clockNote);
+            originalEnv = new Dictionary<string, string>(originalEnv) { ["TZ"] = launchTz };
+            portEnv = new Dictionary<string, string>(portEnv) { ["TZ"] = launchTz };
         }
         // ParityFixture's negative controls are selected at launch (rev 2.7): the port is the original with one mutant.
         if (a.Optional("port-mutant") is { } pm) portEnv = new Dictionary<string, string>(portEnv) { ["PARITY_MUTANT"] = pm };

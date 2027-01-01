@@ -40,7 +40,7 @@
       {
         "id": "w21_fly_{0}",
         "origin": "added",
-        "type": "Grid",
+        "type": "Image",
         "file": "AppShell.xaml",
         "rule": "boundKey",
         "keyPath": "Title"

@@ -107,4 +107,15 @@ public class ClockFixtureTests
         Assert.Equal(zone, ClockFixture.IanaZone(offset));
         Assert.Equal(target, utc.AddHours(offset).Hour);
     }
+
+    [Fact] // every offset the fixture can pick has a Windows zone at that offset today, without daylight saving
+    public void EveryOffsetHasAFixedWindowsZone()
+    {
+        for (var h = -12; h <= 14; h++)
+        {
+            var zone = TimeZoneInfo.FindSystemTimeZoneById(ClockFixture.WindowsZone(h));
+            Assert.Equal(TimeSpan.FromHours(h), zone.GetUtcOffset(DateTime.UtcNow));
+            Assert.Equal(TimeSpan.FromHours(h), zone.GetUtcOffset(DateTime.UtcNow.AddMonths(6)));
+        }
+    }
 }

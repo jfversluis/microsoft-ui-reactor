@@ -19,7 +19,7 @@ echo "calibrate: exit $?" | tee -a out/summary.txt
 if [ -f "parity/apps/$APP/mutants/mutants.json" ]; then
   # §5.3 negative controls through `controls`: each mutant against the unmutated original, its target oracle alone.
   mkdir -p "$RUNNER_TEMP/mutant-apps"
-  for d in "$RUNNER_TEMP"/mutants/*/; do n=$(basename "$d"); cp "$(ls "$d"src/"$PROJ_DIR"/bin/Release/net11.0-android/*-Signed.apk | head -1)" "$RUNNER_TEMP/mutant-apps/$n"; done
+  for d in "$RUNNER_TEMP"/mutants/*/; do n=$(basename "$d"); cp "$(ls "$d"src/"$PROJ_DIR"/bin/Release/net11.0-android/*-Signed.apk | head -1)" "$RUNNER_TEMP/mutant-apps/$n.apk"; done
   dotnet "$H" controls $common --original "$apk" --app-name "$APP" --mutants "parity/apps/$APP/mutants/mutants.json" \
     --mutant-apps "$RUNNER_TEMP/mutant-apps" --default-thresholds parity/thresholds/floors.json --out out/controls < /dev/null
   echo "controls: exit $?" | tee -a out/summary.txt
