@@ -5,7 +5,7 @@ iOS, Android, Mac Catalyst and Windows. Phase 5 builds the machine that produces
 drives the original and the port with **one script**, compares what each shows (text, control states, navigation,
 semantics, pixels) and writes a report a reviewer can read. It stacks on 4g-3's head (`d00b3b5f5`).
 
-**Status: revision 2.6 (approved at 2.3; 2.4 is a docs update from PR #39's review, §0.6; 2.5 records the orchestrator's decisions on 5-1's first premise results, §0.7; 2.6 records the page-id rule, §0.8; 2.7 records 5-1 implementation choices, §0.9; 2.8 records 5-1's first results after the pause, §0.10; 2.9 adds Windows input normalization and the Android theme finding, §0.11; 3.0 answers the rev 2.5 → 2.9 diff review, §0.12; 3.1 closes the harness-enforcement gaps of its diff check, §0.13; 3.2 closes four more, §0.14; 3.3 closes K1–K2, §0.15; 3.4 recorded V-15 on Android with a standing intentional difference, §0.16, withdrawn by 3.5, which verifies launch-in-theme parity instead and closes G4, §0.17; 3.6 records the orchestrator's decisions on 3.5's results, §0.18; 3.7 answers its diff check, §0.19; 3.8 answers 3.7's, §0.20; 3.9 answers 3.8's, §0.21; 3.10 answers 3.9's, §0.22; 3.11 answers 3.10's, §0.23). 5-1 (the harness skeleton and the premises) is in progress.** Revision 0 (`407cbbeef`) was reviewed in
+**Status: revision 2.6 (approved at 2.3; 2.4 is a docs update from PR #39's review, §0.6; 2.5 records the orchestrator's decisions on 5-1's first premise results, §0.7; 2.6 records the page-id rule, §0.8; 2.7 records 5-1 implementation choices, §0.9; 2.8 records 5-1's first results after the pause, §0.10; 2.9 adds Windows input normalization and the Android theme finding, §0.11; 3.0 answers the rev 2.5 → 2.9 diff review, §0.12; 3.1 closes the harness-enforcement gaps of its diff check, §0.13; 3.2 closes four more, §0.14; 3.3 closes K1–K2, §0.15; 3.4 recorded V-15 on Android with a standing intentional difference, §0.16, withdrawn by 3.5, which verifies launch-in-theme parity instead and closes G4, §0.17; 3.6 records the orchestrator's decisions on 3.5's results, §0.18; 3.7 answers its diff check, §0.19; 3.8 answers 3.7's, §0.20; 3.9 answers 3.8's, §0.21; 3.10 answers 3.9's, §0.22; 3.11 answers 3.10's, §0.23; 3.12 folds in spec 910's amendments A909-0, -1, -2 and -4, §0.24). 5-1 (the harness skeleton and the premises) is in progress.** Revision 0 (`407cbbeef`) was reviewed in
 round 1 (R1–R18, m1–m11; §0.1); revision 1 (`fbb984aab`) in round 2, where both families confirmed R4–R7, R9, R10,
 R12, R13 and R18 resolved and asked for a small revision 2 (T1–T13 and minors; §0.2). §2 is the characterization
 (step 1 of the gate); §2.7 is the field × platform × role observability matrix, read from the probe's recorded page
@@ -363,6 +363,20 @@ no fail path; each requested one narrow change. The orchestrator's decisions:
 | 8 | Calibration (run 53322688861): WeatherTwentyOne's iOS home was still unsettled with the idle wait off — each XCUITest source took 40–53 s (1 read per 10-s settle). A local probe (the iPhone 18 Pro simulator, the same build): 21.7 s for the full source, **0.7 s** without the `visible` attribute (XCUITest computes it per element, slowly where it can't natively) | PF5's settle reads the iOS source without `visible`; the checkpoint's observation (which uses `visible` for the navigation bar, list slots and duplicate ids) still reads the full source once. The settle's screenshots still see any visibility change | PF5 |
 | 7 | Calibration (run 53322688861): WeatherTwentyOne's iOS calibration ran two hours, so two sessions' clocks left the bucket and counted as flow errors, which left the iOS profile out | a calibration session that only lost its clock bucket runs again (at most twice), its captures discarded — never when the attempt already showed a failed expectation, an unsettled checkpoint or a skipped step (tested); the retries are listed in `calibration.json` | §4.1, V-12 |
 | 5 | Calibration (run 53327281615): ParityFixture's Windows `list/list` was unstable — WinUI's scroll indicator holds, then fades out seconds after the page appears, and two frames 250 ms apart matched mid-transient (three sessions shown or half-faded, seven gone; Δ109 in a 3-px column) | PF5 on Windows: the two screenshots that must match are **3 s** apart (`Settle.WindowsQuiet`), so a page counts as settled only after the indicator is gone (tested on a simulated hold-and-fade) | PF5 |
+
+### 0.24 Revision 3.12 (spec 910's amendments A909-0, -1, -2 and -4)
+
+Spec 910 rev 1.1 (phase 6, the ports) was approved with its amendments to this spec; the two design families accepted
+A909-0 to A909-4. The orchestrator's decision: fold A909-0, -1, -2 and -4 in now; **A909-3** (the anchored elapsed-timer
+oracle) is being revised in spec 910 rev 1.2 and follows when final; **A909-5** (app dialogs) and **A909-6** (the region
+activity oracle) are implemented on `maui/phase-06-ports` with the shared machinery.
+
+| # | Amendment | Change | Where |
+|---|---|---|---|
+| A909-0 | PA4's wording: the port links | "copied from the pinned original by the port's project" becomes "**linked** (MSBuild items pointing at the original's files, spec 910 PL4, PL9), never copied or redrawn" | PA4 |
+| A909-1 | The seed seam | PA2b: at a site `app.json`'s `seedSites` lists, an argument-less `new Random()` gains one integer literal, verified on the Roslyn tree; an unlisted or unseeded site, a computed seed or any other change fails (tested); its controls are the app's | PA2b, PA3 |
+| A909-2 | Ids in a repeated view's constructor | PI4c: `<target>.AutomationId = string.Format("<prefix>…{0}…", <key>);` in the constructor, the target the view or a member it creates, the key allowlisted, assigned from a parameter before the statement and never again (tested) | PI4c, PA3 |
+| A909-4 | A named baseline change | PA2c: `baseline.patch` (a package version, or a listed source fix for a class-3 defect with its evidence, fixture, approval, upstream fix and expiry), applied before the AutomationId patch, checked by `patch-check --baseline`, both hashes and the named changes in every report (tested) | PA2c, PA3, §6 |
 
 ## 1. The phase
 
@@ -735,6 +749,14 @@ a field whose cell says **read**.
      two apps show the same thing at the same place after the same steps. Lists whose items a flow must find, scroll
      to or follow across scrolls need a bound key; a list that has none is covered by slots and pixels, reported as
      such in the coverage section.
+- **PI4c. Ids assigned in a repeated view's constructor** (rev 3.12, A909-2). A view type the app instantiates
+  repeatedly in code (WordPuzzle's `GameSquare`) may get statements **in its constructor** of the form
+  `<target>.AutomationId = string.Format("wp_tile_{0}_letter", <key>);`, where `<target>` is the view itself (`this`,
+  or a bare `AutomationId = …`) or a member the constructor creates (its letter label, its number label), one statement
+  per element the flows need, and `<key>` is a member on `app.json`'s `itemKeys` allowlist (`GameSquare.Index` or
+  `Index`) that the constructor assigns from its arguments **before** the statement and nothing reassigns;
+  `patch-check` verifies the placement, the format (a literal with one placeholder and the app's prefix) and the key.
+  At runtime the ids must stay **unique after moves** (PI3, checked at every checkpoint).
 - **PI5. Realization, virtualization and recycling.** Only realized, visible items are observed. The set of visible
   bound-key ids (or the slot count) at a checkpoint must be equal between the apps; a realized-but-invisible item is
   reported, not compared. Recycled cells must carry their **current** item's id: V-3 scrolls past the platform's
@@ -896,14 +918,46 @@ a field whose cell says **read**.
   statement `<existing view variable>.AutomationId = "<literal>";` on its own line directly after the view's
   creation. Ids are string literals (or PI4 bindings), never expressions. No other token changes; no whitespace-only,
   reflowed or reordered lines (m3).
+- **PA2b. The seed seam** (rev 3.12, A909-1). A second patch kind besides AutomationIds: at a site listed in
+  `app.json`'s `seedSites` (file and the original's line), an **argument-less** `new Random()` gains exactly one integer
+  literal argument (`new Random(909)`); nothing else changes. `patch-check` verifies it on the Roslyn tree (the listed
+  site, the empty argument list before, one literal after, no other token changed) and fails on an unlisted site, a
+  listed site the patch doesn't seed, or any other change. The port uses the same literal at the matching site and
+  consumes the generator in the same order. Its controls (the app's, with its port): the patched original launched
+  twice gives identical boards; the unpatched original launched twice gives different boards (P6-15); a flow's tap
+  sequence derived offline is **replayed at runtime** and must reach the win in both apps.
+- **PA2c. A named baseline change** (rev 3.12, A909-4). An original may carry one `baseline.patch`, separate from its
+  AutomationId patch, that together with the pinned submodule forms its **baseline root** (spec 910 PL2a): the tree every
+  port links from and the original's closure builds on (the AutomationId patch applied on top; `fetch-original.sh`
+  applies it first). Both patches' hashes are recorded in every report (`originalPatch`, `baselinePatch`); PA6 compares
+  the baseline root's build with the original's closure's build. A baseline change is one of two kinds, each **named**
+  in `app.json`'s `baseline` (id, reason, the upstream issue) and listed in every report's header (`baselineChanges`):
+  1. **a package version**: only a `PackageReference`'s `Version` attribute changes, to a release that fixes a defect the
+     original hits on the fork's toolchain (DeveloperBalance: Syncfusion.Maui.Toolkit 1.0.12 → 1.0.13,
+     syncfusion/maui-toolkit#436, the Android launch crash); `patch-check` verifies one attribute and nothing else;
+  2. **a source fix**, only for a **PC13 class-3 defect (a crash or data loss) in linked non-UI code**: it needs the
+     defect's characterization evidence, a fixture that fails without the change, the owner's approval, an upstream fix
+     on the owner's pending-approval list, and an **expiry when the pinned original moves**; its listed edits are exact
+     (file, before, after) and `patch-check` verifies exactly those and nothing else. (None exists today: spec 910
+     rev 1's candidate, O3, was withdrawn, spec 910 ⟨C21⟩.)
+
+  A baseline change never touches UI code, and an upstream fix to the pinned original (PA8) retires it. `patch-check
+  --baseline <patch> --app-json <app.json>` checks the baseline patch against the listed changes (an unlisted file, an
+  added or deleted file, a second change or a missing field fails), then judges the AutomationId patch against the
+  baseline root.
 - **PA3. The patch proves itself.** `patch-check` parses every patched XAML file and compares its element tree with
   the original's: identical except the added `AutomationId` attributes; for C#, the patched files' Roslyn syntax trees
   equal the originals' after removing exactly the added initializer members and statements, with trivia compared too
   (whitespace changes fail). It emits the manifest (PI1) and the coverage list (PO11), checks the id rules (PI2,
   PI4), and runs in the harness's tests with fixture patches that smuggle a `Margin`, reflow a line, use a computed id
-  or bind a non-allowlisted key — each must fail.
+  or bind a non-allowlisted key — each must fail; rev 3.12 adds the seed seam's (an unlisted site, a computed seed, a
+  second change on the line, two arguments, a string that reads like a site), PI4c's (a key off the allowlist, the id
+  before the key's assignment, a member the constructor doesn't create, the prefix missing, two placeholders, a key
+  assigned again, an id outside a constructor) and PA2c's (a second bump, an unlisted or added file, a listed change
+  not made, an unnamed change, a source fix without its approval or expiry, UI code).
 - **PA4. One identity for both apps** (R10). The port uses the original's `ApplicationId`, `ApplicationTitle`,
-  display version and icon and splash assets (copied from the pinned original by the port's project, not redrawn),
+  display version and icon and splash assets (**linked** from the pinned original by the port's project — MSBuild items
+  pointing at the original's files, spec 910 PL4 and PL9 — never copied or redrawn; rev 3.12, A909-0),
   so the OS chrome, window title and launcher show the same; the harness installs one app at a time (uninstall, then
   install) and records both apps' installed identity.
 - **PA5. The same build, in the original's own closure** (R10, Q-2, Q-3). The original builds from a copy of its

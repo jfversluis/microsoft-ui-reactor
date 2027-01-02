@@ -244,6 +244,11 @@ public static class RunMode
                     ["pixelLosses"] = pixels.Entry is { } tu ? string.Join("; ", tu.Unstable.Select(u => $"{ThresholdsEntry.LossId(tu.Profile, u.Checkpoint)} ({u.Pixels} px, Δ{u.MaxDelta})")) : "",
                     ["controlMargins"] = pixels.Entry is { } tm ? string.Join("; ", tm.Controls.Select(c => $"{c.App}/{c.Name} {(c.Caught ? "" : "NOT ")}caught {c.Detail}")) : "",
                     ["thresholdsSource"] = a.Optional("thresholds-book") ?? a.Optional("thresholds") ?? (pixels.Mode == PixelMode.Measure ? "measure" : ""),
+                    // rev 3.12 (PA2c): both patches' hashes and the named baseline changes, in every report
+                    ["originalPatch"] = PatchHash(Path.Combine("parity", "apps", appName, "original.patch")),
+                    ["baselinePatch"] = PatchHash(Path.Combine("parity", "apps", appName, "baseline.patch")),
+                    ["baselineChanges"] = File.Exists(Path.Combine("parity", "apps", appName, "app.json"))
+                        ? string.Join("; ", AppJson.Load(File.ReadAllText(Path.Combine("parity", "apps", appName, "app.json"))).Baseline.Select(b => $"{b.Id} ({b.Kind}: {b.Reason}; {b.Issue})")) : "",
                     ["profileFields"] = pixels.Profile is null ? "" : string.Join("; ", pixels.Profile.Hard.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => $"{k.Key}={k.Value}")), ["portMutant"] = a.Optional("port-mutant") ?? "", ["portApp"] = portApp, ["winInput"] = platform == PlatformKind.Windows ? Environment.GetEnvironmentVariable("PARITY_WIN_INPUT") ?? "mouse" : "n/a", ["notes"] = string.Join(" | ", notes), ["evidence"] = string.Join(" | ", evidence), ["statusBar"] = statusBar ? string.Join(" | ", notesPrefix) : "not normalized (--no-status-bar)" }),
             [new(appName, platform.ToString(), cellStatus)],
             coverage.GroupBy(c => (c.Platform, c.Subject, c.Kind))
@@ -258,6 +263,10 @@ public static class RunMode
         Console.WriteLine($"{(failed ? "FAILED" : "passed")}: {checkpoints.Count(c => c.Passed)}/{checkpoints.Count} checkpoints; report in {outRoot}");
         return exit;
     }
+
+    /// <summary>A patch file's SHA-256 (hex), or "none" when the app has no such patch.</summary>
+    static string PatchHash(string path) => File.Exists(path)
+        ? Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path))) : "none";
 
     public static ManifestFile LoadManifest(string path) => ManifestFile.Parse(File.ReadAllText(path));
 }

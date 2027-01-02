@@ -11,6 +11,14 @@ rm -rf "$sub"; mkdir -p "$(dirname "$sub")"
 git clone -q --filter=blob:none --no-checkout "$url" "$sub"
 git -C "$sub" sparse-checkout set --cone "$tree"
 git -C "$sub" checkout -q "$sha"
+# PA2c (rev 3.12): a named baseline change beside the AutomationId patch is applied first — the pinned original plus it
+# is the baseline root both apps build from — and the AutomationId patch on top
+base="$(dirname "$patch")/baseline.patch"
+if [ -s "$base" ]; then
+  git -C "$sub" apply --check --directory="$proj" "$base"
+  git -C "$sub" apply --directory="$proj" "$base"
+  echo "baseline change applied: $(shasum -a 256 "$base" | cut -c1-12)"
+fi
 git -C "$sub" apply --check --directory="$proj" "$patch"
 git -C "$sub" apply --directory="$proj" "$patch"
 echo "original $sub @ $sha, patch applied to $proj:"; git -C "$sub" diff --stat
