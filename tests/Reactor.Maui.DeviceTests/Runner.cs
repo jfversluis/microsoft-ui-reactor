@@ -357,6 +357,34 @@ public static class Runner
         if (WinNative.RestoreClientAreaAnimation() is { } motion) Emit($"# teardown: animation effects restored to {motion}");
         WinNative.RestoreAppsUseLightTheme();
 #endif
+        if (Environment.GetEnvironmentVariable("REACTOR_GCDUMP") is { Length: > 0 } dumpPath
+            && Environment.GetEnvironmentVariable("REACTOR_GCDUMP_TOOL") is { Length: > 0 } dumpTool)
+        {
+            // Diagnostics only (maui/diag-flakes-3-leak): the heap's object graph, to find what keeps fixture contexts alive.
+            for (var i = 0; i < 3; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                await Task.Delay(200);
+            }
+            Emit($"# gcdump: fixture contexts still alive {finished.Count(f => f.Context.IsAlive)} of {finished.Count}: {string.Join(", ", finished.Where(f => f.Context.IsAlive).Select(f => $"{f.Index} {f.Name}"))}");
+            var outcome = await Task.Run(() =>
+            {
+                try
+                {
+                    using var p = Process.Start(new ProcessStartInfo(dumpTool, $"collect -p {Environment.ProcessId} -o \"{dumpPath}\"") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false })!;
+                    var output = p.StandardOutput.ReadToEndAsync();
+                    var error = p.StandardError.ReadToEndAsync();
+                    if (!p.WaitForExit(180_000)) return "timed out";
+                    return $"exit {p.ExitCode}: {output.Result.ReplaceLineEndings(" ")} {error.Result.ReplaceLineEndings(" ")}";
+                }
+                catch (Exception e)
+                {
+                    return e.ToString().ReplaceLineEndings(" | ");
+                }
+            });
+            Emit($"# gcdump: {outcome}");
+        }
         Emit($"# the run's GC events: {GcEvents.Describe(0)}");
         Emit(FormattableString.Invariant($"# the run's GC: pause {GC.GetTotalPauseDuration().TotalMilliseconds:0} ms, collections {GC.CollectionCount(0)}/{GC.CollectionCount(1)}/{GC.CollectionCount(2)}, heap {GC.GetTotalMemory(false) / 1048576.0:0} MB, committed {GC.GetGCMemoryInfo().TotalCommittedBytes / 1048576.0:0} MB, server {System.Runtime.GCSettings.IsServerGC}, latency {System.Runtime.GCSettings.LatencyMode}"));
         Emit($"# passed {fixtures.Count - (from - 1) - failures - skips}, skipped {skips}, failed {failures}");
