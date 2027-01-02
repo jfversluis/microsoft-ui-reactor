@@ -57,11 +57,12 @@ internal sealed class NavigationHostComponent<TRoute> : Component<NavigationHost
         if (Props.Configure is { } configure) stack = configure(stack);
         if (inShellTab)
         {
-            if (!binding.WarnedShellTabStack && (stack.Title is not null || stack.Icon is not null || stack.BarBackgroundColor is not null || stack.BarTextColor is not null))
+            if (!binding.WarnedShellTabStack && (stack.Title is not null || stack.Icon is not null || stack.BarBackgroundColor is not null
+                || stack.BarTextColor is not null || stack.AutomationId is not null))
             {
                 binding.WarnedShellTabStack = true;
                 DiagnosticLog.Warning(LogCategory.Navigation, "NavigationHost.ShellTab",
-                    "A NavigationHost in a ShellTab ignores its stack's Title, Icon and bar colors: the tab's title and icon come from ShellTab, the colors from the Shell's appearance.");
+                    "A NavigationHost in a ShellTab ignores its stack's Title, Icon, bar colors and AutomationId: the tab's title and icon come from ShellTab, the colors from the Shell's appearance, and there is no navigation page to carry an id (set it on the Shell).");
             }
             // In a Shell tab the pages are the section's stack (spec 903 §4.2). A host nested in one
             // of them renders its own stack again.

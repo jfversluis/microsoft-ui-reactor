@@ -4,6 +4,8 @@ using static Microsoft.UI.Reactor.Maui.Factories;
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
 /// <summary>Spec 904 §4.16: a page's mount-only automation id and its lifecycle callbacks.</summary>
+// The page-like roots' test builds Shells: MAUI's Shell routes (Routing) are process-wide and not thread-safe.
+[Collection("MauiShell")]
 public class PageAuditTests
 {
     public static TheoryData<string> Registries() => ["controls", "direct"];
@@ -36,6 +38,74 @@ public class PageAuditTests
         Assert.Single(listener.Warnings);
         other.Render(Page("Q", null) with { AutomationId = "b" });
         Assert.Equal(2, listener.Warnings.Count);
+    }
+
+    public static TheoryData<string, string> RootsAndRegistries()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var registry in new[] { "controls", "direct" })
+            foreach (var root in new[] { "Tabs", "NavigationStack", "Flyout", "Shell" })
+                data.Add(registry, root);
+        return data;
+    }
+
+    // A page-like root declaring `id` (null: none); `variant` changes something else, so a render isn't the same element.
+    private static Element Root(string root, string? id, string variant = "") => root switch
+    {
+        "Tabs" => Tabs(0, null, Page("A" + variant, null).WithKey("a"), Page("B", null).WithKey("b")) with { AutomationId = id },
+        "NavigationStack" => NavigationStack([Page("A" + variant, null)]) with { AutomationId = id },
+        "Flyout" => Flyout(Page("Menu" + variant, null), Page("Detail", null), false) with { AutomationId = id },
+        "Shell" => Shell("a", null, TabBar(ShellTab("a", "A" + variant, Page("A", null)))) with { AutomationId = id },
+        _ => throw new ArgumentOutOfRangeException(nameof(root)),
+    };
+
+    private static Page RootPage(TestHost host, string root) => root switch
+    {
+        "Tabs" => host.View<TabbedPage>(),
+        "NavigationStack" => host.View<NavigationPage>(),
+        "Flyout" => host.View<FlyoutPage>(),
+        "Shell" => host.View<Microsoft.Maui.Controls.Shell>(),
+        _ => throw new ArgumentOutOfRangeException(nameof(root)),
+    };
+
+    [Theory]
+    [MemberData(nameof(RootsAndRegistries))]
+    public void APageLikeRootsAutomationId_IsSetAtMount_AndAChange_WritesNothing_ThrowsNothing_AndWarnsOncePerRoot(string registry, string root)
+    {
+        // The phase-5 parity harness's gap (spec 909, pending): a XAML TabbedPage, NavigationPage, FlyoutPage or Shell
+        // declares AutomationId; a port declares it on the root's element, mount-only as a page's (spec 904 §4.17).
+        using var listener = new WarningListener($"{root}.AutomationId");
+        var host = Host(registry).Render(Root(root, "first"));
+        var page = RootPage(host, root);
+        Assert.Equal("first", page.AutomationId);
+
+        host.Render(Root(root, "first", variant: "'"));
+        Assert.Empty(listener.Warnings); // an equal id in a changed element doesn't warn
+        host.Render(Root(root, "second"));
+        Assert.Same(page, RootPage(host, root));
+        Assert.Equal("first", page.AutomationId);
+        Assert.Single(listener.Warnings);
+        host.Render(Root(root, "third"));
+        host.Render(Root(root, "first"));
+        Assert.Equal("first", page.AutomationId);
+        Assert.Single(listener.Warnings); // once per root
+
+        // Another root of the kind: an equal render doesn't warn; its change does, once (the dedup is per root).
+        var other = Host(registry).Render(Root(root, "a"));
+        other.Render(Root(root, "a", variant: "'"));
+        Assert.Single(listener.Warnings);
+        other.Render(Root(root, "b"));
+        Assert.Equal(2, listener.Warnings.Count);
+
+        // Undeclared, the root keeps MAUI's default (no id); declared later, it still has none (set once, at mount), and
+        // that change warns once.
+        var late = Host(registry).Render(Root(root, null));
+        var latePage = RootPage(late, root);
+        Assert.Null(latePage.AutomationId);
+        late.Render(Root(root, "late"));
+        Assert.Same(latePage, RootPage(late, root));
+        Assert.Null(latePage.AutomationId);
+        Assert.Equal(3, listener.Warnings.Count);
     }
 
     [Theory]

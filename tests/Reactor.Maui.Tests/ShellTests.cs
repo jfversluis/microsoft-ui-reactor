@@ -996,6 +996,37 @@ public class ShellTests
         Assert.Empty(h.Errors);
     }
 
+    [Theory]
+    [InlineData("nothing")]
+    [InlineData("Title")]
+    [InlineData("AutomationId")]
+    public void AHostsStackValues_ThatAShellTabIgnores_WarnOnce(string declared)
+    {
+        // PR #40's verification: an AutomationId set through `stack:` in a ShellTab has no navigation page to go on; dropped
+        // silently before, it warns as the ignored title, icon and bar colors do. Declaring nothing doesn't warn (the control).
+        using var listener = new WarningListener("NavigationHost.ShellTab");
+        Func<NavigationStackElement, NavigationStackElement> configure = declared switch
+        {
+            "Title" => s => s with { Title = "ignored" },
+            "AutomationId" => s => s with { AutomationId = "ignored" },
+            _ => s => s,
+        };
+        var h = new Harness(lab => lab.Build = l => Shell(l.Tab, l.OnSelected, TabBar(
+            ShellTab("a", "A", NavigationHost(l.A, r => Page(r, null), configure)))));
+        h.Lab.A.Navigate("a1");
+        h.Settle();
+        h.RenderAgain();
+        h.Settle();
+        var warnings = listener.Warnings;
+        if (declared == "nothing") Assert.Empty(warnings);
+        else
+        {
+            Assert.Single(warnings);
+            Assert.Contains("AutomationId", warnings[0]);
+        }
+        Assert.Empty(h.Errors);
+    }
+
     [Fact]
     public void ANestedHostInAShellTabsPage_RendersItsOwnNavigationPage()
     {
