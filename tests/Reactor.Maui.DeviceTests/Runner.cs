@@ -318,6 +318,7 @@ public static class Runner
                 }
             }
             finished.Add((i + 1, fixture.Name, new WeakReference(context)));
+            if (Environment.GetEnvironmentVariable("REACTOR_DIAG_GC_PROBE") == "every") Emit($"# gc probe after fixture {i + 1} {fixture.Name}: {GcProbe()}");
             if ((i + 1) % 25 == 0 || i == fixtures.Count - 1)
             {
                 Emit(Census(finished, i + 1, fixtures.Count));
