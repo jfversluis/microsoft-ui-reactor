@@ -14,7 +14,12 @@ internal sealed class TestDispatcherProvider : IDispatcherProvider
     public IDispatcher GetForCurrentThread() => Instance;
 
     [ModuleInitializer]
-    internal static void Install() => DispatcherProvider.SetCurrent(new TestDispatcherProvider());
+    internal static void Install()
+    {
+        DispatcherProvider.SetCurrent(new TestDispatcherProvider());
+        // After the dispatcher: an Application needs one.
+        SharedApplication.Publish();
+    }
 
     private sealed class SynchronousDispatcher : IDispatcher
     {

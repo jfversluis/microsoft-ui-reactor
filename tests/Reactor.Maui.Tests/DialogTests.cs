@@ -1039,11 +1039,14 @@ public class DialogTests
         var h = new Harness();
         var deleted = 0;
         h.Show(Component<ReadmeDeleteButton, Action>(() => deleted++));
-        ((IButtonController)h.Host.View<Button>()).SendClicked();
+        // The click on a UI thread's context, as an app's: the handler's continuation is posted to it, not to the thread pool.
+        var ui = new QueueSynchronizationContext();
+        using (ui.Install()) ((IButtonController)h.Host.View<Button>()).SendClicked();
         h.Platform.Answer(true);
         h.Platform.Dismiss();
-        // The handler's continuation runs on the thread pool.
-        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref deleted) == 1, 2000));
+        Assert.Equal(0, deleted);
+        Assert.True(ui.Drain() > 0, "the handler's continuation was posted to the click's context");
+        Assert.Equal(1, deleted);
 
         var names = new List<string>();
         h.Show(Component<ReadmeRename, Action<string>>(names.Add));
