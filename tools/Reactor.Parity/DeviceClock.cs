@@ -24,6 +24,8 @@ public static class DeviceClock
             return platform is PlatformKind.Ios or PlatformKind.MacCatalyst ? new Dictionary<string, string>(env) { ["TZ"] = zone } : env;
         }
 
+        public void Check() => _session?.Check();
+
         public void Restore() => _session?.Restore();
     }
 

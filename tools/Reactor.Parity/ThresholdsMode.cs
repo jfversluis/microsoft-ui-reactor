@@ -61,16 +61,18 @@ public static class ThresholdsMode
             var (margins, controlProblems) = PixelControls.Judge(expected, found, group.Key, result.Thresholds);
             foreach (var m in margins) Console.WriteLine($"  control {m.App}/{m.Name}: {(m.Caught ? "caught" : "NOT caught")} ({m.Detail}){(m.BelowLadder ? " — below the ladder's 4×" : "")}");
             // rev 3.7: every declared theme sentinel validated on the original's light and dark launches
-            var sentinelMin = new Dictionary<string, double>(StringComparer.Ordinal);
+            var sentinelRecords = new Dictionary<string, SentinelRecord>(StringComparer.Ordinal);
             foreach (var (dir, doc) in docs)
             {
                 var app = doc.RootElement.GetProperty("app").GetString()!;
                 var declared = doc.RootElement.TryGetProperty("themeSentinels", out var ts) ? ts.Deserialize<List<string>>()! : [];
                 if (declared.Count == 0) continue;
                 var readings = doc.RootElement.TryGetProperty("themeReadings", out var tr) ? tr.Deserialize<List<ThemeReading>>(ReportWriter.Json)! : [];
-                var (min, sentinelProblems) = ThemeSentinels.Calibrate(declared, readings);
+                var misses = doc.RootElement.TryGetProperty("sentinelMisses", out var sm) ? sm.Deserialize<List<SentinelMiss>>(ReportWriter.Json)! : [];
+                var sessions = doc.RootElement.TryGetProperty("sessions", out var ss) ? ss.GetInt32() : 0;
+                var (records, sentinelProblems) = ThemeSentinels.Calibrate(declared, readings, misses, sessions);
                 controlProblems = [.. controlProblems, .. sentinelProblems.Select(x => $"{app}: {x}")];
-                foreach (var (id, v) in min) sentinelMin[$"{app}:{id}"] = v;
+                foreach (var (id, rec) in records) sentinelRecords[$"{app}:{id}"] = rec;
             }
             if (expected.Count == 0 || controlProblems.Count > 0)
             {
@@ -78,7 +80,7 @@ public static class ThresholdsMode
                 failed = true;
                 continue;
             }
-            entries.Add(new(group.Key, platforms[0]!, run, hard, result.Thresholds) { StabilityTol = result.StabilityTol, Absorbed = result.Absorbed, Controls = margins, ThemeSentinels = sentinelMin });
+            entries.Add(new(group.Key, platforms[0]!, run, hard, result.Thresholds) { StabilityTol = result.StabilityTol, Absorbed = result.Absorbed, Controls = margins, ThemeSentinels = sentinelRecords });
             Console.WriteLine($"profile {group.Key} ({platforms[0]}; {apps}; {corpus.Count} checkpoints): {result.Thresholds}; stability judged at tol {result.StabilityTol}"
                 + (result.Absorbed.Count > 0 ? $"; tol absorbs {string.Join(", ", result.Absorbed.Select(x => $"{x.Checkpoint} {x.Pixels} px at Δ{x.MaxDelta}"))}" : ""));
         }

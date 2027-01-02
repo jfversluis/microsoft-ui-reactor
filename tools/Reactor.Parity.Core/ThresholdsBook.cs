@@ -17,8 +17,14 @@ public sealed record ThresholdsEntry(string Profile, string Platform, string Cal
     /// margin; calibration fails for the profile if one required Caught isn't.</summary>
     public IReadOnlyList<ControlMargin> Controls { get; init; } = [];
 
-    /// <summary>Rev 3.7: each validated theme sentinel (<c>app:id</c>) and its calibrated minimum move.</summary>
-    public IReadOnlyDictionary<string, double> ThemeSentinels { get; init; } = new Dictionary<string, double>();
+    /// <summary>Rev 3.7, 3.8: each validated theme sentinel (<c>app:id</c>): its calibrated minimum move and the
+    /// checkpoints (<c>flow/checkpoint</c>) it is obligated at.</summary>
+    public IReadOnlyDictionary<string, SentinelRecord> ThemeSentinels { get; init; } = new Dictionary<string, SentinelRecord>();
+
+    /// <summary>The sentinels obligated at a checkpoint for an app, with their minimum.</summary>
+    public IReadOnlyDictionary<string, double> Obligations(string app, string checkpoint) =>
+        ThemeSentinels.Where(kv => kv.Key.StartsWith(app + ":", StringComparison.Ordinal) && kv.Value.Checkpoints.Contains(checkpoint))
+            .ToDictionary(kv => kv.Key[(app.Length + 1)..], kv => kv.Value.Minimum, StringComparer.Ordinal);
 }
 
 /// <summary>A pixel-only negative control judged at a profile's calibrated thresholds (rev 3.6): caught or not, and its
@@ -45,7 +51,7 @@ public static class PixelControls
     /// report's relative path; null when missing).</summary>
     public sealed record Found(string App, string Name, Report Report, Func<string, RgbaImage?> Image);
 
-    /// <summary>Each expected control must be present exactly once, of this profile, with every checkpoint reached and
+    /// <summary>Each expected control must be present exactly once in this profile, with every checkpoint reached and
     /// settled and pixel evidence whose images load, and caught at the thresholds. Anything else is a problem.</summary>
     public static (IReadOnlyList<ControlMargin> Margins, IReadOnlyList<string> Problems) Judge(
         IReadOnlyList<(string App, string Name)> expected, IReadOnlyList<Found> found, string profile, Thresholds t)
@@ -55,10 +61,16 @@ public static class PixelControls
         foreach (var (app, name) in expected)
         {
             var at = $"{app}/{name}";
-            var runs = found.Where(f => f.App == app && f.Name == name).ToList();
-            if (runs.Count != 1) { problems.Add($"{at}: {(runs.Count == 0 ? "missing" : $"present {runs.Count} times")}"); continue; }
+            // rev 3.8 (N2): a calibration run holds every platform's legs, so the same control appears once per profile —
+            // filtered by this profile first, then exactly one
+            var all = found.Where(f => f.App == app && f.Name == name).ToList();
+            var runs = all.Where(f => f.Report.Header.ProfileHash == profile).ToList();
+            if (runs.Count != 1)
+            {
+                problems.Add($"{at}: {(runs.Count > 1 ? $"present {runs.Count} times in this profile" : all.Count > 0 ? $"missing in this profile (only in {string.Join(", ", all.Select(f => f.Report.Header.ProfileHash).Distinct())})" : "missing")}");
+                continue;
+            }
             var r = runs[0].Report;
-            if (r.Header.ProfileHash != profile) { problems.Add($"{at}: of profile {r.Header.ProfileHash}, not {profile}"); continue; }
             var unclean = r.Checkpoints.Where(c => !c.Reached || c.Unsettled).Select(c => $"{c.Flow}/{c.Checkpoint}").ToList();
             if (unclean.Count > 0) { problems.Add($"{at}: unreached or unsettled evidence at {string.Join(", ", unclean)}"); continue; }
             var withPixels = r.Checkpoints.Where(c => c.Pixels is not null).ToList();

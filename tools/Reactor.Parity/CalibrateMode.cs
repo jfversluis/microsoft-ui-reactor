@@ -19,11 +19,14 @@ public static class CalibrateMode
         // fails the calibration (5-1: WeatherTwentyOne's favorites failed 10/10 and calibration still exited 0).
         var errors = new List<string>();
         var themeReadings = new List<ThemeReading>();
+        var sentinelMisses = new List<SentinelMiss>();
+        var sessionCount = 0;
         IReadOnlyList<string> sentinels = [];
         void Fail(string e) { errors.Add(e); Console.Error.WriteLine(e); }
         if (a.Optional("captures") is null)
         {
             var n = int.Parse(a.Get("n", "10"));
+            sessionCount = n;
             var bundle = a.Get("bundle", "com.microsoft.reactor.parityfixture");
             var target = new Sessions.Target(new Uri(a.Get("server", "http://127.0.0.1:4723")), a.Get("original"), bundle, a.Optional("udid"), a.Optional("wdaurl"),
                 a.Optional("wdaport") is { } p ? int.Parse(p) : null, int.Parse(a.Get("systemport", "8221")));
@@ -51,7 +54,7 @@ public static class CalibrateMode
                     catch (Exception ex) { Fail($"{name} #{i}: session: {ex.Message.Split('\n')[0]}"); continue; }
                     var runner = new FlowRunner(d, platform, manifest, matrix, bundle, Path.Combine(capturesRoot, name, $"{i:00}"))
                     {
-                        LaunchEnv = env, ThemeSentinelIds = sentinels,
+                        LaunchEnv = env, ThemeSentinelIds = sentinels, CheckClock = clock.Check,
                         PrepareLaunch = () => clock.Before(baseEnv),
                         NewSession = old => Sessions.Recreate(old, platform, target, clock.Before(baseEnv)),
                     };
@@ -61,6 +64,7 @@ public static class CalibrateMode
                         var r = runner.Run(name, build(new FlowBuilder(idiom)));
                         foreach (var e in FlowEvaluation.CalibrationErrors(name, i, r.Outcome)) Fail(e);
                         themeReadings.AddRange(r.ThemeReadings);
+                        sentinelMisses.AddRange(r.SentinelMisses);
                     }
                     finally { Sessions.Close(runner.Driver); }
                 }
@@ -98,6 +102,8 @@ public static class CalibrateMode
             flowErrors = errors,
             themeSentinels = sentinels,
             themeReadings,
+            sentinelMisses,
+            sessions = sessionCount,
             noiseAtTol0 = noise,
         }, ReportWriter.Json));
         Console.WriteLine(result.Failure is null ? $"thresholds {result.Thresholds}; unstable: {string.Join(", ", result.Unstable)}" : $"calibration failed: {result.Failure}");

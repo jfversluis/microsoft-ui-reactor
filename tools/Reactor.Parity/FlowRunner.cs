@@ -36,6 +36,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
 
         /// <summary>Rev 3.7: the theme sentinels' readings, and every checkpoint taken after a SetTheme.</summary>
         public IReadOnlyList<ThemeReading> ThemeReadings { get; init; } = [];
+        public IReadOnlyList<SentinelMiss> SentinelMisses { get; init; } = [];
         public IReadOnlyList<string> PostSwitch { get; init; } = [];
 
         public SideOutcome Outcome => new(Error, FailedExpectations, Unsettled, Skipped, Diverged) { FailedStep = FailedStep, SetupFailure = SetupFailure };
@@ -51,16 +52,19 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
         var unsettled = new List<string>();
         var skipped = new List<string>();
         var readings = new List<ThemeReading>();
+        var misses = new List<SentinelMiss>();
         var postSwitch = new List<string>();
         var at = 0;
         try
         {
+            VerifyLaunch();
+            CheckClock?.Invoke();
             for (; at < steps.Count; at++)
             {
                 var step = steps[at];
                 switch (step)
                 {
-                    case LaunchStep: VerifyLaunch(); break; // the session launched the app (PF6)
+                    case LaunchStep: break; // the session launched the app (PF6); its configuration was verified at Run's start
                     case TapStep t: _pagesBefore = Pages(); Find(t.Id).Click(); if (p == PlatformKind.Windows) WindowsInput.Park(); break;
                     case WaitForPageStep w: WaitForPage(w.PageId); break;
                     case TypeStep t: Find(t.Id).SendKeys(t.Text); break;
@@ -80,7 +84,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                     case SetThemeStep th when ThemeControl.Controlled(p):
                     {
                         // PF3 (rev 3.2, J4): the switch must succeed and read back, else the step fails
-                        var before = ReadSentinels(); // rev 3.7: the pre-switch capture the sentinels are judged against
+                        var (before, _) = ReadSentinels(); // rev 3.7: the pre-switch capture the sentinels are judged against
                         ThemeControl.Apply(p, th.Theme, DeviceTheme.Ops(p, Foreign.DeviceUdid)!);
                         _theme = th.Theme;
                         _before = before;
@@ -96,6 +100,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                         else Sessions.Relaunch(d, p, appPackage, PrepareLaunch?.Invoke() ?? LaunchEnv);
                         Thread.Sleep(1500);
                         VerifyLaunch();
+                        CheckClock?.Invoke();
                         break;
                     }
                     case ExpectStep x:
@@ -106,6 +111,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                     }
                     case CheckpointStep c:
                     {
+                        CheckClock?.Invoke(); // rev 3.8: the capture still in the run's date and hour bucket
                         var masks = Array.Empty<PixelRect>(); // declared masks come with differences.md (PX5)
                         var settle = Settle.Wait(new Settle.Probe(ManifestDigest, Screenshot, t => Thread.Sleep(t), Elapsed), masks, SettleBound);
                         if (!settle.Settled)
@@ -120,9 +126,14 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                         // rev 3.7: after a SetTheme, the sentinels on this page, against their pre-switch readings
                         if (_theme is { } want)
                         {
-                            postSwitch.Add(c.Name);
-                            foreach (var (id, after) in ReadSentinels())
-                                if (_before.TryGetValue(id, out var b)) readings.Add(new(c.Name, id, want, b, after));
+                            var where = $"{flow}/{c.Name}";
+                            postSwitch.Add(where);
+                            // rev 3.8: every sentinel either read (against its pre-switch reading) or recorded as missed
+                            var (after, missed) = ReadSentinels();
+                            foreach (var (id, reason) in missed) misses.Add(new(where, id, reason));
+                            foreach (var (id, sample) in after)
+                                if (_before.TryGetValue(id, out var b)) readings.Add(new(where, id, want, b, sample));
+                                else misses.Add(new(where, id, "no pre-switch reading"));
                         }
                         break;
                     }
@@ -133,7 +144,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                         break;
                 }
             }
-            return new(flow, captures, notes, failed, null) { Unsettled = unsettled, Skipped = skipped, ThemeReadings = readings, PostSwitch = postSwitch };
+            return new(flow, captures, notes, failed, null) { Unsettled = unsettled, Skipped = skipped, ThemeReadings = readings, SentinelMisses = misses, PostSwitch = postSwitch };
         }
         catch (Exception ex)
         {
@@ -159,7 +170,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                 FailedStep = at < steps.Count ? Steps.Label(at, steps[at]) : null,
                 // rev 3.7: a fixture that failed (theme, clock, launch configuration) is its own kind, never a port error
                 SetupFailure = ex switch { ThemeException => "theme", ClockException => "clock", LaunchConfigException => "launch", _ => null },
-                ThemeReadings = readings, PostSwitch = postSwitch,
+                ThemeReadings = readings, SentinelMisses = misses, PostSwitch = postSwitch,
             };
         }
     }
@@ -174,35 +185,43 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
     /// <summary>Rev 3.7: the launch environment for a relaunch, recomputed (the clock fixture's zone); null keeps LaunchEnv.</summary>
     public Func<IReadOnlyDictionary<string, string>>? PrepareLaunch { get; init; }
 
+    /// <summary>Rev 3.8: checks the wall clock against the clock fixture's bucket (throws <see cref="ClockException"/>),
+    /// at the start of the run and at every capture.</summary>
+    public Action? CheckClock { get; init; }
+
     /// <summary>Rev 3.7: the app's theme sentinels (its flows assembly's <see cref="ThemeSentinelsAttribute"/>).</summary>
     public IReadOnlyList<string> ThemeSentinelIds { get; init; } = [];
 
-    Dictionary<string, double> _before = [];
+    Dictionary<string, SentinelSample> _before = [];
 
-    /// <summary>Each sentinel on the current page: its element screenshot's median luminance. A sentinel that isn't on the
-    /// page, or whose screenshot the driver can't take, has no reading (its checkpoint may then be theme-invariant).</summary>
-    Dictionary<string, double> ReadSentinels()
+    /// <summary>Each declared sentinel on the current page: its element screenshot as a <see cref="SentinelSample"/>, or why
+    /// it couldn't be read — not found, duplicated (an id must be unique), or no screenshot (rev 3.8).</summary>
+    (Dictionary<string, SentinelSample> Read, List<(string Id, string Reason)> Missed) ReadSentinels()
     {
-        var r = new Dictionary<string, double>(StringComparer.Ordinal);
+        var read = new Dictionary<string, SentinelSample>(StringComparer.Ordinal);
+        var missed = new List<(string, string)>();
         foreach (var id in ThemeSentinelIds)
         {
             try
             {
-                if (d.FindElements(Sessions.ById(p, id)).FirstOrDefault() is ITakesScreenshot el)
-                    r[id] = ThemeSentinels.MedianLuminance(RgbaImage.FromPng(el.GetScreenshot().AsByteArray));
+                var found = d.FindElements(Sessions.ById(p, id));
+                if (found.Count != 1) { missed.Add((id, found.Count == 0 ? "not found" : $"duplicated ({found.Count} elements)")); continue; }
+                if (found[0] is not ITakesScreenshot el) { missed.Add((id, "no screenshot (the driver can't take an element's)")); continue; }
+                read[id] = ThemeSentinels.Sample(RgbaImage.FromPng(el.GetScreenshot().AsByteArray));
             }
-            catch (WebDriverException) { }
+            catch (WebDriverException ex) { missed.Add((id, $"no screenshot: {ex.Message.Split('\n')[0]}")); }
         }
-        return r;
+        return (read, missed);
     }
 
-    /// <summary>Rev 3.7: ParityFixture reports the variant and mutant it launched with on a hidden element
-    /// (<c>fx_launch</c>); after every launch and relaunch it must match the launch configuration — a relaunch that dropped
-    /// it (run 53220181446) fails, never compares. Not applicable to an original app (no variant in its configuration).</summary>
+    /// <summary>Rev 3.7, 3.8: ParityFixture reports the variant and mutant it launched with on a hidden element
+    /// (<c>fx_launch</c>). Whenever the app is ParityFixture (by its bundle id, whatever the run's flags; defaults xaml and
+    /// none) it is verified at the start of <see cref="Run"/> and after every relaunch — a relaunch that dropped the
+    /// configuration (run 53220181446) fails, never compares. Not applicable to an original app.</summary>
     void VerifyLaunch()
     {
-        if (!LaunchEnv.TryGetValue("PARITY_VARIANT", out var variant)) return;
-        var expected = LaunchConfig.Describe(variant, LaunchEnv.GetValueOrDefault("PARITY_MUTANT"));
+        if (!LaunchConfig.IsFixture(appPackage)) return;
+        var expected = LaunchConfig.Expected(LaunchEnv);
         var el = Find(LaunchConfig.Id, 30);
         var attribute = p switch { PlatformKind.Android => "content-desc", PlatformKind.Windows => "Name", _ => "label" };
         var actual = el.GetAttribute(attribute);

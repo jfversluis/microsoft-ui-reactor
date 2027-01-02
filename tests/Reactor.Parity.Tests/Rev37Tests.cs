@@ -61,6 +61,20 @@ public class ClockSessionTests
         Assert.Throws<ClockException>(() => clock.Before());
     }
 
+    [Fact] // rev 3.8 (P5): the clock is checked once the session is ready and at every capture — a session start that
+           // crosses the hour takes the app out of the bucket (a clock failure), and the retry's launch lands back in it
+    public void TheClockIsCheckedAfterTheSessionStarts()
+    {
+        var now = Utc(2, 9, 59);
+        var clock = new ClockSession(10, () => now, null);
+        Assert.Equal("Etc/GMT-1", clock.Before());
+        clock.Check();
+        now = Utc(2, 10, 1); // the session (WDA) took two minutes
+        Assert.Throws<ClockException>(() => clock.Check());
+        Assert.Equal("Etc/UTC", clock.Before()); // the retry
+        clock.Check();
+    }
+
     [Fact] // the first zone found is restored at the end
     public void TheFirstZoneIsRestored()
     {
@@ -114,13 +128,16 @@ public class PixelControlsTests
         var (margins, problems) = PixelControls.Judge(expected,
             [F("fixture", "NC-a", "P1"), F("fixture", "NC-c", "P2"), F("fixture", "NC-d", "P1", unsettled: true), F("fixture", "NC-e", "P1", mutated: false)], "P1", T);
         Assert.Contains(problems, p => p.StartsWith("fixture/NC-b: missing"));
-        Assert.Contains(problems, p => p.StartsWith("fixture/NC-c: of profile P2"));
+        Assert.Contains(problems, p => p.StartsWith("fixture/NC-c: missing in this profile (only in P2)"));
         Assert.Contains(problems, p => p.StartsWith("fixture/NC-d: unreached or unsettled"));
         Assert.Contains(problems, p => p.StartsWith("fixture/NC-e: not caught"));
         Assert.DoesNotContain(problems, p => p.StartsWith("fixture/NC-a"));
         Assert.True(margins.Single(m => m.Name == "NC-a").Caught);
         var twice = PixelControls.Judge([("fixture", "NC-a")], [F("fixture", "NC-a", "P1"), F("fixture", "NC-a", "P1")], "P1", T);
-        Assert.Contains(twice.Problems, p => p.Contains("present 2 times"));
+        Assert.Contains(twice.Problems, p => p.Contains("present 2 times in this profile"));
+        // rev 3.8 (N2): the same control on two profiles (a calibration run's legs) is one per profile, accepted
+        var twoProfiles = PixelControls.Judge([("fixture", "NC-a")], [F("fixture", "NC-a", "P1"), F("fixture", "NC-a", "P2")], "P1", T);
+        Assert.Empty(twoProfiles.Problems);
         var unreached = PixelControls.Judge([("fixture", "NC-a")], [F("fixture", "NC-a", "P1", reached: false)], "P1", T);
         Assert.NotEmpty(unreached.Problems);
     }
@@ -136,42 +153,108 @@ public class PixelControlsTests
 
 public class ThemeSentinelTests
 {
-    static ThemeReading R(string cp, Theme t, double before, double after, string s = "fx_status") => new(cp, s, t, before, after);
+    static readonly SentinelSample Flat = new(0, 1);
+    static SentinelSample U(double median, double uniform = 1) => new(median, uniform);
+    static ThemeReading R(string cp, Theme t, double before, double after, string s = "fx_surface", double uniform = 1) => new(cp, s, t, U(before, uniform), U(after, uniform));
+    static Func<string, IReadOnlyDictionary<string, double>> At(params string[] checkpoints) =>
+        cp => checkpoints.Contains(cp) ? new Dictionary<string, double> { ["fx_surface"] = 40 } : new Dictionary<string, double>();
 
-    [Fact] // M1/M3: a theme-invariant dark screen doesn't pass a switch to dark (it didn't move); a mid-grey themed screen
-           // that moves does (the absolute cut-offs had it the other way round); a checkpoint with no validated sentinel is
-           // invariant coverage, never a pass. Mutants: absolute cut-offs; an unvalidated sentinel judged.
+    [Fact] // a theme-invariant dark screen doesn't pass a switch to dark; a mid-grey themed screen that moves does; a
+           // checkpoint where nothing was validated is invariant, never a pass. Mutant: absolute cut-offs.
     public void SentinelsAreJudgedAgainstThePreSwitchCapture()
     {
-        double? Min(string s) => s == "fx_status" ? 40 : null;
-        var invariantDark = ThemeSentinels.Judge([R("dark", Theme.Dark, 20, 21)], ["dark"], Min);
-        Assert.Single(invariantDark.Failures);
-        var midGrey = ThemeSentinels.Judge([R("dark", Theme.Dark, 160, 110)], ["dark"], Min);
+        Assert.Single(ThemeSentinels.Judge([R("theme/dark", Theme.Dark, 20, 21)], [], ["theme/dark"], At("theme/dark")).Failures);
+        var midGrey = ThemeSentinels.Judge([R("theme/dark", Theme.Dark, 160, 110)], [], ["theme/dark"], At("theme/dark"));
         Assert.Empty(midGrey.Failures);
-        Assert.Equal(["dark"], midGrey.Passed);
-        var wrongWay = ThemeSentinels.Judge([R("light-again", Theme.Light, 110, 60)], ["light-again"], Min);
-        Assert.Single(wrongWay.Failures);
-        var none = ThemeSentinels.Judge([R("dark", Theme.Dark, 240, 20, "other")], ["dark", "list"], Min);
-        Assert.Equal(["dark", "list"], none.Invariant);
+        Assert.Equal(["theme/dark"], midGrey.Passed);
+        Assert.Single(ThemeSentinels.Judge([R("theme/light-again", Theme.Light, 110, 60)], [], ["theme/light-again"], At("theme/light-again")).Failures);
+        var none = ThemeSentinels.Judge([R("theme/dark", Theme.Dark, 240, 20)], [], ["theme/dark", "list/list"], At());
+        Assert.Equal(["theme/dark", "list/list"], none.Invariant);
         Assert.Empty(none.Passed);
     }
 
-    [Fact] // calibration: every declared sentinel read, moving the right way every time, by at least the floor
-    public void SentinelsAreValidatedAtCalibration()
+    [Fact] // rev 3.8 (N1/N4/P1): where a sentinel was validated, a missing reading fails — whichever side it is (both sides
+           // are judged by this one function); where nothing was validated it is invariant coverage. Mutant: a miss read as
+           // invariant.
+    public void AMissingReadingWhereValidatedFails()
     {
-        var good = ThemeSentinels.Calibrate(["fx_status"], [R("dark", Theme.Dark, 240, 20), R("light-again", Theme.Light, 20, 238)]);
-        Assert.Empty(good.Problems);
-        Assert.Equal(218, good.Minimum["fx_status"]);
-        Assert.NotEmpty(ThemeSentinels.Calibrate(["fx_status"], []).Problems);
-        Assert.NotEmpty(ThemeSentinels.Calibrate(["fx_status"], [R("dark", Theme.Dark, 20, 240)]).Problems);
-        Assert.NotEmpty(ThemeSentinels.Calibrate(["fx_status"], [R("dark", Theme.Dark, 120, 110)]).Problems);
+        var missed = ThemeSentinels.Judge([], [new("theme/dark", "fx_surface", "no screenshot: element not interactable")], ["theme/dark"], At("theme/dark"));
+        Assert.Contains("not read (no screenshot", Assert.Single(missed.Failures));
+        Assert.Empty(missed.Invariant);
+        Assert.Contains("not read (no reading)", Assert.Single(ThemeSentinels.Judge([], [], ["theme/dark"], At("theme/dark")).Failures));
+        var neverValidated = ThemeSentinels.Judge([], [new("list/list", "fx_surface", "not found")], ["list/list"], At("theme/dark"));
+        Assert.Empty(neverValidated.Failures);
+        Assert.Equal(["list/list"], neverValidated.Invariant);
     }
 
-    [Fact]
-    public void TheLaunchConfigurationIsDescribedAsTheFixtureWritesIt()
+    [Fact] // rev 3.8 (P2): the region must be ink-free; content that changes without a theme change neither validates at
+           // calibration nor passes in a run. Mutant: uniformity ignored (the text-bearing region passes).
+    public void ContentThatChangesWithoutTheThemeNeverValidatesOrPasses()
+    {
+        var text = R("theme/dark", Theme.Dark, 240, 180, uniform: 0.7); // text appeared: the median moved, the region isn't flat
+        Assert.Single(ThemeSentinels.Judge([text], [], ["theme/dark"], At("theme/dark")).Failures);
+        var (records, problems) = ThemeSentinels.Calibrate(["fx_surface"], Enumerable.Repeat(text, 10).ToList(), [], 10);
+        Assert.Empty(records);
+        Assert.Contains("not uniform", Assert.Single(problems));
+        // an ink-free page surface: uniform in both, far apart
+        var page = RgbaImage.Solid(40, 20, 243, 243, 243);
+        Assert.Equal(1, ThemeSentinels.Sample(page).Uniform);
+        var withText = page.Clone(); for (var y = 5; y < 15; y++) for (var x = 0; x < 40; x++) withText.Set(x, y, 20, 20, 20);
+        Assert.True(ThemeSentinels.Sample(withText).Uniform < ThemeSentinels.UniformShare);
+    }
+
+    [Fact] // calibration: read in every session, uniform, the expected way, over the floor — recorded with its checkpoints; a
+           // duplicated id is refused
+    public void SentinelsAreValidatedAtCalibration()
+    {
+        var sessions = Enumerable.Range(0, 10).SelectMany(_ => new[] { R("theme/dark", Theme.Dark, 240, 20), R("theme/light-again", Theme.Light, 20, 238) }).ToList();
+        var good = ThemeSentinels.Calibrate(["fx_surface"], sessions, [], 10);
+        Assert.Empty(good.Problems);
+        Assert.Equal(218, good.Records["fx_surface"].Minimum);
+        Assert.Equal(["theme/dark", "theme/light-again"], good.Records["fx_surface"].Checkpoints);
+        Assert.Contains("read in 9 of 10", Assert.Single(ThemeSentinels.Calibrate(["fx_surface"], sessions.Skip(1).Where(r => r.Checkpoint == "theme/dark").ToList(), [], 10).Problems));
+        Assert.NotEmpty(ThemeSentinels.Calibrate(["fx_surface"], [], [], 10).Problems);
+        Assert.NotEmpty(ThemeSentinels.Calibrate(["fx_surface"], Enumerable.Repeat(R("theme/dark", Theme.Dark, 20, 240), 10).ToList(), [], 10).Problems);
+        Assert.NotEmpty(ThemeSentinels.Calibrate(["fx_surface"], Enumerable.Repeat(R("theme/dark", Theme.Dark, 120, 110), 10).ToList(), [], 10).Problems);
+        Assert.Contains("duplicated", Assert.Single(ThemeSentinels.Calibrate(["fx_surface"], sessions, [new("theme/dark", "fx_surface", "duplicated (2 elements)")], 10).Problems));
+    }
+
+    [Fact] // rev 3.8 (N3/P4): ParityFixture is verified by identity, whatever the flags (defaults xaml, none) — a mutant-only
+           // run included
+    public void TheLaunchConfigurationIsExpectedByFixtureIdentity()
     {
         Assert.Equal("variant=direct;mutant=none", LaunchConfig.Describe("Direct", null));
-        Assert.Equal("variant=xaml;mutant=nc-theme-dark", LaunchConfig.Describe("xaml", " NC-Theme-Dark "));
+        Assert.Equal("variant=xaml;mutant=nc-theme-dark", LaunchConfig.Expected(new Dictionary<string, string> { ["PARITY_MUTANT"] = "nc-theme-dark" }));
+        Assert.Equal("variant=xaml;mutant=none", LaunchConfig.Expected(new Dictionary<string, string>()));
+        Assert.True(LaunchConfig.IsFixture("com.microsoft.reactor.parityfixture"));
+        Assert.False(LaunchConfig.IsFixture("com.companyname.WeatherTwentyOne"));
+    }
+}
+
+public class RetryAssertionTests
+{
+    static readonly SideOutcome Clean = new(null, [], [], [], null);
+    const string Sighting = "ForeignWindowException: cp: foreign window before the observation: dialog in UserNotificationCenter: “hosted-compute-agent” would like to find and connect to devices on your local network. ; ";
+
+    [Fact] // rev 3.8 (P3): a sentinel failure, then an infrastructure sighting: no retry, so no clean retry can replace the
+           // failed attempt. Mutant: the sentinel verdict judged only after the retries.
+    public void ASentinelFailureIsNeverRetriedAway()
+    {
+        var c = Taxonomy.Classify(new ErrorEvent(Sighting, Phase.Observe, "UserNotificationCenter"), new AppState(true, false));
+        var attempt = Clean with { Error = Sighting };
+        Assert.True(FlowEvaluation.MayRetry(c, 0, attempt, false, []));
+        Assert.False(FlowEvaluation.MayRetry(c, 0, attempt, false, ["theme/dark: sentinel fx_surface moved +0"]));
+    }
+
+    [Fact] // rev 3.8 (P5): a clock failure is retried within the budget, never over an observed assertion
+    public void AClockFailureIsRetriedOnlyWithoutAnAssertion()
+    {
+        var clock = Clean with { Error = "ClockException: …", SetupFailure = "clock" };
+        Assert.True(FlowEvaluation.MayRetryClock(0, clock, false, []));
+        Assert.False(FlowEvaluation.MayRetryClock(Taxonomy.MaxRetries, clock, false, []));
+        Assert.False(FlowEvaluation.MayRetryClock(0, clock with { FailedExpectations = ["x"] }, false, []));
+        Assert.False(FlowEvaluation.MayRetryClock(0, clock, false, ["theme/dark: …"]));
+        Assert.False(FlowEvaluation.MayRetryClock(0, Clean with { Error = "x", SetupFailure = "theme" }, false, []));
     }
 }
 

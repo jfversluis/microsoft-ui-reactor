@@ -73,6 +73,7 @@ public sealed class ClockSession(int targetHour, Func<DateTime> utcNow, IZoneDev
 {
     string? _restore;
     string? _current;
+    int? _offset;
     public (DateOnly Date, int Hour)? Bucket { get; private set; }
     public List<string> Notes { get; } = [];
 
@@ -106,7 +107,20 @@ public sealed class ClockSession(int targetHour, Func<DateTime> utcNow, IZoneDev
             Notes.Add($"clock: local {Bucket.Value.Date:yyyy-MM-dd} {targetHour:00}h via {zone} (offset {p.Item1:+0;-0;0} h) at {now:HH:mm} UTC");
             _current = zone;
         }
+        _offset = p.Item1;
         return zone;
+    }
+
+    /// <summary>Rev 3.8: is the app's local clock (now, at the offset this launch took) still in the bucket? Called once
+    /// the session is ready (a session or WDA start can take minutes) and at every capture; outside it, a
+    /// <see cref="ClockException"/> — a <c>clock</c> failure, which an infrastructure retry may repeat (PK4).</summary>
+    public void Check()
+    {
+        if (Bucket is not { } b || _offset is not { } o) return;
+        var now = utcNow();
+        var local = now.AddHours(o);
+        if (DateOnly.FromDateTime(local) != b.Date || local.Hour != b.Hour)
+            throw new ClockException($"clock: at {now:yyyy-MM-dd HH:mm} UTC the launch's offset {o:+0;-0;0} h puts the app at {local:yyyy-MM-dd HH:mm}, outside the bucket {b.Date:yyyy-MM-dd} {b.Hour:00}h");
     }
 
     public void Restore()

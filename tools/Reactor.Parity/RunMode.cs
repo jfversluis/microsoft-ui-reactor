@@ -73,19 +73,21 @@ public static class RunMode
         // (step "Flow") with an approver, like a skipped step; then it's listed under coverage
         foreach (var f in FlowDiscovery.NotRunOn(flows, only, platform.ToString()))
             failures.Add(FlowDiscovery.SkippedFlow(appName, platform.ToString(), f));
-        // rev 3.7: the theme oracle — a sentinel's calibrated minimum from the profile's record (the floor, noted, when the
-        // run has no calibrated profile); a post-switch checkpoint with no validated sentinel is named coverage
+        // rev 3.7, 3.8: the theme oracle — the sentinels the profile's calibration validated at a checkpoint are obligated
+        // there (a missing reading fails, on either side); without a calibrated profile every declared sentinel is, at the
+        // floor (noted). A post-switch checkpoint with nothing obligated is named theme-invariant coverage, for each side.
         var sentinelApp = appName.StartsWith("fixture", StringComparison.Ordinal) ? "fixture" : appName;
-        double? SentinelMinimum(string id) => pixels.Entry is { } e ? (e.ThemeSentinels.TryGetValue($"{sentinelApp}:{id}", out var m) ? m : null) : ThemeSentinels.Floor;
+        IReadOnlyDictionary<string, double> Obligations(string checkpoint) => pixels.Entry is { } e
+            ? e.Obligations(sentinelApp, checkpoint)
+            : sentinels.ToDictionary(id => id, _ => ThemeSentinels.Floor, StringComparer.Ordinal);
+        IReadOnlyList<string> ThemeFailures(FlowRunner.Result r) =>
+            ThemeSentinels.Judge(r.ThemeReadings, r.SentinelMisses, r.PostSwitch, Obligations).Failures;
         IEnumerable<FlowFailure> ThemeVerdict(string flow, string side, FlowRunner.Result r)
         {
-            var v = ThemeSentinels.Judge(r.ThemeReadings, r.PostSwitch, SentinelMinimum);
-            if (side == "original")
-            {
-                foreach (var cp in v.Invariant)
-                    coverage.Add(new(platform.ToString(), $"{flow}/{cp}", CoverageKind.Uncovered, "theme-invariant: no validated theme sentinel on this page (rev 3.7)"));
-                if (r.PostSwitch.Count > 0 && pixels.Entry is null) notes.Add($"{flow}: theme sentinels judged at the floor ({ThemeSentinels.Floor}): no calibrated profile");
-            }
+            var v = ThemeSentinels.Judge(r.ThemeReadings, r.SentinelMisses, r.PostSwitch, Obligations);
+            foreach (var cp in v.Invariant)
+                coverage.Add(new(platform.ToString(), $"{cp} ({side})", CoverageKind.Uncovered, "theme-invariant: no theme sentinel validated at this checkpoint (rev 3.7, 3.8)"));
+            if (side == "original" && r.PostSwitch.Count > 0 && pixels.Entry is null) notes.Add($"{flow}: theme sentinels judged at the floor ({ThemeSentinels.Floor}) at every post-switch checkpoint: no calibrated profile");
             return v.Failures.Select(f => new FlowFailure(appName, platform.ToString(), flow, side, side == "original" ? "flow-defect" : "expectation", $"theme: {f}"));
         }
         foreach (var (name, build) in FlowDiscovery.Select(flows, only, platform.ToString()))
@@ -106,7 +108,7 @@ public static class RunMode
                 catch (Exception ex) { return new(name, [], [], [], $"{ex.GetType().Name}: session: {ex.Message.Split('\n')[0]}") { SetupFailure = "session" }; }
                 var runner = new FlowRunner(d, platform, manifest, matrix, bundle, dir)
                 {
-                    LaunchEnv = env, ThemeSentinelIds = sentinels,
+                    LaunchEnv = env, ThemeSentinelIds = sentinels, CheckClock = clock.Check,
                     PrepareLaunch = () => clock.Before(launchEnv),
                     NewSession = old => Sessions.Recreate(old, platform, T(app), clock.Before(launchEnv)),
                 };
@@ -126,10 +128,20 @@ public static class RunMode
                 for (var attempt = 0; ; attempt++)
                 {
                     var r = Side(side, app, env);
+                    // rev 3.8 (P3): the sentinel verdict is part of the assertion state before any retry decision
+                    var sentinelFailures = ThemeFailures(r);
+                    // rev 3.8 (P5): a clock failure is retried like infrastructure, never over an observed assertion
+                    if (r.SetupFailure == "clock")
+                    {
+                        if (!FlowEvaluation.MayRetryClock(attempt, r.Outcome, oraclesFail(r), sentinelFailures)) return r;
+                        retries.Add(new($"{name}/{side}", "clock-bucket", attempt + 1, r.Error ?? ""));
+                        notes.Add($"{name}/{side}: retried after the clock left its bucket: {r.Error}");
+                        continue;
+                    }
                     if (r.Error is not { } e || !e.StartsWith(nameof(ForeignWindowException), StringComparison.Ordinal)) return r;
                     var c = Taxonomy.Classify(new ErrorEvent(e, Phase.Observe, e.Contains("dialog in UserNotificationCenter", StringComparison.Ordinal) ? "UserNotificationCenter" : null),
                         new AppState(r.AppAlive == true, false));
-                    if (!FlowEvaluation.MayRetry(c, attempt, r.Outcome, oraclesFail(r))) return r;
+                    if (!FlowEvaluation.MayRetry(c, attempt, r.Outcome, oraclesFail(r), sentinelFailures)) return r;
                     retries.Add(new($"{name}/{side}", c.Signature?.Name ?? c.Reason, attempt + 1, e));
                     notes.Add($"{name}/{side}: retried after infrastructure ({c.Reason}): {e}");
                 }

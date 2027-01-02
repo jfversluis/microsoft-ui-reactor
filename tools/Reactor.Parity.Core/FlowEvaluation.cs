@@ -79,5 +79,19 @@ public static class FlowEvaluation
     /// no assertion was observed in the attempt — no failed expectation, no unsettled capture, and every enabled oracle
     /// (pixels included) passing on the captures it completed.</summary>
     public static bool MayRetry(Classification c, int attempt, SideOutcome o, bool anyOracleFails) =>
-        Taxonomy.MayRetry(c, attempt, o.FailedExpectations.Count > 0 || o.Unsettled.Count > 0 || anyOracleFails);
+        Taxonomy.MayRetry(c, attempt, AssertionObserved(o, anyOracleFails, []));
+
+    /// <summary>Rev 3.8: was an assertion observed in the attempt — a failed expectation, an unsettled capture, a failing
+    /// oracle on its completed captures, or a theme-sentinel failure? One that was is never retried away.</summary>
+    public static bool AssertionObserved(SideOutcome o, bool anyOracleFails, IReadOnlyList<string> sentinelFailures) =>
+        o.FailedExpectations.Count > 0 || o.Unsettled.Count > 0 || anyOracleFails || sentinelFailures.Count > 0;
+
+    /// <summary>Rev 3.8: a sighting, with the sentinel verdict in the assertion state (P3).</summary>
+    public static bool MayRetry(Classification c, int attempt, SideOutcome o, bool anyOracleFails, IReadOnlyList<string> sentinelFailures) =>
+        Taxonomy.MayRetry(c, attempt, AssertionObserved(o, anyOracleFails, sentinelFailures));
+
+    /// <summary>Rev 3.8: a <c>clock</c> failure (the wall clock left the bucket before a capture, e.g. during a long session
+    /// start) is infrastructure: retried within the budget, but only when no assertion was observed in the attempt.</summary>
+    public static bool MayRetryClock(int attempt, SideOutcome o, bool anyOracleFails, IReadOnlyList<string> sentinelFailures) =>
+        o.SetupFailure == "clock" && attempt < Taxonomy.MaxRetries && !AssertionObserved(o, anyOracleFails, sentinelFailures);
 }
