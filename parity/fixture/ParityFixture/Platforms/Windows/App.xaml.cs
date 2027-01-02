@@ -17,6 +17,9 @@ public partial class App : MauiWinUIApplication
 	public App()
 	{
 		this.InitializeComponent();
+		// the harness reads this when a launch shows no window (run 53220566149: NC-noop-action exited 0xC000027B)
+		UnhandledException += (_, e) => CrashLog.Write(e.Exception);
+		AppDomain.CurrentDomain.UnhandledException += (_, e) => CrashLog.Write(e.ExceptionObject as Exception);
 	}
 
 	protected override MauiApp CreateMauiApp() => MauiProgram.CreateMauiApp();

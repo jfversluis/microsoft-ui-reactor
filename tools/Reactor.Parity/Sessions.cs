@@ -138,7 +138,10 @@ public static class Sessions
                         var wer = System.Diagnostics.Process.GetProcessesByName("WerFault").Length;
                         var others = System.Diagnostics.Process.GetProcessesByName(Path.GetFileNameWithoutExtension(t.App)).Count(x => x.Id != proc.Id);
                         try { proc.Kill(entireProcessTree: true); } catch { }
-                        throw new InvalidOperationException($"{t.App}: no top-level window within 60 s ({state}; WerFault processes: {wer}; other instances: {others})");
+                        var crashFile = Path.Combine(Path.GetTempPath(), "parity-fixture-crash.txt");
+                        var log = File.Exists(crashFile) ? File.ReadAllText(crashFile).Replace('\n', ' ').Replace('\r', ' ') : "";
+                        var crash = log.Length > 0 ? " crash log: " + log[^Math.Min(1500, log.Length)..] : "";
+                        throw new InvalidOperationException($"{t.App}: no top-level window within 60 s ({state}; WerFault processes: {wer}; other instances: {others}){crash}");
                     }
                     Thread.Sleep(1500);
                     o.AddAdditionalAppiumOption("appTopLevelWindow", hwnd.ToInt64().ToString(System.Globalization.CultureInfo.InvariantCulture)); // the driver parses it with JS Number(): decimal, never bare hex
