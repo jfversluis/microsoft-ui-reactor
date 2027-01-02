@@ -1,0 +1,21 @@
+<Project>
+  <!--
+    Spec 910 PL2, PL2a, PL3: a port's closure. The app's port/original.props names the original's project directory inside
+    the submodule (ParityAppProjectDir); the baseline root (the pinned submodule plus the app's baseline.patch, without
+    the AutomationId patch) is where every linked item comes from. Locally it defaults to the submodule; CI and the local
+    tooling set ParityBaselineRoot to the copy parity/ci/fetch-original.sh makes outside the repository.
+  -->
+  <Import Project="$(MSBuildProjectDirectory)/original.props" />
+  <PropertyGroup>
+    <ParityBaselineRoot Condition="'$(ParityBaselineRoot)' == ''">$(MSBuildThisFileDirectory)../originals/maui-samples/</ParityBaselineRoot>
+    <ParityBaselineRoot>$([MSBuild]::EnsureTrailingSlash('$(ParityBaselineRoot)'))</ParityBaselineRoot>
+    <ParityBaselineProject>$([MSBuild]::EnsureTrailingSlash('$(ParityBaselineRoot)$(ParityAppProjectDir)'))</ParityBaselineProject>
+    <!-- The original's own Directory.Build.props, found walking up from its project inside the baseline root only. -->
+    <_ParityOriginalProps>$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(ParityBaselineProject)'))</_ParityOriginalProps>
+    <ReactorImplicitUsings>false</ReactorImplicitUsings>
+    <!-- The platform folder is the original's (PL8). -->
+    <PlatformsProjectFolder>$(ParityBaselineProject)Platforms/</PlatformsProjectFolder>
+  </PropertyGroup>
+  <Import Project="$(_ParityOriginalProps)"
+          Condition="'$(_ParityOriginalProps)' != '' and $([System.String]::Copy('$(_ParityOriginalProps)').StartsWith('$(ParityBaselineRoot)'))" />
+</Project>

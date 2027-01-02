@@ -1,0 +1,17 @@
+<Project>
+  <!--
+    Spec 910 PL2, PL8, P6-1: checks and the platform folder's sources. MAUI's single-project targets only update and
+    remove Compile items the default globs found under the project directory; the original's platform folder lives
+    outside it, so the active platform's sources are included here (the same files MAUI would keep).
+  -->
+  <Target Name="ParityCheckOriginal" BeforeTargets="PrepareForBuild;_CheckForInvalidConfigurationAndPlatform">
+    <Error Condition="!Exists('$(ParityBaselineProject)')"
+           Text="The original's baseline root isn't there: ParityBaselineRoot='$(ParityBaselineRoot)', ParityAppProjectDir='$(ParityAppProjectDir)' (spec 910 PL2). Fetch it with parity/ci/fetch-original.sh, or set ParityBaselineRoot." />
+  </Target>
+  <ItemGroup>
+    <Compile Condition="'$(TargetPlatformIdentifier)' == 'android'" Include="$(AndroidProjectFolder)**/*.cs" Link="Platforms/Android/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Condition="'$(TargetPlatformIdentifier)' == 'ios'" Include="$(iOSProjectFolder)**/*.cs" Link="Platforms/iOS/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Condition="'$(TargetPlatformIdentifier)' == 'maccatalyst'" Include="$(MacCatalystProjectFolder)**/*.cs" Link="Platforms/MacCatalyst/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Condition="'$(TargetPlatformIdentifier)' == 'windows'" Include="$(WindowsProjectFolder)**/*.cs" Link="Platforms/Windows/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

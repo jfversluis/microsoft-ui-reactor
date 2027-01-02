@@ -1,0 +1,12 @@
+<Project>
+  <!--
+    Spec 910 PL3: no central package management for a port (the original pins its own versions; the repository's pins,
+    e.g. CommunityToolkit.Maui 17.0.0 against DeveloperBalance's 12.3.0, must never reach it). Every other project under
+    parity/apps imports the repository's Directory.Packages.props as before.
+  -->
+  <PropertyGroup Condition="'$(ParityIsPort)' == 'true'">
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Packages.props', '$(MSBuildThisFileDirectory)..'))"
+          Condition="'$(ParityIsPort)' != 'true'" />
+</Project>

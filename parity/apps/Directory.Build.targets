@@ -1,0 +1,6 @@
+<Project>
+  <!-- Spec 910 PL3: the repository's targets chain for every project but a port; a port gets the port's targets. -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.targets', '$(MSBuildThisFileDirectory)..'))"
+          Condition="'$(ParityIsPort)' != 'true'" />
+  <Import Project="$(MSBuildThisFileDirectory)port.targets" Condition="'$(ParityIsPort)' == 'true'" />
+</Project>

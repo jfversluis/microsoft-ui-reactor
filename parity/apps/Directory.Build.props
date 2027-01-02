@@ -1,0 +1,15 @@
+<Project>
+  <!--
+    Spec 910 PL3: a port (a project whose directory is a `port/` directory) builds in the original's closure, not this
+    repository's: it imports nothing of the repository's Directory.Build.props chain (no central package management,
+    no Reactor implicit usings, no AOT/trim/analyzer/warnings-as-errors settings) and imports the original's own props
+    instead (parity/apps/port.props). Every other project under parity/apps (the flow projects) keeps the repository's
+    chain exactly as before.
+  -->
+  <PropertyGroup>
+    <ParityIsPort Condition="'$([System.IO.Path]::GetFileName($(MSBuildProjectDirectory)))' == 'port'">true</ParityIsPort>
+  </PropertyGroup>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)..'))"
+          Condition="'$(ParityIsPort)' != 'true'" />
+  <Import Project="$(MSBuildThisFileDirectory)port.props" Condition="'$(ParityIsPort)' == 'true'" />
+</Project>
