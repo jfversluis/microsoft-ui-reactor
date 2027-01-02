@@ -208,6 +208,16 @@ public static class Runner
 #if IOS
         Emit($"# keyboard warm-up: {await KeyboardWarmup.RunAsync()}");
 #endif
+        // DIAG (round 4, not for merge): a ballast of small objects kept for the whole run, so every full collection is as
+        // long as the suite's (a fresh app's take a few ms).
+        var ballastMb = int.TryParse(Environment.GetEnvironmentVariable("REACTOR_DIAG_BALLAST_M"), out var ballastM) ? ballastM : 0;
+        var ballast = Enumerable.Range(0, ballastMb).Select(_ => { var a = new object[1_000_000]; for (var k = 0; k < a.Length; k++) a[k] = new object(); return a; }).ToList();
+        if (ballastMb > 0)
+        {
+            var before = GC.GetTotalPauseDuration();
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: false);
+            Emit($"# diag ballast: {ballastMb} M objects; a full collection {(GC.GetTotalPauseDuration() - before).TotalMilliseconds:0} ms");
+        }
         var failures = 0;
         var skips = 0;
         // The leak census: each fixture's context (its tree, its pages) should be collectable once it's over.
@@ -379,6 +389,7 @@ public static class Runner
 #endif
         Emit($"# the run's GC events: {GcEvents.Describe(0)}");
         Emit($"# the run's GC events by kind: {GcEvents.Histogram()}");
+        GC.KeepAlive(ballast);
         Emit(FormattableString.Invariant($"# the run's GC: pause {GC.GetTotalPauseDuration().TotalMilliseconds:0} ms, collections {GC.CollectionCount(0)}/{GC.CollectionCount(1)}/{GC.CollectionCount(2)}, heap {GC.GetTotalMemory(false) / 1048576.0:0} MB, committed {GC.GetGCMemoryInfo().TotalCommittedBytes / 1048576.0:0} MB, server {System.Runtime.GCSettings.IsServerGC}, latency {System.Runtime.GCSettings.LatencyMode}"));
         Emit($"# passed {fixtures.Count - (from - 1) - failures - skips}, skipped {skips}, failed {failures}");
         Emit($"{DoneMarker} exit={(failures == 0 ? 0 : 1)}");

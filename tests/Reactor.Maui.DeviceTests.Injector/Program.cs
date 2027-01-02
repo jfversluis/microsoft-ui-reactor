@@ -160,9 +160,11 @@ void Mouse(long id, string line)
     void Input(uint flags, int dx, int dy)
     {
         if (Stop(window, ref missingFront) is { } why) throw new InvalidOperationException(why);
+        // Spun for the last 20 ms: a Sleep(1) can take a timer tick (15.6 ms), which moved inputs up to 10 ms late and the
+        // pan's steady speed 26% off.
         while (Stopwatch.GetTimestamp() < target)
         {
-            if (Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), target).TotalMilliseconds > 2) Thread.Sleep(1);
+            if (Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), target).TotalMilliseconds > 20) Thread.Sleep(1);
             else Thread.SpinWait(200);
         }
         var inputs = new[] { new MouseInput { type = 0, mi = new MouseData { dx = dx, dy = dy, dwFlags = flags } } };

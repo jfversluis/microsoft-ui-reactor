@@ -140,8 +140,9 @@ public static partial class Fixtures
         var move1 = sends.FirstOrDefault(s => s.Step == 1).Ms;
         Note($"sends [{string.Join(" ", sends.Select(s => $"{s.Step}@{s.Ms}"))}]; stall {stallStart}–{stallEnd} ms; Changed [{string.Join(" ", updates.Select(u => $"{u.G.Translation.X:0.#}:{u.G.Velocity.X:0.###}@{u.Ms}"))}]; speed {Speed:0.###} DIP/ms; events (x@timestamp, h handled) [{string.Join(" ", raw.Take(14).Select(r => $"{(r.Pressed ? "" : "~")}{r.X:0.#}@{r.Stamp:0.#}h{r.Handled}"))}]");
         Note($"mouse driver: {(viaInjector ? $"the injector's process, inputs at most {driverLateMs:0.0} ms after their times" : $"in process ({inProcessWhy})")}");
-        // The driver's own premise, as the touch drivers' gap check: its inputs at their times (the steady stretch's speed).
-        if (driverLateMs >= 30) throw new CheckFailedException($"the mouse driver's premise: an input went {driverLateMs:0} ms after its time (the injector's process)");
+        // The driver's own premise, as the touch drivers' gap check: its inputs at their times. A step 5 ms short of its 60
+        // already moves its speed 9% (10 ms late read 26% over the finger's: the steady check's whole band).
+        if (driverLateMs >= 5) throw new CheckFailedException($"the mouse driver's premise: an input went {driverLateMs:0.0} ms after its time (at most 5; the injector's process)");
         Check(stallStart >= 0 && move1 > stallStart && move1 < stallEnd, $"move 1 was sent during the UI thread's block (positive control: {move1} in {stallStart}–{stallEnd})");
         Check(updates.Count >= 3, $"the pan reported its updates ({updates.Count})");
         bool Near(double v) => v >= Speed * 0.75 && v <= Speed * 1.25;
