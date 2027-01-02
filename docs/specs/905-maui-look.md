@@ -5790,6 +5790,43 @@ As §4.3:
     and a mapping of a set value marks the native touched (every connect pass maps every key, so an unset one doesn't).
     A Controls view with either property set, by a style, a binding or `.Set`, is never clean either, which covers a
     concrete mapper that resolved the key before the wrap.
+19. **A removed view outlives the commit that lays it out (after the phase, PR #43; the flake ledger, round 3).**
+    Deviation 9's hold covers a list's cells. The nested-list hang (`CollectionView_Nested_InnerListsLeaveTheOuterRows`,
+    PR #39's and integration-3's Mac Catalyst CI) had two more paths into the same AppKit trap. Both were Core
+    Animation's commit laying out a detached native after Reactor released it, with a managed object it needed already
+    collected:
+    - the native's host, a direct view's `DirectViewHost` Grid, which nothing else keeps once the view is gone: MAUI's
+      safe-area walk (`UIView.Superview`) couldn't marshal it;
+    - the removed `CollectionView` itself, which MAUI 11's items controller reaches only through a
+      `WeakReference<TItemsView>`: `StructuredItemsViewController2.ViewWillLayoutSubviews` reads `ItemsView.Header`
+      and threw a `NullReferenceException`.
+
+    A third path was found by the fixture's deterministic layout (PR #43's review): the removed list's controller. It is a
+    generic type, so its managed peer can't be constructed again, and once the disconnected handler and the controller's
+    peer were collected, the native's layout callback couldn't be marshaled.
+
+    `RemovedViews`' disconnect now holds the native, its superview (read by handle), the view, its visual-tree
+    descendants and their handlers in `ReleasedPeers`. The holds of one turn form a batch. A main-queue block queued at the batch's first
+    hold closes it, so a later hold starts its own, and a block queued from that one releases it. Each held object
+    therefore outlives at least two main-queue dispatches after its hold. No API orders a main-queue block after a
+    given commit: UIKit commits at the end of a run-loop turn on iOS and from its update cycle on Mac Catalyst. The two
+    dispatches spanned the commit in every measured run, but this is not a commit-boundary guarantee.
+
+    Mutants, through `ReleasedPeersSeams.Mode` (`REACTOR_RELEASED_HOLD`): `natives` holds the natives and hosts only,
+    and the NRE returns; `none` holds nothing. The nested fixture does what the commit does, deterministically, in the
+    hold's window:
+    - one main-queue dispatch after Reactor disconnects an inner list (the batch's first dispatch has run, its second
+      hasn't), it collects;
+    - then it puts each detached native in the state a cell's growth leaves it in (MAUI's
+      `IPlatformMeasureInvalidationController.InvalidateMeasure(true)`) and lays it out.
+
+    A second removal (the lists shown until then) is laid out one dispatch later, past the first batch's release; this
+    is H1's case, where a batch shared across turns would already be gone. Every mutant fails it on every run, without
+    GC stress. Locally on Mac Catalyst, ×3 in both registries: the hold passed 6 of 6; `natives`, `none` and the shared
+    batch each crashed 6 of 6. On the iPhone, the hold passed 6 of 6, and `natives` and `none` failed their first
+    execution, which ended the app. On Mac CI, ×10 in both registries: the hold passed 20 of 20, and each mutant
+    (`natives`, `none`, the shared batch) crashed 20 of 20. Before this fixture, the same mutants failed only some runs on Mac CI, under 20 ms GC
+    stress or by chance. Open item 1.
 
 #### 4.12.4 Tests and mutants
 
@@ -6139,9 +6176,16 @@ run started (load average 335, falling to 6 by its second half).
 
 #### 4.12.8 Open items
 
-1. **The Mac Catalyst teardown race** (deviation 9): root-caused and mitigated in Reactor (deviation 9, PR #33). What
-   stays open is MAUI's: its list cell types need a `NativeHandle` constructor (pending upstream approval), and a plain
-   MAUI `CollectionView` whose template hosts a Reactor view isn't covered by Reactor's mitigation until then.
+1. **The Mac Catalyst teardown race** (deviations 9 and 19): root-caused and mitigated in Reactor (deviation 9, PR #33,
+   for the cells; deviation 19, PR #43, for a removed view's host and the view itself). What stays open is MAUI's:
+   - its list cell types need a `NativeHandle` constructor, pending upstream approval;
+   - its items controllers reach their view through a weak reference, so a plain MAUI app that drops a removed
+     `CollectionView` before the commit would hit the same NRE. The plain-MAUI characterizations keep their views
+     referenced, so they don't exercise this; it is pending upstream approval.
+   - a plain MAUI `CollectionView` whose template hosts a Reactor view isn't covered by Reactor's cell hold.
+
+   `ReleasedPeers`' two dispatches are measured, not a commit boundary (deviation 19). The test host aborts on any
+   such exception on Mac Catalyst, so a recurrence is a crash with its stack, not a hang.
 2. **An app handler that owns the `Semantics` key** and was created before the first root isn't covered by the seam
    (deviation 1); the README's escape-hatch note covers writes that bypass the mapping.
 3. §4.10's items 2–8 stand.

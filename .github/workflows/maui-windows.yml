@@ -20,6 +20,7 @@ on:
       - 'tests/Reactor.Maui.Wrappers.Tests/**'
       - 'tests/Reactor.Maui.Benchmark/**'
       - 'tests/Reactor.Maui.DeviceTests/**'
+      - 'tests/Reactor.Maui.DeviceTests.Injector/**'
       - 'tests/Reactor.Maui.DeviceTests.Shadow/**'
       - 'tests/Reactor.Maui.HotReload/**'
       - 'samples/maui/**'
@@ -315,6 +316,7 @@ jobs:
             'src/Reactor.Maui/Reactor.Maui.csproj',
             'tests/Reactor.Maui.DeviceTests.Shadow/Reactor.Maui.DeviceTests.Shadow.csproj',
             'tests/Reactor.Maui.DeviceTests/Reactor.Maui.DeviceTests.csproj',
+            'tests/Reactor.Maui.DeviceTests.Injector/Reactor.Maui.DeviceTests.Injector.csproj',
             'tests/Reactor.Maui.Benchmark/Reactor.Maui.Benchmark.csproj',
             'samples/maui/Reactor.Maui.Sample/Reactor.Maui.Sample.csproj')
           foreach ($p in $projects) {

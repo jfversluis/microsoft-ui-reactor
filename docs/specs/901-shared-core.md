@@ -966,5 +966,7 @@ once the pass has synchronized its host. MAUI's hook disconnects the view's hand
 subtree: at once if it is no longer loaded, otherwise when it unloads, as MAUI does for a popped
 page. Pages themselves, and so a popped page's content, are left to MAUI's own disconnect after the
 pop. `HandlerDisconnectPolicy.Manual` opts a view out. The release works for every handler kind,
-built-in, descriptor, direct or third-party, because it lives in the engine.
+built-in, descriptor, direct or third-party, because it lives in the engine. On iOS and Mac Catalyst the disconnect also holds the removed
+view, its visual-tree descendants, its native and the native it sat in for two main-queue dispatches, past the Core
+Animation commit that may still lay the detached native out (spec 905 §4.12.3 deviation 19).
 

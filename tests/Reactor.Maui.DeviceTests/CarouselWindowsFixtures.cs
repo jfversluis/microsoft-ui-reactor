@@ -171,7 +171,15 @@ public static partial class Fixtures
                 CarouselPlacementSeams.JumpOffByPages = 1;
                 panel.Children.Insert(index, element);
                 await c.WaitFor(() => nativeElement.IsLoaded, "loaded again", 5000);
-                await c.WaitFor(() => port.Expiries > 0, "the re-placement's expiry", 5000);
+                try
+                {
+                    await c.WaitFor(() => port.Expiries > 0, "the re-placement's expiry", 5000);
+                }
+                catch (CheckFailedException e)
+                {
+                    // Diagnostics for an open failure (the flake ledger, round 3: 3 of 27 Windows runs, no stall): the port's trace.
+                    throw new CheckFailedException($"{e.Message}; shown {ShownKey(view)}; trace {WinTrace(view, 30)}");
+                }
             }
             finally
             {

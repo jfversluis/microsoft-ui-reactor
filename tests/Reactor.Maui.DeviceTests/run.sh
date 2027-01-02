@@ -65,13 +65,15 @@ case "$platform" in
     # job ran into the suite limit). The main thread is sampled into maccatalyst-hang-<n>.txt, the app is ended, the
     # fixture is reported not ok with the sample's top frames, and the app starts again at the next fixture
     # (REACTOR_DEVICE_TEST_FROM).
-    from=1; hangs=0; total=""; launched=$SECONDS
+    from=1; hangs=0; crashes=0; total=""; launched=$SECONDS
     : > "$log"
     while :; do
       segment="$out/maccatalyst.segment-$from.log"
       # NSLog writes Console output to stderr. open -W waits for the app to exit.
       open -W -n "$app" --stderr "$segment" --env "REACTOR_DEVICE_TEST_FILTER=${REACTOR_DEVICE_TEST_FILTER:-}" \
-        --env "REACTOR_DEVICE_TEST_FROM=$from" &
+        --env "REACTOR_DEVICE_TEST_FROM=$from" --env "REACTOR_MARSHALED_EXCEPTION_TRAP=${REACTOR_MARSHALED_EXCEPTION_TRAP:-}" \
+        --env "REACTOR_DEVICE_TEST_REPEAT=${REACTOR_DEVICE_TEST_REPEAT:-}" --env "REACTOR_GC_STRESS_MS=${REACTOR_GC_STRESS_MS:-}" \
+        --env "REACTOR_MARSHAL_DIAG=${REACTOR_MARSHAL_DIAG:-}" --env "REACTOR_RELEASED_HOLD=${REACTOR_RELEASED_HOLD:-}" &
       opener=$!
       current=""; current_since=$SECONDS; segment_since=$SECONDS; hung=""; timed_out=""; warned=""
       while kill -0 "$opener" 2>/dev/null; do
@@ -119,18 +121,38 @@ case "$platform" in
           [[ -z "$exception" ]] || echo "#   the last managed exception that reached Objective-C: $exception"; } >> "$log"
         echo "Mac Catalyst: $name hung; the app was ended and starts again at the next fixture." >&2
         if [[ -n "$total" ]] && (( n < total )); then from=$((n + 1)); continue; fi
+      else
+        # The last fixture the app started, read again now that it ended (it can end between two polls).
+        start="$(perl -ne 'print "$1\n" if /^\d{4}-\d\d-\d\d [\d:.]+ \S+\[\d+:\d+\] REACTOR-FIXTURE-START (\d+ \d+ .*)$/' "$segment" 2>/dev/null | tail -1 || true)"
+        n=""; if [[ -n "$start" ]]; then n="${start%% *}"; rest="${start#* }"; name="${rest#* }"; [[ "$n" =~ ^[0-9]+$ ]] || n=""; fi
+      fi
+      if [[ -z "$hung" && -z "$timed_out" && -n "$n" ]] && ! grep -qF "$done_marker" "$segment" && ! grep -qE "\] (not )?ok $n - " "$segment"; then
+        # The app ended inside a fixture: the test host aborts on a managed exception that reached Objective-C (see
+        # MauiProgram), which AppKit would otherwise trap into a hang. Reported, and the suite goes on at the next fixture.
+        crashes=$((crashes + 1))
+        { echo "not ok $n - $name"
+          echo "#   crash: the app ended during the fixture, with no result"
+          exception="$(grep -E 'REACTOR-MARSHALED-EXCEPTION ' "$segment" 2>/dev/null | tail -1 | sed -E 's/^.*REACTOR-MARSHALED-EXCEPTION //' | cut -c1-600 || true)"
+          if grep -q 'REACTOR-MARSHALED-EXCEPTION-ABORT' "$segment"; then
+            echo "#   the test host aborted on a managed exception that reached Objective-C: $exception"
+            object="$(grep -E 'REACTOR-MARSHALED-OBJECT ' "$segment" 2>/dev/null | tail -1 | sed -E 's/^.*REACTOR-MARSHALED-OBJECT //' | cut -c1-1500 || true)"
+            [[ -z "$object" ]] || echo "#   the object it failed to marshal: $object"
+          fi; } >> "$log"
+        echo "Mac Catalyst: $name crashed; the app starts again at the next fixture." >&2
+        [[ -n "$total" ]] || total="$(perl -ne 's/^.*\] //; if (/^1\.\.(\d+)$/) { print $1; exit }' "$segment" 2>/dev/null || true)"
+        if [[ -n "$total" ]] && (( n < total )); then from=$((n + 1)); continue; fi
       fi
       break
     done
     extract_tap < "$log" > "$tap"
-    if (( hangs > 0 )); then
+    if (( hangs + crashes > 0 )); then
       # One report from the segments: their headers and plans once, their own tallies and done markers replaced by the
       # whole run's, which fails.
       perl -ne 'BEGIN { $h = 0; $p = 0 } next if /^# (passed \d+|REACTOR-DEVICE-TESTS-DONE)/; if (/^# Reactor MAUI device tests on /) { next if $h++ } if (/^1\.\.\d+$/) { next if $p++ } print' "$tap" > "$tap.merged"
       mv "$tap.merged" "$tap"
       passed=$(grep -cE '^ok [0-9]+ - ' "$tap" || true); skipped=$(grep -cE '^ok [0-9]+ - .* # SKIP' "$tap" || true)
       failed=$(grep -cE '^not ok [0-9]+ - ' "$tap" || true)
-      { echo "# passed $((passed - skipped)), skipped $skipped, failed $failed, hangs $hangs"
+      { echo "# passed $((passed - skipped)), skipped $skipped, failed $failed, crashes $crashes, hangs $hangs"
         [[ -n "$timed_out" ]] || echo "$done_marker exit=1"; } >> "$tap"
     fi
     ;;
@@ -200,6 +222,7 @@ case "$platform" in
       launch_args=(-AppleLanguages "($REACTOR_APP_LOCALE)" -AppleLocale "$REACTOR_APP_LOCALE")
     fi
     SIMCTL_CHILD_REACTOR_DEVICE_TEST_FILTER="${REACTOR_DEVICE_TEST_FILTER:-}" SIMCTL_CHILD_REACTOR_HOST_GESTURES="${REACTOR_HOST_GESTURES:-}" SIMCTL_CHILD_REACTOR_HOST_MOTION="${REACTOR_HOST_MOTION:-}" \
+    SIMCTL_CHILD_REACTOR_DEVICE_TEST_REPEAT="${REACTOR_DEVICE_TEST_REPEAT:-}" SIMCTL_CHILD_REACTOR_GC_STRESS_MS="${REACTOR_GC_STRESS_MS:-}" SIMCTL_CHILD_REACTOR_RELEASED_HOLD="${REACTOR_RELEASED_HOLD:-}" \
       with_timeout xcrun simctl launch --console-pty --terminate-running-process "$device" "$app_id" ${launch_args[@]+"${launch_args[@]}"} > "$out/ios.log" 2>&1 || true
     extract_tap < "$out/ios.log" > "$tap"
     ;;

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The Windows device tests' touch injector (the flake ledger, round 3): the app's own full collections suspend every
+       managed thread in it, an injecting thread too, and a contact left without a frame for about half a second is
+       lifted. Injected from this process, a gesture's frames keep their pace whatever the app's collector does, as a
+       finger's would. Built and found by run.ps1 (Windows only); not in a solution. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <ReactorSkipAotAnalysis>true</ReactorSkipAotAnalysis>
+    <NoWarn>$(NoWarn);CsWinRT1032</NoWarn>
+  </PropertyGroup>
+
+</Project>
