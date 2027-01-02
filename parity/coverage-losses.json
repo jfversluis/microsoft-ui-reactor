@@ -46,5 +46,13 @@
     "why": "SetTheme relaunches the app in the target theme on Android and iOS (rev 3.5), so both apps are compared as launched in that theme; a runtime switch is not exercised. Android's runtime night switch leaves plain MAUI's page background stale (a runtime-switch artifact); Reactor's behaviour there is fixed in the renderer by impl-4f3, with device fixtures",
     "evidence": "impl-4f3's V-15 Android characterization (2027-01-01); spec 909 §0.17",
     "control": "none in the harness (not exercised); the renderer's device fixtures cover the runtime switch"
+  },
+  {
+    "id": "loss:a11y-heading-mac",
+    "platforms": ["macCatalyst"],
+    "what": "SemanticProperties.HeadingLevel (F13)",
+    "why": "Mac2's source and reads expose no heading trait (a static text's attributes are elementType, identifier, label, title, enabled, selected and its frame); pixels never stand in for accessibility metadata (spec 909 §2.7)",
+    "evidence": "V-2: no heading cell on Mac Catalyst; NC-a11y-heading survived on Mac (run 53224664399; fx_heading's source node carries no trait)",
+    "control": "NC-a11y-heading, required Uncovered on Mac Catalyst"
   }
 ]

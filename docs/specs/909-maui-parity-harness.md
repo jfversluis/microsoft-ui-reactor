@@ -1206,7 +1206,8 @@ driver exposes it. Phase 6 designs the startup, memory and scrolling comparison 
   region and title row, masks); skipped steps (PF3); *spoken output: unverified* (PO9); approved coverage records.
   **Named coverage losses** (rev 3.0, S4) from `parity/coverage-losses.json`, each with its platforms, reason,
   evidence and control, listed in every consolidated report: the interior stepper value, Android kept-focus captures,
-  modal depth, the Apple accessibility hint, the Windows launch focus visual.
+  modal depth, the Apple accessibility hint, the Windows launch focus visual; the Mac Catalyst accessibility heading
+  and the runtime theme switch (rev 3.5).
 - **Negative controls** (rev 3.0, S4): every control's verdict per app and platform (*Caught*, *Uncovered* where
   required, else a failure), merged from the legs; the gate requires each as required.
 - **Per flow and checkpoint:** a row per oracle (text, state, navigation, roles and ranges, accessibility, pixels);

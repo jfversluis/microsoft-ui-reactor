@@ -88,7 +88,8 @@
     "mutant": "nc-a11y-heading",
     "oracle": "accessibility",
     "flow": "fields",
-    "change": "fx_heading's heading level removed (uncovered where F13 isn't observed)"
+    "change": "fx_heading's heading level removed (uncovered where F13 isn't observed: Mac Catalyst, loss:a11y-heading-mac)",
+    "uncovered": ["macCatalyst"]
   },
   {
     "name": "NC-input-style",
