@@ -1229,6 +1229,11 @@ a hard-coded palette.
    and the window itself is never written: a plain MAUI page in the same window keeps MAUI's behavior. Not
    covered: Reactor views in a page Reactor didn't create (a `ReactorView` in an app's page), whose background
    is the app's.
+   **The bar is parity (lead's decision).** The device oracle is WCAG contrast of at least 4.5 for text that
+   sits on the page (label, entry), composited over the pixel behind it. A button's text sits on its own fill,
+   and MAUI's unstyled default doesn't reach 4.5 there (Android dark: black on `#512BD4`, 2.65; iOS light:
+   `#0088FF` on white, 3.52). So the button is compared with a plain MAUI button created in the same theme
+   (what a launch in that theme shows), not with the 4.5 bar. Reactor doesn't restyle MAUI's defaults.
 
 ### 2.10 Registered fonts (review D10, E8)
 
