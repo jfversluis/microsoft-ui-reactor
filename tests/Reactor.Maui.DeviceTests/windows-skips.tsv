@@ -50,3 +50,29 @@ CollectionView_Released_ContentLeavesItsCells [controls]	not-applicable	only iOS
 CollectionView_Released_ContentLeavesItsCells [direct]	not-applicable	only iOS and Mac Catalyst's cells are native objects with managed peers
 CollectionView_Nested_InnerListsLeaveTheOuterRows [controls]	not-applicable	only iOS and Mac Catalyst's cells are native objects with managed peers
 CollectionView_Nested_InnerListsLeaveTheOuterRows [direct]	not-applicable	only iOS and Mac Catalyst's cells are native objects with managed peers
+# Spec 905 §2.9 rule 8 and spec 909 V-15 (Theme_SystemNightMode_*): a runtime system appearance switch the host makes
+# (Android and iOS, REACTOR_HOST_APPEARANCE=1), or Android's window and page drawables. On Windows MAUI announces no
+# system theme change made while the app runs (W36.3, Theme_SystemAppearance's skip), and rule 8 writes only on Android.
+Theme_SystemNightMode_EntryFollowsAsMauis [controls]	not-applicable	Android and iOS: the system appearance is switched by the host
+Theme_SystemNightMode_EntryFollowsAsMauis [direct]	not-applicable	Android and iOS: the system appearance is switched by the host
+Theme_SystemNightMode_PageFollows [controls]	not-applicable	Android and iOS: the system appearance is switched by the host
+Theme_SystemNightMode_PageFollows [direct]	not-applicable	Android and iOS: the system appearance is switched by the host
+Theme_SystemNightMode_AppPageBackgroundKept [controls]	not-applicable	Android and iOS: the system appearance is switched by the host
+Theme_SystemNightMode_AppPageBackgroundKept [direct]	not-applicable	Android and iOS: the system appearance is switched by the host
+Theme_SystemNightMode_AppNativePageBackgroundKept [color]	not-applicable	Android: rule 8 writes only there
+Theme_SystemNightMode_AppNativePageBackgroundKept [native white]	not-applicable	Android: rule 8 writes only there
+Theme_SystemNightMode_AppColorAfterRepair [brush]	not-applicable	Android and iOS: the system appearance is switched by the host
+Theme_SystemNightMode_AppColorAfterRepair [color]	not-applicable	Android and iOS: the system appearance is switched by the host
+Theme_SystemNightMode_AppColorAfterRepair [native]	not-applicable	Android: the page's native drawable
+Theme_SystemNightMode_AppColorAfterRepair [same color]	not-applicable	Android and iOS: the system appearance is switched by the host
+Theme_SystemNightMode_ModalPageFollows [controls]	not-applicable	Android and iOS: the system appearance is switched by the host
+Theme_SystemNightMode_ModalPageFollows [direct]	not-applicable	Android and iOS: the system appearance is switched by the host
+Theme_SystemNightMode_ModalPageFollows [native white]	not-applicable	Android: the modal page's native drawable
+Theme_SystemNightMode_AppWindowBackgroundKept [color]	not-applicable	Android: the window's background shows behind a page with none
+Theme_SystemNightMode_AppWindowBackgroundKept [gradient]	not-applicable	Android: the window's background shows behind a page with none
+Theme_SystemNightMode_DeferredReactorPageFirstHost [controls]	not-applicable	Android and iOS: the system appearance is switched by the host
+Theme_SystemNightMode_DeferredReactorPageFirstHost [direct]	not-applicable	Android and iOS: the system appearance is switched by the host
+Theme_SystemNightMode_NavigationPageBackgroundKept [controls]	not-applicable	Android and iOS: the system appearance is switched by the host
+Theme_SystemNightMode_NavigationPageBackgroundKept [direct]	not-applicable	Android and iOS: the system appearance is switched by the host
+Theme_SystemNightMode_NavigationPageFollows [controls]	not-applicable	Android and iOS: the system appearance is switched by the host
+Theme_SystemNightMode_NavigationPageFollows [direct]	not-applicable	Android and iOS: the system appearance is switched by the host

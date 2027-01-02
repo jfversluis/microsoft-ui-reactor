@@ -53,10 +53,33 @@ public sealed class AndroidDefaultsTests : IDisposable
         public object Reference(DefaultKey key, object context)
         {
             Built++;
+            if (key == DefaultKey.PageBackground) return PageReference ?? new Reference(key, context, ThemeSource.Current.Read().Generation);
             return new Reference(key, context, ThemeSource.Current.Read().Generation);
         }
 
         public void Write(object handler, DefaultKey key, object list) => Written.Add(((StubHandler)handler, key, (Reference)list));
+
+        // Rule 8: each page handler's window (null: not in one), what each page shows, and the pages watched for attach.
+        public Dictionary<StubHandler, PageWindow?> Windows { get; } = [];
+        public Dictionary<StubHandler, object?> Shown { get; } = [];
+        public List<(StubHandler Handler, object? Color)> Shows { get; } = [];
+        public HashSet<StubHandler> Watched { get; } = [];
+        public object? PageReference { get; set; }
+        public Func<StubHandler, Exception?> ShowFails { get; set; } = static _ => null;
+
+        public PageWindow? WindowOf(object handler) => Windows.GetValueOrDefault((StubHandler)handler, new PageWindow(Stale: true, ThemeDefault: true, Covered: false));
+
+        public bool ShowOnPage(object handler, object? color, bool modal)
+        {
+            var stub = (StubHandler)handler;
+            if (ShowFails(stub) is { } error) throw error;
+            if (Equals(Shown.GetValueOrDefault(stub), color)) return false;
+            Shown[stub] = color;
+            Shows.Add((stub, color));
+            return true;
+        }
+
+        public void RepairOnAttach(object handler, ContentPage page) => Watched.Add((StubHandler)handler);
     }
 
     private static readonly object ContextA = new();
@@ -332,6 +355,211 @@ public sealed class AndroidDefaultsTests : IDisposable
 
         _source.Announce(AppTheme.Light);
         Assert.Equal(4, _platform.Built);
+    }
+
+    // ── Rule 8: the page behind the repaired views ─────────────────────────────
+
+    private (ContentPage Page, StubHandler Handler) ConnectPage(ContentPage page, PageWindow? window = null, bool inWindow = true)
+    {
+        var handler = new StubHandler(page, ContextA);
+        _platform.Current[page] = handler;
+        if (window is not null || !inWindow) _platform.Windows[handler] = window;
+        _defaults.OnPageMapped(handler, page);
+        return (page, handler);
+    }
+
+    private ContentPage MountPage(bool direct, Element? page = null) =>
+        (ContentPage)new TestHost(direct ? DirectHandlers.CreateRegistry() : MauiHandlers.CreateRegistry()).Render(page ?? Page("p", Label("a"))).RootView!;
+
+    private object? ShownOn(StubHandler handler) => _platform.Shown.GetValueOrDefault(handler);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void APageReactorCreates_ShowsTheThemeColor_OnlyWhileItsWindowIsStale(bool direct)
+    {
+        var (page, handler) = ConnectPage(MountPage(direct), new PageWindow(Stale: false, ThemeDefault: true, Covered: false));
+        // Its window is current (no runtime change since it was inflated): nothing is shown, as plain MAUI's page.
+        Assert.Empty(_platform.Shows);
+        Assert.Contains(handler, _platform.Watched);
+
+        // A runtime change: the window is stale, and the pass shows the current generation's reference.
+        _platform.Windows[handler] = new PageWindow(Stale: true, ThemeDefault: true, Covered: false);
+        var writes = _defaults.Writes;
+        _source.Announce(AppTheme.Dark);
+        var shown = Assert.IsType<Reference>(ShownOn(handler));
+        Assert.Equal((DefaultKey.PageBackground, 1L), (shown.Key, shown.Generation));
+        Assert.Equal(writes + 1, _defaults.Writes);
+
+        // Back to the theme the window was inflated in: Reactor's color is taken back.
+        _platform.Windows[handler] = new PageWindow(Stale: false, ThemeDefault: true, Covered: false);
+        _source.Announce(AppTheme.Light);
+        Assert.Null(ShownOn(handler));
+        Assert.Equal([shown, null], _platform.Shows.Select(s => s.Color));
+
+        // Another handler's late mapping, or a disconnected handler, does nothing.
+        _platform.Windows[handler] = new PageWindow(Stale: true, ThemeDefault: true, Covered: false);
+        _defaults.OnPageMapped(new StubHandler(page, ContextA), page);
+        handler.Connected = false;
+        _defaults.OnPageMapped(handler, page);
+        Assert.Equal(2, _platform.Shows.Count);
+    }
+
+    // H1/M2: a window the app set (a color, or a background that isn't one), a window whose theme background isn't a color,
+    // and a container's own background are never painted over, even when stale; a page not in a window yet waits for it.
+    [Theory]
+    [InlineData("app window")]
+    [InlineData("theme not a color")]
+    [InlineData("covered")]
+    [InlineData("not in a window")]
+    public void APageIsNotPainted_OverAnAppOrContainerBackground_OrOutsideAWindow(string @case)
+    {
+        var window = @case switch
+        {
+            "app window" => new PageWindow(Stale: true, ThemeDefault: false, Covered: false),
+            "covered" => new PageWindow(Stale: true, ThemeDefault: true, Covered: true),
+            "not in a window" => (PageWindow?)null,
+            _ => new PageWindow(Stale: true, ThemeDefault: true, Covered: false),
+        };
+        if (@case == "theme not a color") _platform.PageReference = AndroidDefaults.NotAColor;
+        var (page, handler) = ConnectPage(MountPage(false), window, inWindow: window is not null);
+        _source.Announce(AppTheme.Dark);
+        Assert.DoesNotContain(_platform.Shows, s => s.Color is not null);
+        Assert.Contains(handler, _platform.Watched);
+
+        // Positive control: the same page, in a stale window of its theme's color, not covered, is painted (at its next
+        // attach, with the next generation's reference).
+        _platform.PageReference = null;
+        _platform.Windows[handler] = new PageWindow(Stale: true, ThemeDefault: true, Covered: false);
+        _source.Announce(AppTheme.Light);
+        _defaults.OnPageAttached(page);
+        Assert.IsType<Reference>(ShownOn(handler));
+    }
+
+    // Verification round 1: a modal page shows its own background (MAUI gives it the theme's window background when it is
+    // pushed), so it is kept at the current theme's whatever the activity's window shows; the platform leaves it when it
+    // already shows that color. Covered or app-set, it isn't.
+    [Fact]
+    public void AModalPage_IsGivenTheCurrentReference_EvenWithTheActivitysWindowCurrent()
+    {
+        var (page, handler) = ConnectPage(MountPage(false), new PageWindow(Stale: false, ThemeDefault: true, Covered: false, Modal: true));
+        Assert.IsType<Reference>(ShownOn(handler));
+
+        var (_, covered) = ConnectPage(MountPage(false), new PageWindow(Stale: false, ThemeDefault: true, Covered: true, Modal: true));
+        Assert.Null(ShownOn(covered));
+        page.BackgroundColor = Colors.Yellow;
+        _defaults.OnPageMapped(handler, page);
+        Assert.Null(ShownOn(handler));
+    }
+
+    public static TheoryData<string> PageBackgroundSources => ["color", "brush", "image", "element", "cleared to null"];
+
+    [Theory]
+    [MemberData(nameof(PageBackgroundSources))]
+    public void APageWithABackgroundFromAnySource_OrOneReactorDidntCreate_IsNeverPainted(string source)
+    {
+        var page = MountPage(false, source == "element" ? Page("p", Label("a")) with { BackgroundColor = Colors.Yellow } : null);
+        var plain = new ContentPage();
+        var (_, handler) = ConnectPage(page);
+        var (_, plainHandler) = ConnectPage(plain);
+        if (source == "element") Assert.Null(ShownOn(handler));
+        else Assert.IsType<Reference>(ShownOn(handler));
+        Assert.DoesNotContain(_platform.Shows, s => s.Handler == plainHandler);
+
+        // L2: a source taking the page's background over takes Reactor's color back (MAUI may leave it: a null color).
+        switch (source)
+        {
+            case "color": page.BackgroundColor = Colors.Yellow; break;
+            case "brush": page.Background = new SolidColorBrush(Colors.Yellow); break;
+            case "image": page.BackgroundImageSource = ImageSource.FromFile("bg.png"); break;
+            case "cleared to null": page.BackgroundColor = null; break;
+        }
+        _defaults.OnPageMapped(handler, page);
+        _source.Announce(AppTheme.Dark);
+        _defaults.OnPageMapped(plainHandler, plain);
+        if (source == "element") Assert.DoesNotContain(_platform.Shows, s => s.Handler == handler);
+        else Assert.Null(_platform.Shows.Where(s => s.Handler == handler).Select(s => s.Color).Last());
+        Assert.Null(ShownOn(handler));
+        Assert.DoesNotContain(_platform.Shows, s => s.Handler == plainHandler);
+    }
+
+    // M3: a ReactorPage (Reactor's page for hosting a tree in an app's own navigation) is a page Reactor creates.
+    [Fact]
+    public void AReactorPage_IsTracked_AndAnAppSetBackgroundOnItIsKept()
+    {
+        var hosted = new ReactorPage(Label("a"), services: TestServices.Empty);
+        var colored = new ReactorPage(Label("b"), services: TestServices.Empty) { BackgroundColor = Colors.Yellow };
+        var (_, handler) = ConnectPage(hosted);
+        var (_, coloredHandler) = ConnectPage(colored);
+        Assert.IsType<Reference>(ShownOn(handler));
+        Assert.Null(ShownOn(coloredHandler));
+    }
+
+    // H3: a ReactorPage whose services come with its window is mapped before its root mounts, so before the first root
+    // starts the resolver and installs the mapping hook: the start repairs the pages already connected.
+    [Fact]
+    public void TheResolversStart_RepairsAPageConnectedBeforeIt()
+    {
+        AndroidDefaults.ResetForTests();
+        ReactorTheme.ResetForTests();
+        var platform = new StubPlatform();
+        AndroidDefaults.StartPlatform = () => platform;
+        // No services yet: its root mounts when MAUI connects it, after its first mappings.
+        var page = new ReactorPage(Label("a"));
+        var handler = new StubHandler(page, ContextA);
+        platform.Current[page] = handler;
+        Assert.Null(AndroidDefaults.Current);
+
+        AndroidDefaults.EnsureStarted();
+        Assert.IsType<Reference>(platform.Shown.GetValueOrDefault(handler));
+    }
+
+    // M1: one sweep of the tracked pages per theme generation, however many roots pass; only real changes count as writes;
+    // a page that throws is its root's failure, and the other pages are still repaired.
+    [Fact]
+    public void Pages_AreRepairedOncePerGeneration_AndEachPageIsItsOwnBoundary()
+    {
+        // A fails with a handler on its root that itself throws, C fails with none (neither must throw), and B, tracked
+        // last (the sweep visits pages in the order they were tracked), is repaired after both.
+        var hostA = new TestHost(MauiHandlers.CreateRegistry()).Render(Page("a", Label("a")));
+        var hostC = new TestHost(MauiHandlers.CreateRegistry()).Render(Page("c", Label("c")));
+        var hostB = new TestHost(MauiHandlers.CreateRegistry()).Render(Page("b", Label("b")));
+        var failures = new List<Exception>();
+        hostA.Root.UnhandledException += failures.Add;
+        hostA.Root.UnhandledException += _ => throw new InvalidOperationException("a throwing subscriber");
+        var pageA = (ContentPage)hostA.RootView!;
+        var pageC = (ContentPage)hostC.RootView!;
+        var current = new PageWindow(Stale: false, ThemeDefault: true, Covered: false);
+        var (_, a) = ConnectPage(pageA, current);
+        var (_, c) = ConnectPage(pageC, current);
+        var (_, b) = ConnectPage((ContentPage)hostB.RootView!, current);
+        var writes = _defaults.Writes;
+        var built = _platform.Built;
+        _defaults.OnPageMapped(a, pageA);
+        Assert.Equal(writes, _defaults.Writes);
+
+        _platform.Windows[a] = _platform.Windows[b] = _platform.Windows[c] = new PageWindow(Stale: true, ThemeDefault: true, Covered: false);
+        var boomA = new InvalidOperationException("page a");
+        var boomC = new InvalidOperationException("page c");
+        _platform.ShowFails = h => h == a ? boomA : h == c ? boomC : null;
+        _source.Announce(AppTheme.Dark);
+        Assert.Equal([boomA], failures);
+        Assert.Single(_platform.Shows, s => s.Handler == b);
+        Assert.Equal(writes + 1, _defaults.Writes);
+        Assert.Equal(built + 1, _platform.Built);
+        // A cosmetic failure leaves both trees mounted.
+        Assert.Same(pageA, hostA.RootView);
+        Assert.Same(pageC, hostC.RootView);
+        Assert.NotNull(pageA.Content);
+        Assert.NotNull(pageC.Content);
+
+        // The attach callback (Java's) doesn't throw either.
+        _defaults.OnPageAttached(pageC);
+
+        // Both roots passed: still one sweep.
+        _platform.ShowFails = static _ => null;
+        _defaults.RepairPages(ThemeSource.Current.Read().Generation);
+        Assert.DoesNotContain(_platform.Shows, s => s.Handler == a);
     }
 
     [Fact]
