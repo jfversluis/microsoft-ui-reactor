@@ -233,7 +233,9 @@ jobs:
         app: [fixture, calculator, weathertwentyone]
     env:
       APP: ${{ matrix.app }}
-      PLATFORM: ${{ matrix.platform }}
+      # not PLATFORM: MSBuild reads every environment variable as a property, and Platform=mac put every build's output
+      # under bin/mac/Release/ (run 53220181446: no harness dll and no .app where the runs looked)
+      APPLE_TARGET: ${{ matrix.platform }}
       CALIBRATE: ${{ contains(github.event.head_commit.message, '[calibrate]') && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
@@ -253,7 +255,7 @@ jobs:
           set -e
           mkdir -p out
           parity/ci/select-xcode.sh
-          if [ $PLATFORM = ios ]; then tfm=net11.0-ios; rid=iossimulator-arm64; else tfm=net11.0-maccatalyst; rid=maccatalyst-arm64; fi
+          if [ $APPLE_TARGET = ios ]; then tfm=net11.0-ios; rid=iossimulator-arm64; else tfm=net11.0-maccatalyst; rid=maccatalyst-arm64; fi
           s=$(date +%s)
           if [ $APP = fixture ]; then
             dotnet build parity/fixture/ParityFixture/ParityFixture.csproj -f $tfm -c Release -p:RuntimeIdentifier=$rid -nologo -v:q
@@ -264,22 +266,21 @@ jobs:
             if [ -f parity/apps/$APP/mutants/mutants.json ]; then EXTRA_PROPS="-p:RuntimeIdentifier=$rid" parity/ci/build-mutants.sh parity/apps/$APP $RUNNER_TEMP/orig/maui-samples "$PROJ_DIR" $tfm $RUNNER_TEMP/mutants; fi
             dotnet build parity/apps/$APP/flows/Flows.csproj -c Release -nologo -v:q
           fi
-          echo "$PLATFORM $APP build: $(( $(date +%s)-s ))s" | tee -a out/summary.txt
+          echo "$APPLE_TARGET $APP build: $(( $(date +%s)-s ))s" | tee -a out/summary.txt
           dotnet build tools/Reactor.Parity/Reactor.Parity.csproj -c Release -nologo -v:q
-          ls -la tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll; find $RUNNER_TEMP/orig parity/fixture -maxdepth 12 -name '*.app' -type d 2>/dev/null | head -5
       - name: Appium and its driver (XCUITest, or Mac2 with WDA-Mac prebuilt)
         run: |
           sudo automationmodetool enable-automationmode-without-authentication || true
           mkdir -p $RUNNER_TEMP/appium && cd $RUNNER_TEMP/appium
           npm init -y >/dev/null && npm install --no-audit --no-fund appium@4.0.2
           export APPIUM_HOME=$RUNNER_TEMP/appium/home
-          if [ $PLATFORM = ios ]; then npx appium driver install xcuitest@13.8.6; else
+          if [ $APPLE_TARGET = ios ]; then npx appium driver install xcuitest@13.8.6; else
             npx appium driver install mac2@5.3.0
             xcodebuild build-for-testing -project home/node_modules/appium-mac2-driver/WebDriverAgentMac/WebDriverAgentMac.xcodeproj -scheme WebDriverAgentRunner COMPILER_INDEX_STORE_ENABLE=NO -quiet > $GITHUB_WORKSPACE/out/wda-mac-build.log 2>&1 || true
           fi
       - name: Runs
         continue-on-error: true
-        run: parity/ci/apple-app-run.sh $PLATFORM $APP
+        run: parity/ci/apple-app-run.sh $APPLE_TARGET $APP
       - name: Stop the watcher
         if: always() && matrix.platform == 'mac'
         run: kill "$(cat out/v6-watch.pid)" 2>/dev/null || true; cat out/v6/dialog-watch.jsonl 2>/dev/null || echo "no dialog seen"
