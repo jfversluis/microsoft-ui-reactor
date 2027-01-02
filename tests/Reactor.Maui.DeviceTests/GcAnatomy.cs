@@ -104,3 +104,19 @@ public static partial class Fixtures
     }
 #endif
 }
+
+/// <summary>DIAG (round 4): the plain Shells the characterizations made, weakly: how many are still alive.</summary>
+internal static class DiagShells
+{
+    private static readonly List<WeakReference> s_shells = [];
+
+    public static void Track(object shell)
+    {
+        lock (s_shells) s_shells.Add(new WeakReference(shell));
+    }
+
+    public static string Alive()
+    {
+        lock (s_shells) return $"shells alive {s_shells.Count(w => w.IsAlive)} of {s_shells.Count}";
+    }
+}

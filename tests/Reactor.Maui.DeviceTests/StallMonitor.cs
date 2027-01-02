@@ -165,7 +165,7 @@ internal sealed class GcEvents : System.Diagnostics.Tracing.EventListener
     private static readonly Lock s_gate = new();
     private static readonly List<Gc> s_gcs = [];
     private static GcEvents? s_listener;
-    private DateTime _suspendStart, _suspendEnd, _gcStart, _gcEnd;
+    private DateTime _suspendStart, _suspendEnd, _gcStart, _gcEnd, _restartBegin;
     // DIAG (round 4): the collection's phases, from the GCMarkWithType events' own times (each one ends a mark step).
     private readonly List<(string Step, DateTime At)> _marks = [];
     private static readonly List<(int Generation, double PauseMs, (string Step, double Ms)[] Steps)> s_phases = [];
@@ -222,6 +222,9 @@ internal sealed class GcEvents : System.Diagnostics.Tracing.EventListener
             case "GCEnd":
                 _gcEnd = now;
                 break;
+            case "GCRestartEEBegin":
+                _restartBegin = now;
+                break;
             case "GCHeapStats":
                 HeapStats = (FieldLong("GCHandleCount"), FieldLong("PinnedObjectCount"), FieldLong("TotalPromotedSize0") + FieldLong("TotalPromotedSize1") + FieldLong("TotalPromotedSize2"));
                 break;
@@ -250,16 +253,21 @@ internal sealed class GcEvents : System.Diagnostics.Tracing.EventListener
                     }
                     if (_gcEnd > last) steps.Add(("after the marks→GCEnd", (_gcEnd - last).TotalMilliseconds));
                     steps.Add(("suspension", (_suspendEnd - _suspendStart).TotalMilliseconds));
+                    if (_suspendEnd != default) steps.Add(("suspended→GCStart", (_gcStart - _suspendEnd).TotalMilliseconds));
+                    if (_gcEnd != default && _restartBegin > _gcEnd) steps.Add(("GCEnd→RestartEEBegin", (_restartBegin - _gcEnd).TotalMilliseconds));
                     if (_gcEnd != default && now > _gcEnd) steps.Add(("GCEnd→restart", (now - _gcEnd).TotalMilliseconds));
                     lock (s_gate) s_phases.Add((gc.Generation, gc.PauseMs, [.. steps]));
+                    if (gc.Generation == 2) LastSteps = string.Join(", ", steps.Where(x => x.Item2 >= 1).Select(x => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{x.Item1} {x.Item2:0}")));
                 }
-                _gcStart = _gcEnd = default;
+                _gcStart = _gcEnd = _restartBegin = default;
                 _suspendStart = default;
                 break;
         }
     }
 
     /// <summary>DIAG (round 4): where the long gen2s' time went: each step's median and largest, over gen2s of 100 ms or more.</summary>
+    public static string LastSteps { get; private set; } = "";
+
     public static string Phases()
     {
         List<(int Generation, double PauseMs, (string Step, double Ms)[] Steps)> phases;

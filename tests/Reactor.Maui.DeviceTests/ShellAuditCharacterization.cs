@@ -39,6 +39,7 @@ public static partial class Fixtures
         public ShellProbe(FlyoutBehavior? behavior)
         {
             Shell = new MauiShell { FlyoutHeader = Header };
+            DiagShells.Track(Shell);
             if (behavior is { } b) Shell.FlyoutBehavior = b;
             Shell.Items.Add(new FlyoutItem { Title = "One", Items = { new ShellContent { Title = "One", Content = new ContentPage { Content = new Label { Text = "one" } } } } });
             Shell.Items.Add(new TabBar { Title = "Tabs", Items = { new ShellContent { Title = "Tab", Content = new ContentPage { Content = new Label { Text = "tab" } } } } });
@@ -346,6 +347,7 @@ public static partial class Fixtures
     private static MauiShell PlainShell(FlyoutBehavior behavior)
     {
         var shell = new MauiShell { FlyoutBehavior = behavior };
+        DiagShells.Track(shell);
         shell.Items.Add(new FlyoutItem { Title = "One", Items = { new ShellContent { Title = "One", Content = new ContentPage { Content = new Label { Text = "one" } } } } });
         shell.Items.Add(new FlyoutItem { Title = "Two", Items = { new ShellContent { Title = "Two", Content = new ContentPage { Content = new Label { Text = "two" } } } } });
         return shell;

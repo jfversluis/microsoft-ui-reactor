@@ -358,7 +358,7 @@ public static class Runner
             var g2a = Time(2);
             var g2b = Time(2);
             return string.Create(System.Globalization.CultureInfo.InvariantCulture,
-                $"gen1 {g1:0} ms, gen2 {g2a:0} then {g2b:0} ms; GC handles {GcEvents.HeapStats.Handles}, heap {GC.GetTotalMemory(false) / 1048576.0:0} MB");
+                $"gen1 {g1:0} ms, gen2 {g2a:0} then {g2b:0} ms; GC handles {GcEvents.HeapStats.Handles}, heap {GC.GetTotalMemory(false) / 1048576.0:0} MB; {DiagShells.Alive()}; last gen2 {GcEvents.LastSteps}");
         }
 
         string Census(List<(int Index, string Name, WeakReference Context)> finished, int at, int total)
