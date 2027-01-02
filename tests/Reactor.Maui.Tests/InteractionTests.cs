@@ -2473,54 +2473,6 @@ public sealed class InteractionTests : IDisposable
     }
 
     [Fact]
-    public void MountingRowsWithAPointerAndADragSource_CostsAtMost340BytesARowOverTheSameRecognizersByHand()
-    {
-        // Gate premise 8's per-row state (§3.8.7): 296 bytes measured in this Debug build at 4e-1 (the least of three
-        // pairs; 381 with a table's growth landing in it), 304–308 at 4e-2 by each arm's least of five; the elements are
-        // built outside the measurement. One capturing recognizer callback (a closure and its delegate) is 80 more (RV-MT: 376).
-        static Element Rows(bool reactor) => VStack([.. Enumerable.Range(0, 50).Select(i =>
-        {
-            var row = Label($"row {i}").Height(24);
-            return reactor
-                ? row.OnPointerEntered(static (_, _) => { }).OnPointerPressed(static (_, _) => { }).OnDragStart(() => i)
-                : (Element)row.Set<LabelElement, MauiLabel>(static label =>
-                {
-                    if (label.GestureRecognizers.Count > 0) return;
-                    var pointer = new PointerGestureRecognizer { Buttons = ButtonsMask.Primary | ButtonsMask.Secondary };
-                    pointer.PointerPressed += static (_, _) => { };
-                    pointer.PointerMoved += static (_, _) => { };
-                    pointer.PointerReleased += static (_, _) => { };
-                    pointer.PointerEntered += static (_, _) => { };
-                    pointer.PointerExited += static (_, _) => { };
-                    label.GestureRecognizers.Add(pointer);
-                    var drag = new DragGestureRecognizer();
-                    drag.DragStarting += static (_, _) => { };
-                    drag.DropCompleted += static (_, _) => { };
-                    label.GestureRecognizers.Add(drag);
-                });
-        })]);
-        static long Mount(bool reactor)
-        {
-            var tree = Rows(reactor);
-            var host = Controls();
-            var before = GC.GetAllocatedBytesForCurrentThread();
-            host.Render(tree);
-            return GC.GetAllocatedBytesForCurrentThread() - before;
-        }
-        Mount(true);
-        Mount(false);
-        // Each arm's least of five: amortized growth of shared tables (the state table holds other tests' views until a
-        // collection) lands on whichever mount crosses a boundary, in either arm; a pair's difference kept that noise.
-        // Re-measured at integration-4 (the flake ledger, round 4): 320–321 B, Debug and Release, alone and in the suite.
-        // A failure prints both arms' mounts, so a reading over the bound (357 once) can be told from a table's growth.
-        var reactor = Enumerable.Range(0, 5).Select(_ => Mount(true)).ToList();
-        var byHand = Enumerable.Range(0, 5).Select(_ => Mount(false)).ToList();
-        var perRow = (reactor.Min() - byHand.Min()) / 50;
-        Assert.True(perRow is >= 0 and <= 340,
-            $"{perRow} B a row; Reactor's mounts [{string.Join(", ", reactor)}], by hand [{string.Join(", ", byHand)}], gen0 collections {GC.CollectionCount(0)}");
-    }
-
-    [Fact]
     public async Task DragData_ResolvesProviders_AndItsAsyncReadsMatchTheSyncOnes()
     {
         var token = TestContext.Current.CancellationToken;
@@ -2899,5 +2851,86 @@ public sealed class InteractionGhostTests : IDisposable
         h.Host.Scheduler.Drain();
         Assert.Null(handler.VirtualView);
         Assert.Equal(["moved"], log);
+    }
+}
+
+/// <summary>
+/// Gate premise 8's per-row budget, measured alone (the flake ledger, round 4): a parallel test's allocations brought a
+/// collection between the measured mounts, and the collection made the earlier mounts' entries in Reactor's shared
+/// weak tables dead, so the next mount's fill compacted a table instead of reusing it (about 1.1 KB on that mount). The
+/// estimator's floor was then a single mount of five, and that one extra compaction read 341–344 B a row.
+/// </summary>
+[Collection(nameof(GlobalLookState))]
+public sealed class InteractionBudgetTests : IDisposable
+{
+    private readonly RecordingInteractionPort _port = new();
+
+    public InteractionBudgetTests()
+    {
+        InteractionPort.Override = _port;
+        DragSessions.ResetForTests();
+    }
+
+    public void Dispose()
+    {
+        InteractionPort.Override = null;
+        DragSessions.ResetForTests();
+    }
+
+    [Fact]
+    public void MountingRowsWithAPointerAndADragSource_CostsAtMost340BytesARowOverTheSameRecognizersByHand()
+    {
+        // Gate premise 8's per-row state (§3.8.7): 296 bytes measured in this Debug build at 4e-1 (the least of three
+        // pairs; 381 with a table's growth landing in it), 304–308 at 4e-2 by each arm's least of five; the elements are
+        // built outside the measurement. One capturing recognizer callback (a closure and its delegate) is 80 more (RV-MT: 376).
+        static Element Rows(bool reactor) => VStack([.. Enumerable.Range(0, 50).Select(i =>
+        {
+            var row = Label($"row {i}").Height(24);
+            return reactor
+                ? row.OnPointerEntered(static (_, _) => { }).OnPointerPressed(static (_, _) => { }).OnDragStart(() => i)
+                : (Element)row.Set<LabelElement, MauiLabel>(static label =>
+                {
+                    if (label.GestureRecognizers.Count > 0) return;
+                    var pointer = new PointerGestureRecognizer { Buttons = ButtonsMask.Primary | ButtonsMask.Secondary };
+                    pointer.PointerPressed += static (_, _) => { };
+                    pointer.PointerMoved += static (_, _) => { };
+                    pointer.PointerReleased += static (_, _) => { };
+                    pointer.PointerEntered += static (_, _) => { };
+                    pointer.PointerExited += static (_, _) => { };
+                    label.GestureRecognizers.Add(pointer);
+                    var drag = new DragGestureRecognizer();
+                    drag.DragStarting += static (_, _) => { };
+                    drag.DropCompleted += static (_, _) => { };
+                    label.GestureRecognizers.Add(drag);
+                });
+        })]);
+        // Every measured host stays alive to the end, and each mount starts after a full collection: no measured entry
+        // dies mid-series (a dead entry turns a shared table's next fill into a compaction), and what a collection costs
+        // the next mount (caches rebuilt, about 1.1 KB) lands on every mount of both arms alike. The class runs alone
+        // (GlobalLookState), so no other test's allocations bring a collection into a mount.
+        var held = new List<TestHost>();
+        long Mount(bool reactor)
+        {
+            var tree = Rows(reactor);
+            var host = new TestHost(MauiHandlers.CreateRegistry());
+            held.Add(host);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            host.Render(tree);
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+        Mount(true);
+        Mount(false);
+        // Each arm's least of twelve: a shared table's growth (a doubling) still lands on whichever mount crosses its
+        // boundary, in either arm, and only ever adds. Re-measured at integration-4 (the flake ledger, round 4): 320 B,
+        // Debug and Release, alone and in the suite, with a floor in about 7 of 12 mounts of each arm.
+        var reactor = Enumerable.Range(0, 12).Select(_ => Mount(true)).ToList();
+        var byHand = Enumerable.Range(0, 12).Select(_ => Mount(false)).ToList();
+        var perRow = (reactor.Min() - byHand.Min()) / 50;
+        Assert.True(perRow is >= 0 and <= 340,
+            $"{perRow} B a row; Reactor's mounts [{string.Join(", ", reactor)}], by hand [{string.Join(", ", byHand)}], gen0 collections {GC.CollectionCount(0)}");
+        GC.KeepAlive(held);
     }
 }
