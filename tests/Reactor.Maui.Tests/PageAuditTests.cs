@@ -4,6 +4,8 @@ using static Microsoft.UI.Reactor.Maui.Factories;
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
 /// <summary>Spec 904 §4.16: a page's mount-only automation id and its lifecycle callbacks.</summary>
+// The page-like roots' test builds Shells: MAUI's Shell routes (Routing) are process-wide and not thread-safe.
+[Collection("MauiShell")]
 public class PageAuditTests
 {
     public static TheoryData<string> Registries() => ["controls", "direct"];

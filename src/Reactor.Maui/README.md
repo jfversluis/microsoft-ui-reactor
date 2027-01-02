@@ -494,7 +494,8 @@ public sealed class App : Component
   a refused back moves nothing; an app navigation made during the user's back waits until it
   finishes, and so does a page change while one of the tab's modals is shown. A tab keeps its stack
   while another is shown. The host's third argument sets its modals and `Animated` here; the tab's
-  title and icon come from `ShellTab`, the bar colors from the Shell. A route page can't have a modal
+  title and icon come from `ShellTab`, the bar colors from the Shell (an `AutomationId` there is ignored too: set it on
+  the `Shell`; each is logged once). A route page can't have a modal
   `PresentationMode`: show it through the host's `Modals`.
 - **Routes with results.** A deep link is the selected tab plus the routes for that tab's handle
   (`SetState`); Reactor never navigates Shell by URI. For a back with a result (`..?refresh=true`),
