@@ -24,6 +24,11 @@ on:
       - 'tests/Reactor.Parity.Tests/**'
       - '.github/workflows/parity.yml'
   workflow_dispatch:
+    inputs:
+      tags:
+        description: "CI tags, as in a commit message (e.g. [run:android] [run:apps-android] [calibrate]); V-14's repeated runs"
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -32,9 +37,9 @@ env:
   DOTNET_NOLOGO: 1
   # K1 (rev 3.3): a [gate] run judges pixels with the reviewed thresholds book (parity/thresholds.json) by each run's
   # own capture profile; any other run only measures. Controls judge with the book in a gate run, else with the floors.
-  PIXEL_ARGS: ${{ contains(github.event.head_commit.message, '[gate]') && '--thresholds-book parity/thresholds.json' || '--pixels measure' }}
-  CONTROL_PIXEL_ARGS: ${{ contains(github.event.head_commit.message, '[gate]') && '--thresholds-book parity/thresholds.json' || '' }}
-  CALIBRATE: ${{ contains(github.event.head_commit.message, '[calibrate]') && '1' || '0' }}
+  PIXEL_ARGS: ${{ contains(format('{0} {1}', github.event.head_commit.message, inputs.tags), '[gate]') && '--thresholds-book parity/thresholds.json' || '--pixels measure' }}
+  CONTROL_PIXEL_ARGS: ${{ contains(format('{0} {1}', github.event.head_commit.message, inputs.tags), '[gate]') && '--thresholds-book parity/thresholds.json' || '' }}
+  CALIBRATE: ${{ contains(format('{0} {1}', github.event.head_commit.message, inputs.tags), '[calibrate]') && '1' || '0' }}
 
 jobs:
   headless:
@@ -58,7 +63,7 @@ jobs:
 
   fixture-windows:
     name: ParityFixture run (Windows; PC5 and the Reactor variants)
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[run:windows]')
+    if: contains(format('{0} {1}', github.event.head_commit.message, inputs.tags), '[run:windows]')
     runs-on: windows-latest
     timeout-minutes: 120
     env:
@@ -113,7 +118,7 @@ jobs:
 
   fixture-android:
     name: ParityFixture run (Android emulator; PC5 and the Reactor variants)
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[run:android]')
+    if: contains(format('{0} {1}', github.event.head_commit.message, inputs.tags), '[run:android]')
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -162,7 +167,7 @@ jobs:
 
   app-android:
     name: ${{ matrix.app }} (Android emulator; PC, calibration, controls)
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[run:apps-android]') || contains(github.event.head_commit.message, '[run:calc-android]')
+    if: contains(format('{0} {1}', github.event.head_commit.message, inputs.tags), '[run:apps-android]') || contains(format('{0} {1}', github.event.head_commit.message, inputs.tags), '[run:calc-android]')
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
@@ -222,8 +227,8 @@ jobs:
 
   apple-runs:
     # One platform × one app per runner (V-13: everything in one job took 2 h 15 min).
-    name: ${{ matrix.app }} (${{ matrix.platform }}; PC, controls${{ contains(github.event.head_commit.message, '[calibrate]') && ', calibration' || '' }})
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[run:apple]')
+    name: ${{ matrix.app }} (${{ matrix.platform }}; PC, controls${{ contains(format('{0} {1}', github.event.head_commit.message, inputs.tags), '[calibrate]') && ', calibration' || '' }})
+    if: contains(format('{0} {1}', github.event.head_commit.message, inputs.tags), '[run:apple]')
     runs-on: xcode-27
     timeout-minutes: 240
     strategy:
@@ -236,7 +241,7 @@ jobs:
       # not PLATFORM: MSBuild reads every environment variable as a property, and Platform=mac put every build's output
       # under bin/mac/Release/ (run 53220181446: no harness dll and no .app where the runs looked)
       APPLE_TARGET: ${{ matrix.platform }}
-      CALIBRATE: ${{ contains(github.event.head_commit.message, '[calibrate]') && '1' || '0' }}
+      CALIBRATE: ${{ contains(format('{0} {1}', github.event.head_commit.message, inputs.tags), '[calibrate]') && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -292,7 +297,7 @@ jobs:
 
   app-windows:
     name: ${{ matrix.app }} (Windows; PC, calibration, controls, harness-launched)
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[run:apps-windows]') || contains(github.event.head_commit.message, '[run:calc-windows]')
+    if: contains(format('{0} {1}', github.event.head_commit.message, inputs.tags), '[run:apps-windows]') || contains(format('{0} {1}', github.event.head_commit.message, inputs.tags), '[run:calc-windows]')
     runs-on: windows-latest
     timeout-minutes: 90
     strategy:
@@ -346,7 +351,7 @@ jobs:
           $common = @('--platform','windows','--harness-launch','--flows',$flows,'--manifest',"parity/apps/$env:APP/manifest.json",'--observability','parity/observability.json','--maui-version','11.0.0')
           $px = @($env:PIXEL_ARGS -split ' ' | Where-Object { $_ }); $cpx = @($env:CONTROL_PIXEL_ARGS -split ' ' | Where-Object { $_ })
           if ($clock) { $common += @('--clock-hour', $clock) }
-          if ('${{ contains(github.event.head_commit.message, '[win-input:keyboard]') }}' -eq 'true') { $env:PARITY_WIN_INPUT = 'keyboard' }
+          if ('${{ contains(format('{0} {1}', github.event.head_commit.message, inputs.tags), '[win-input:keyboard]') }}' -eq 'true') { $env:PARITY_WIN_INPUT = 'keyboard' }
           dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll run @common --original $exe --app-name $env:APP @px --out out/pc
           "PC: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
           dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll calibrate @common --original $exe --app-name $env:APP --n 10 --out out/calibrate
@@ -393,7 +398,7 @@ jobs:
           dotnet build tools/Reactor.Parity/Reactor.Parity.csproj -c Release -nologo -v:q
           H=tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll
           rm -rf legs/parity-headless
-          if [ "${{ contains(github.event.head_commit.message, '[gate]') }}" = true ]; then
+          if [ "${{ contains(format('{0} {1}', github.event.head_commit.message, inputs.tags), '[gate]') }}" = true ]; then
             for a in calculator weathertwentyone; do dotnet build parity/apps/$a/flows/Flows.csproj -c Release -nologo -v:q; done
             dotnet build parity/fixture/flows/FixtureFlows.csproj -c Release -nologo -v:q
             fx=$(ls parity/fixture/flows/bin/Release/net11.0/FixtureFlows.dll)
@@ -427,7 +432,7 @@ jobs:
   thresholds:
     name: Thresholds per capture profile
     needs: [fixture-windows, fixture-android, app-android, apple-runs, app-windows]
-    if: always() && contains(github.event.head_commit.message, '[calibrate]')
+    if: always() && contains(format('{0} {1}', github.event.head_commit.message, inputs.tags), '[calibrate]')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
