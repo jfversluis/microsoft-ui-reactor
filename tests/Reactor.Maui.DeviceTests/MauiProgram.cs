@@ -76,17 +76,48 @@ public static class MauiProgram
 /// <summary>Runs the device fixtures once the window is up, then exits with the result.</summary>
 public sealed class App : Application
 {
+    // The runner starts once per process (the flake ledger, round 4): an Android CI leg created a second window 164 ms
+    // after the first, in the same process, and each window started its own runner (two REACTOR-RUN lines, the TAP
+    // interleaved, one runner's fixtures timing out on the window that went away). The window whose 500 ms settle ends
+    // first while it is still alive runs them; a window destroyed before then, or created while a runner runs, doesn't.
+    // REACTOR_RUNNER_PER_WINDOW=1 restores a runner per window (the mutant).
+    private static int s_windows;
+    private static int s_runnerWindow;
+
     protected override Window CreateWindow(IActivationState? activationState)
     {
+        var number = Interlocked.Increment(ref s_windows);
         var window = new Window(new ContentPage()) { Title = "Reactor device tests" };
-        var started = false;
+        var created = false;
+        var destroyed = false;
+        window.Destroying += (_, _) =>
+        {
+            destroyed = true;
+            Console.WriteLine($"REACTOR-WINDOW {number} destroying{(s_runnerWindow == number ? " (the runner's)" : "")}");
+        };
         window.Created += (_, _) =>
         {
-            if (started) return;
-            started = true;
+            if (created) return;
+            created = true;
+            Console.WriteLine($"REACTOR-WINDOW {number} created");
             // Let the first page finish loading before the fixtures start swapping pages.
-            window.Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(500),
-                () => _ = Runner.RunAsync(window, Environment.GetEnvironmentVariable("REACTOR_DEVICE_TEST_FILTER")));
+            window.Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(500), () =>
+            {
+                if (Environment.GetEnvironmentVariable("REACTOR_RUNNER_PER_WINDOW") != "1")
+                {
+                    if (destroyed)
+                    {
+                        Console.WriteLine($"REACTOR-WINDOW {number} went away before the runner started: not started on it");
+                        return;
+                    }
+                    if (Interlocked.CompareExchange(ref s_runnerWindow, number, 0) is var running and not 0)
+                    {
+                        Console.WriteLine($"REACTOR-WINDOW {number} created while the runner runs on window {running}: not started again");
+                        return;
+                    }
+                }
+                _ = Runner.RunAsync(window, Environment.GetEnvironmentVariable("REACTOR_DEVICE_TEST_FILTER"));
+            });
         };
         return window;
     }

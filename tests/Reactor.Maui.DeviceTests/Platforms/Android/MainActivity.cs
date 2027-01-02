@@ -17,6 +17,23 @@ public class MainActivity : MauiAppCompatActivity
             System.Environment.SetEnvironmentVariable("REACTOR_HOST_MOTION", "1");
         if (Intent?.GetStringExtra("REACTOR_HOST_A11Y_DUMP") == "1")
             System.Environment.SetEnvironmentVariable("REACTOR_HOST_A11Y_DUMP", "1");
+        // The runner-per-window mutant (the flake ledger, round 4).
+        if (Intent?.GetStringExtra("REACTOR_RUNNER_PER_WINDOW") == "1")
+            System.Environment.SetEnvironmentVariable("REACTOR_RUNNER_PER_WINDOW", "1");
+        // Why a process gets a second window: each activity's creation and end, with what Android says about it.
+        System.Console.WriteLine($"REACTOR-ACTIVITY created {System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this)} task {TaskId}, restored {savedInstanceState is not null}, flags 0x{(int)(Intent?.Flags ?? 0):X}");
         base.OnCreate(savedInstanceState);
+    }
+
+    protected override void OnNewIntent(Android.Content.Intent? intent)
+    {
+        System.Console.WriteLine($"REACTOR-ACTIVITY new intent {System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this)}");
+        base.OnNewIntent(intent);
+    }
+
+    protected override void OnDestroy()
+    {
+        System.Console.WriteLine($"REACTOR-ACTIVITY destroyed {System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this)}, finishing {IsFinishing}, changing configurations {IsChangingConfigurations}");
+        base.OnDestroy();
     }
 }

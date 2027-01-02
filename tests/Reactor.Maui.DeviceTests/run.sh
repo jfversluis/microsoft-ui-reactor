@@ -264,7 +264,8 @@ case "$platform" in
     # contain | or [ ]); fixture names never contain one, so a filter with ' is rejected.
     if [[ "${REACTOR_DEVICE_TEST_FILTER:-}" == *"'"* ]]; then echo "REACTOR_DEVICE_TEST_FILTER must not contain '" >&2; exit 2; fi
     "${adb_cmd[@]}" shell am start -n "$activity" ${REACTOR_DEVICE_TEST_FILTER:+-e REACTOR_DEVICE_TEST_FILTER "'$REACTOR_DEVICE_TEST_FILTER'"} \
-      ${REACTOR_HOST_MOTION:+-e REACTOR_HOST_MOTION 1} ${REACTOR_HOST_A11Y_DUMP:+-e REACTOR_HOST_A11Y_DUMP 1} > /dev/null
+      ${REACTOR_HOST_MOTION:+-e REACTOR_HOST_MOTION 1} ${REACTOR_HOST_A11Y_DUMP:+-e REACTOR_HOST_A11Y_DUMP 1} \
+      ${REACTOR_RUNNER_PER_WINDOW:+-e REACTOR_RUNNER_PER_WINDOW 1} > /dev/null
     launched=$SECONDS
     deadline=$((SECONDS + timeout_seconds))
     # Requests are taken only from the app's own process: logcat is scoped to its PID, and each request
