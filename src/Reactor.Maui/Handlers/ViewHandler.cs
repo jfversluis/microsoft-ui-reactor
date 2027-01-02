@@ -464,7 +464,10 @@ internal sealed class DirectViewHost : Grid
 /// managed peer been collected, MAUI's safe-area walk from the view (<c>UIView.Superview</c>) couldn't marshal it;</item>
 /// <item>the removed view and its visual-tree descendants: MAUI's items controllers reach their view through a weak
 /// reference, and a removed inner list collected before that commit threw from its controller's layout
-/// (<c>StructuredItemsViewController2.ViewWillLayoutSubviews</c> reads <c>ItemsView.Header</c>).</item>
+/// (<c>StructuredItemsViewController2.ViewWillLayoutSubviews</c> reads <c>ItemsView.Header</c>);</item>
+/// <item>their handlers, which keep what the natives call back into: an items view's controller is a generic type,
+/// whose managed peer can't be constructed again, so its layout callback couldn't be marshaled once the peer was
+/// collected (the nested fixture's laid-out detached lists, PR #43's review).</item>
 /// </list>
 /// Either exception lands in AppKit's commit observer on Mac Catalyst, which spins (CI:
 /// CollectionView_Nested_InnerListsLeaveTheOuterRows). The holds of one turn form a batch, released by a main-queue block
@@ -498,16 +501,25 @@ internal static class ReleasedPeers
         // The superview read by handle: a host whose peer is already gone has nothing left to hold.
         if (ObjCRuntime.Runtime.TryGetNSObject(NativeCell.Superview(native.Handle)) is { } host) batch.Add(host);
         if (mode != ReleasedHold.Full) return;
+        // Their handlers too, read before the disconnect clears them: a handler keeps what its native calls back into (an
+        // items view's generic controller, whose peer can't be constructed again once collected).
         batch.Add(view);
+        if (view.Handler is { } own) batch.Add(own);
         if (view is IVisualTreeElement tree)
-            foreach (var descendant in tree.GetVisualTreeDescendants()) batch.Add(descendant);
+        {
+            foreach (var descendant in tree.GetVisualTreeDescendants())
+            {
+                batch.Add(descendant);
+                if (descendant is IView { Handler: { } handler }) batch.Add(handler);
+            }
+        }
     }
 }
 
 /// <summary>What <see cref="ReleasedPeers"/> holds: the product's <see cref="Full"/>, or a device test's mutant.</summary>
 internal enum ReleasedHold
 {
-    /// <summary>The natives, their hosts, the views and their descendants.</summary>
+    /// <summary>The natives, their hosts, the views, their descendants and their handlers.</summary>
     Full,
     /// <summary>The natives and their hosts only (the items view's NRE returns).</summary>
     Natives,
