@@ -484,8 +484,8 @@ public sealed class InteractionTests : IDisposable
     public void APinchThatNeverRan_RaisesNoEnd_AndAStartedWithAnOpenSession_CancelsItFirst_ThenStartsAtOne()
     {
         var seen = new List<string>();
-        var host = Controls().Render(VStack(Label("a").OnPinch(g => seen.Add($"changed {g.Scale:0.##}"),
-            onEnded: g => seen.Add("ended"), onBegan: g => seen.Add("began"), onCancelled: g => seen.Add($"cancelled {g.Scale:0.##}"))));
+        var host = Controls().Render(VStack(Label("a").OnPinch(g => seen.Add(FormattableString.Invariant($"changed {g.Scale:0.##}")),
+            onEnded: g => seen.Add("ended"), onBegan: g => seen.Add("began"), onCancelled: g => seen.Add(FormattableString.Invariant($"cancelled {g.Scale:0.##}")))));
         var label = First(host);
         var pinch = (IPinchGestureController)One<PinchGestureRecognizer>(label);
         pinch.SendPinchStarted(label, Point.Zero);
@@ -505,7 +505,7 @@ public sealed class InteractionTests : IDisposable
     public void APinch_IsRetired_WhenItsViewGetsANewHandler_AndTheNextPinchWorks()
     {
         var seen = new List<string>();
-        var host = Controls().Render(VStack(Label("a").OnPinch(g => seen.Add($"changed {g.Scale:0.##}"), onEnded: _ => seen.Add("ended"))));
+        var host = Controls().Render(VStack(Label("a").OnPinch(g => seen.Add(FormattableString.Invariant($"changed {g.Scale:0.##}")), onEnded: _ => seen.Add("ended"))));
         var label = First(host);
         var pinch = (IPinchGestureController)One<PinchGestureRecognizer>(label);
         pinch.SendPinchStarted(label, Point.Zero);
