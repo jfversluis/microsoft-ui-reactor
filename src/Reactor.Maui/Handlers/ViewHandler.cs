@@ -488,11 +488,12 @@ internal static class ReleasedPeers
             s_batch = batch = [];
             var opened = batch;
             // The first dispatch closes the batch (a later hold starts its own); the second lets it go.
+            // DIAG MUTANT (not for merge): the pre-review shared batch, released two dispatches after its FIRST hold.
             CoreFoundation.DispatchQueue.MainQueue.DispatchAsync(() =>
-            {
-                if (ReferenceEquals(s_batch, opened)) s_batch = null;
-                CoreFoundation.DispatchQueue.MainQueue.DispatchAsync(() => GC.KeepAlive(opened));
-            });
+                CoreFoundation.DispatchQueue.MainQueue.DispatchAsync(() =>
+                {
+                    if (ReferenceEquals(s_batch, opened)) s_batch = null;
+                }));
         }
         batch.Add(native);
         // The superview read by handle: a host whose peer is already gone has nothing left to hold.
