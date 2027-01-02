@@ -26,22 +26,30 @@ jobs:
       - name: Install the maui workload
         shell: bash
         run: for i in 1 2 3; do dotnet workload install maui && exit 0; sleep 120; done; exit 1
+      - name: The Syncfusion 1.0.13 baseline (spec 910 §7.4)
+        shell: bash
+        run: |
+          T="$(cygpath -u "$RUNNER_TEMP")"; f="$T/orig/maui-samples/11.0/Apps/DeveloperBalance/DeveloperBalance.csproj"
+          sed -i 's/Include="Syncfusion.Maui.Toolkit" Version="1.0.12"/Include="Syncfusion.Maui.Toolkit" Version="1.0.13"/' "$f"; grep -n Syncfusion "$f"
       - name: Build (Release, unpackaged, self-contained)
         shell: bash
         run: |
           T="$(cygpath -u "$RUNNER_TEMP")"
           dotnet build "$T/orig/maui-samples/11.0/Apps/DeveloperBalance/DeveloperBalance.csproj" -f net11.0-windows10.0.19041.0 -c Release -p:TargetFrameworks=net11.0-windows10.0.19041.0 -p:MauiVersion=11.0.0 -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -p:GenerateAppxPackageOnBuild=false -nologo -v:q
-      - name: Probe
+      - name: Fresh starts x10, the seeded rows counted
         shell: powershell
         run: |
           $exe = (Get-ChildItem "$env:RUNNER_TEMP/orig/maui-samples" -Recurse -Filter "DeveloperBalance.exe" | Where-Object FullName -like '*bin*Release*' | Select-Object -First 1).FullName
-          New-Item -ItemType Directory -Force out | Out-Null
-          for ($r = 1; $r -le 3; $r++) {
-            $p = Start-Process $exe -PassThru; Start-Sleep 15; $p.Refresh()
-            "run $r exited $($p.HasExited) exitcode $(if ($p.HasExited) { $p.ExitCode }) window '$($p.MainWindowTitle)' handle $($p.MainWindowHandle) private $([math]::Round($p.PrivateMemorySize64/1MB,1)) MB" | Tee-Object -Append out/summary.txt
+          New-Item -ItemType Directory -Force out | Out-Null; $root = $null
+          for ($r = 1; $r -le 11; $r++) {
+            if ($root) { Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue }
+            $p = Start-Process $exe -PassThru; Start-Sleep 12
+            $db = Get-ChildItem $env:LOCALAPPDATA -Recurse -Filter AppSQLite.db3 -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($db -and -not $root) { $rel = $db.FullName.Substring($env:LOCALAPPDATA.Length + 1); $root = Join-Path $env:LOCALAPPDATA ($rel.Split('\')[0]); "db $($db.FullName) root $root" | Tee-Object -Append out/summary.txt; Get-ChildItem -Recurse $root | Select-Object -ExpandProperty FullName | Out-File out/appdata.txt }
+            $c = if ($db) { python parity/ci/dbcount.py $db.FullName } else { 'no db' }
+            "run $r alive $(-not $p.HasExited): $c" | Tee-Object -Append out/summary.txt
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }; Start-Sleep 2
           }
-          Get-WinEvent -LogName Application -MaxEvents 30 -ErrorAction SilentlyContinue | Where-Object { $_.Message -like '*DeveloperBalance*' } | Select-Object -First 5 | ForEach-Object { $_.Message } | Out-File out/events.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
