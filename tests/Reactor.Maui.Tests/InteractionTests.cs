@@ -771,6 +771,74 @@ public sealed class InteractionTests : IDisposable
     }
 
     [Fact]
+    public void WindowsPan_TheMoveThatCausedTheFirstUpdate_RaisedBeforeThePanStarted_TimesItAtOnce()
+    {
+        // W48b: after a UI-thread stall XAML raises the move before the manipulation it caused, so before the pan's session.
+        // The move has reached the update's translation, so it is that move: its timestamped velocity (the tracker's, 20 DIP
+        // over 40 ms), at once, not the handling clock's estimate since the press (20 DIP over 500 ms).
+        _port.Tracks = true;
+        var seen = new List<PanGesture>();
+        var host = Controls().Render(VStack(Label("a").OnPan(seen.Add, onBegan: seen.Add)));
+        var label = First(host);
+        var pan = (IPanGestureController)One<PanGestureRecognizer>(label);
+        var helper = One<PointerGestureRecognizer>(label);
+
+        _port.Clock = TimeSpan.FromMilliseconds(1000);
+        helper.SendPointerPressed(label, _ => new Point(4, 4));
+        _port.Clock = TimeSpan.FromMilliseconds(1500);
+        _port.TrackedVelocity = new Point(0.5, 0.05);
+        helper.SendPointerMoved(label, _ => new Point(24, 6));
+        pan.SendPanStarted(label, 1);
+        pan.SendPan(label, 20, 2, 1);
+        Assert.Equal([GesturePhase.Began, GesturePhase.Changed], seen.Select(u => u.Phase));
+        foreach (var update in seen) Assert.Equal(new Point(0.5, 0.05), update.Velocity);
+        Assert.Equal(new Point(24, 6), seen[^1].Position);
+    }
+
+    [Fact]
+    public void WindowsPan_AMoveBeforeThePanThatFallsShortOfItsTranslation_OrAnEarlierPresss_IsNotTheMoveThatCausedIt()
+    {
+        // An earlier press's move (far enough) and this press's jitter (not far enough) aren't the move that caused the
+        // update: it waits for that move, which the manipulation came before as usual (W48).
+        _port.Tracks = true;
+        var seen = new List<PanGesture>();
+        var host = Controls().Render(VStack(Label("a").OnPan(seen.Add, onBegan: seen.Add), Label("b").OnPan(seen.Add, onBegan: seen.Add)));
+        var stack = host.View<VerticalStackLayout>();
+        void Check(MauiLabel label, Action beforePan)
+        {
+            seen.Clear();
+            var pan = (IPanGestureController)One<PanGestureRecognizer>(label);
+            var helper = One<PointerGestureRecognizer>(label);
+            beforePan();
+            pan.SendPanStarted(label, 1);
+            pan.SendPan(label, 20, 2, 1);
+            Assert.Empty(seen);
+            _port.TrackedVelocity = new Point(0.5, 0.05);
+            helper.SendPointerMoved(label, _ => new Point(24, 6));
+            Assert.Equal([GesturePhase.Began, GesturePhase.Changed], seen.Select(u => u.Phase));
+            foreach (var update in seen) Assert.Equal(new Point(0.5, 0.05), update.Velocity);
+        }
+
+        var a = (MauiLabel)stack.Children[0];
+        var helperA = One<PointerGestureRecognizer>(a);
+        Check(a, () =>
+        {
+            _port.TrackedVelocity = new Point(7, 7);
+            helperA.SendPointerPressed(a, _ => new Point(4, 4));
+            helperA.SendPointerMoved(a, _ => new Point(34, 4)); // far enough, but the earlier press's
+            helperA.SendPointerPressed(a, _ => new Point(4, 4));
+        });
+        var b = (MauiLabel)stack.Children[1];
+        var helperB = One<PointerGestureRecognizer>(b);
+        Check(b, () =>
+        {
+            helperB.SendPointerPressed(b, _ => new Point(4, 4));
+            _port.TrackedVelocity = new Point(9, 9);
+            helperB.SendPointerMoved(b, _ => new Point(5, 4)); // this press's, but short of the translation
+        });
+    }
+
+    [Fact]
     public void WindowsPan_AWaitingUpdate_IsCompletedByTheFollowersMove_OutsideTheView()
     {
         // A mouse that left the view moves only through the follower: its sample completes the waiting update too.

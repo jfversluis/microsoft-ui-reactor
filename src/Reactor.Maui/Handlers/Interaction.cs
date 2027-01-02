@@ -93,6 +93,12 @@ internal static class Interaction
         /// move came to time an update that waited for it (its backstop: <see cref="Deliver"/>).
         /// </summary>
         public TimeSpan PressTime;
+        /// <summary>
+        /// WI3: the pan's pointer's latest tracked move since its press (position, velocity). After a UI-thread stall XAML
+        /// raises that move before the manipulation it caused (W48b), so before the pan's session exists. Boxed (the row
+        /// budget), allocated by a view's first pan pointer move and reused by its later presses.
+        /// </summary>
+        public PressMove? MoveSincePress;
 
         // MAUI's shape of the pan (§3.3.3 PN6): its open sequence's owner, captured at Started (boxed: a view without a
         // pan carries one reference for it).
@@ -140,6 +146,7 @@ internal static class Interaction
             LastPointerPosition = s.LastPointerPosition;
             PressPosition = s.PressPosition;
             PressTime = s.PressTime;
+            MoveSincePress = s.MoveSincePress;
             LegacyPan = s.LegacyPan;
             Tap = s.Tap;
             Swipes = s.Swipes;
@@ -189,6 +196,14 @@ internal static class Interaction
         public bool PointerMoved;
         /// <summary>Windows' follow of the pan's pointer outside the view (WI3), ended with the session.</summary>
         public IDisposable? Follow;
+    }
+
+    /// <summary>WI3: the pan's pointer's latest tracked move since its press (<see cref="State.MoveSincePress"/>).</summary>
+    internal sealed class PressMove
+    {
+        public bool Moved;
+        public Point Position;
+        public Point Velocity;
     }
 
     internal sealed class PendingPan(PanSession session, GesturePhase kind, Point translation, Point delta, TimeSpan? awaitsMoveSince = null)
@@ -895,6 +910,16 @@ internal static class Interaction
         }
         else if (port.TracksPanPointer && !session.PointerMoved && kind is GesturePhase.Began or GesturePhase.Changed)
         {
+            if (state.MoveSincePress is { Moved: true } move && state.PressPosition is { } press && Reaches(move.Position, press, t))
+            {
+                // W48b: the move that caused it came first (after a stall, XAML raises it before the manipulation): it has
+                // reached the update's translation, so it is that move, and its timestamped velocity is the update's.
+                session.Position = move.Position;
+                session.Velocity = move.Velocity;
+                session.PointerMoved = true;
+                Deliver(view, state, update, flushed: false);
+                return;
+            }
             update = new PendingPan(session, kind, t, delta, awaitsMoveSince: port.Now);
             // WI3 (W48): WinUI raises the manipulation that starts a pan before the pointer move that caused it, so the
             // first updates have only the press sample. They wait for that move, dispatched right after, which the tracker
@@ -912,6 +937,18 @@ internal static class Interaction
             return;
         }
         Deliver(view, state, update, flushed: false);
+    }
+
+    /// <summary>
+    /// A pointer at <paramref name="at"/>, pressed at <paramref name="press"/>, has gone as far as the translation
+    /// <paramref name="t"/> (within half a DIP; along the pan's axis, as <paramref name="t"/> is already restricted to it).
+    /// </summary>
+    private static bool Reaches(Point at, Point press, Point t)
+    {
+        double dx = at.X - press.X, dy = at.Y - press.Y;
+        if (t.X == 0 && t.Y != 0) dx = 0;
+        if (t.Y == 0 && t.X != 0) dy = 0;
+        return Math.Sqrt(dx * dx + dy * dy) + 0.5 >= Math.Sqrt(t.X * t.X + t.Y * t.Y);
     }
 
     private static void Deliver(View view, State state, PendingPan update, bool flushed)
@@ -965,6 +1002,14 @@ internal static class Interaction
         {
             state.PressPosition = position;
             state.PressTime = port.Now;
+            state.MoveSincePress?.Moved = false;
+        }
+        else
+        {
+            var move = state.MoveSincePress ??= new PressMove();
+            move.Moved = true;
+            move.Position = position;
+            move.Velocity = velocity;
         }
         if (state.PanSession is { } session)
         {
