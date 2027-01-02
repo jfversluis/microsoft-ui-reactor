@@ -89,10 +89,28 @@ internal interface IChildReconcileHost<TElement, TNative> : IDirtyPathProbe<TNat
     /// <summary>Whether <paramref name="newElement"/> must render even though it is unchanged.</summary>
     bool ForceRenderThroughWrapper(TElement newElement);
 
-    /// <summary>Whether context values are active, so a skip has to ask <see cref="ShouldDeclineSkip"/>.</summary>
-    bool HasActiveContextValues { get; }
+    /// <summary>
+    /// Whether a skip has to ask <see cref="ShouldDeclineSkip(TNative, TElement)"/>: a consumer below a
+    /// skipped child may read a different context value in this pass (WinUI: a provider or theme
+    /// on the current path changed, or a snapshot is being replayed).
+    /// </summary>
+    bool MayHaveChangedContext { get; }
 
+    /// <summary>Whether the container <paramref name="control"/> must not take a structural skip of its children.</summary>
     bool ShouldDeclineSkip(TNative control);
+
+    /// <summary>
+    /// Whether the skip of <paramref name="skipped"/>, which mounted <paramref name="control"/>, must
+    /// be declined because a consumer below it needs the pass.
+    /// </summary>
+    bool ShouldDeclineSkip(TNative control, TElement skipped);
+
+    /// <summary>
+    /// Whether <paramref name="child"/>, reference-equal to the child it mounted, would still need
+    /// the full walk's skip arm (to refresh its callbacks, say), so a dirty-only visit of its
+    /// container must fall back to the full walk.
+    /// </summary>
+    bool NeedsFullWalkWhenSkipped(TElement child);
 
     /// <summary>
     /// Whether a skipped child still needs <see cref="RefreshSkippedChildState"/> (for example to
@@ -104,6 +122,9 @@ internal interface IChildReconcileHost<TElement, TNative> : IDirtyPathProbe<TNat
 
     /// <summary>Diagnostics: <paramref name="count"/> children were skipped.</summary>
     void CountSkipped(int count);
+
+    /// <summary>Diagnostics: a container's children were visited dirty-only (the same children array).</summary>
+    void CountDirtyOnlyPass();
 
     /// <summary>
     /// A memoizing producer's structural hint (spec 034 §C): when it names exactly which indices of
@@ -199,6 +220,15 @@ internal readonly struct DirtyChildIndices
 
     /// <summary>True when no child of the container leads to pending work.</summary>
     internal bool IsEmpty => _indexPlusOne == 0 && _indices is null && !_probeEachChild;
+
+    /// <summary>
+    /// The dirty indices in ascending order, or <see langword="null"/> for
+    /// <see cref="ProbeEachChild"/>. Empty when nothing is dirty.
+    /// </summary>
+    internal int[]? ToIndices() =>
+        _probeEachChild ? null
+        : _indexPlusOne != 0 ? [_indexPlusOne - 1]
+        : _indices ?? [];
 
     /// <summary>
     /// Whether the child at <paramref name="panelIndex"/> leads to a self-triggered component.

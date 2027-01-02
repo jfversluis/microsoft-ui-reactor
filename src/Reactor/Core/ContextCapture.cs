@@ -34,6 +34,16 @@ internal sealed class ContextCapture
         Generation = scope.SnapshotGeneration;
     }
 
+    internal static ContextCapture Of((ContextBase Context, object? Value)[] entries, long generation)
+        => new() { Entries = entries, Generation = generation };
+
+    /// <summary>
+    /// This capture cut back to its outermost <paramref name="count"/> entries: the stack as it
+    /// stood at an ancestor, since the traversal pushes providers along the path.
+    /// </summary>
+    internal ContextCapture Prefix(int count)
+        => count >= Entries.Length ? this : Of(Entries[..count], Generation);
+
     /// <summary>Reconcile pass in which the host was last reached (see <see cref="PassTheme"/>).</summary>
     internal long PassId { get; private set; } = -1;
 
@@ -67,7 +77,15 @@ internal sealed class ContextCapture
     {
         Entries = [];
         Generation = long.MinValue;
+        // A host leaving Reactor's ownership can't refresh its rows any more.
+        PendingRowRefreshOwner?.SetPendingRowRefresh(this, false);
     }
+
+    /// <summary>
+    /// The reconciler holding this host's rows as pending a refresh after a provider change
+    /// (see <c>Reconciler.SetPendingRowRefresh</c>), or null.
+    /// </summary>
+    internal Reconciler? PendingRowRefreshOwner { get; set; }
 
     /// <param name="scope">The live stack at an ancestor of (or at) the host.</param>
     internal bool IsStale(ContextScope scope)

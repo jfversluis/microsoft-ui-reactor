@@ -41,6 +41,7 @@ public static partial class Fixtures
             new($"CarouselView_Reload_Windows [{r.Name}]", c => WinCarouselReload(c, r.Create()), 180),
             new($"CarouselView_AppScrollInFlight_Windows [{r.Name}]", c => WinCarouselAppScrollInFlight(c, r.Create()), 120),
             new($"CarouselView_WithoutUseReactor_Windows [{r.Name}]", c => WinCarouselWithoutUseReactor(c, r.Create()), 120),
+            new($"CarouselView_Unmounted_IsCollected_Windows [{r.Name}]", c => WinCarouselCollected(c, r.Create()), 180),
             new($"CarouselView_ShrinkBelow_Stress_Windows [{r.Name}]", c => WinCarouselShrinkBelowStress(c, r.Create(), 50), 900, OnDemand: true),
             new($"CarouselView_Reload_Stress_Windows [{r.Name}]", c => WinCarouselReloadStress(c, r.Create(), 25), 900, OnDemand: true),
         }),
@@ -62,6 +63,7 @@ public static partial class Fixtures
     private static Task WinCarouselReload(FixtureContext c, ElementHandlerRegistry registry) => WinOnly();
     private static Task WinCarouselAppScrollInFlight(FixtureContext c, ElementHandlerRegistry registry) => WinOnly();
     private static Task WinCarouselWithoutUseReactor(FixtureContext c, ElementHandlerRegistry registry) => WinOnly();
+    private static Task WinCarouselCollected(FixtureContext c, ElementHandlerRegistry registry) => WinOnly();
     private static Task WinCarouselShrinkBelowStress(FixtureContext c, ElementHandlerRegistry registry, int runs) => WinOnly();
     private static Task WinCarouselReloadStress(FixtureContext c, ElementHandlerRegistry registry, int runs) => WinOnly();
     private static Task WinCarouselMissingHandler(FixtureContext c) => WinOnly();
@@ -171,7 +173,15 @@ public static partial class Fixtures
                 CarouselPlacementSeams.JumpOffByPages = 1;
                 panel.Children.Insert(index, element);
                 await c.WaitFor(() => nativeElement.IsLoaded, "loaded again", 5000);
-                await c.WaitFor(() => port.Expiries > 0, "the re-placement's expiry", 5000);
+                try
+                {
+                    await c.WaitFor(() => port.Expiries > 0, "the re-placement's expiry", 5000);
+                }
+                catch (CheckFailedException e)
+                {
+                    // Diagnostics for an open failure (the flake ledger, round 3: 3 of 27 Windows runs, no stall): the port's trace.
+                    throw new CheckFailedException($"{e.Message}; shown {ShownKey(view)}; trace {WinTrace(view, 30)}");
+                }
             }
             finally
             {
@@ -1784,6 +1794,81 @@ public static partial class Fixtures
             Equal(6, view.Host.Items.Count, "(b) the items published at the rest");
             c.Unmount();
         }
+    }
+
+    // ── The carousel's natives are collected after unmount (flake-hunter's census: 62 of 66 ports and lists held natively) ──
+
+    private const int CollectedCarousels = 6;
+
+    // One Reactor carousel mounted, placed, a declared change projected, then unmounted: weak references to what it made.
+    // A separate method, so nothing of it stays in the fixture's own state machine.
+    private static async Task<(WeakReference Port, WeakReference View, WeakReference List, string Trace)> MountAndUnmountReactorCarousel(FixtureContext c, ElementHandlerRegistry registry, int i)
+    {
+        var (view, state) = await ShowCarouselApp(c, registry, accept: true, position: i % Pages.Length);
+        await CarouselSettled(c, view);
+        state.SetPosition((i + 2) % Pages.Length);
+        await c.Drain();
+        await CarouselSettled(c, view);
+        var port = view.Controller.Port;
+        var list = view.Handler?.PlatformView;
+        Check(port is WinUICarouselPort && list is WC.ListViewBase, $"carousel {i}: Reactor's port on MAUI's list (positive control)");
+        var refs = (new WeakReference(port), new WeakReference(view), new WeakReference(list), $"{ShownKey(view)}");
+        c.Unmount();
+        await c.Drain();
+        await c.Settle(200);
+        return refs;
+    }
+
+    // The same native list through plain MAUI's carousel (no Reactor handler or port), its handler disconnected as Reactor's is.
+    private static async Task<WeakReference> MountAndUnmountPlainCarousel(FixtureContext c)
+    {
+        var plain = new MauiCarouselView { ItemsSource = Pages, HeightRequest = 200, WidthRequest = 300, ItemTemplate = new DataTemplate(() => { var l = new Microsoft.Maui.Controls.Label(); l.SetBinding(Microsoft.Maui.Controls.Label.TextProperty, "."); return l; }) };
+        c.ShowNative(new VerticalStackLayout { Children = { plain } });
+        await c.WaitFor(() => plain.Handler?.PlatformView is W.FrameworkElement { IsLoaded: true }, "the plain carousel to load", 10000);
+        await c.Settle(500);
+        plain.Position = 2;
+        await c.Settle(600);
+        var list = new WeakReference(plain.Handler!.PlatformView);
+        c.ShowNative(new VerticalStackLayout());
+        await c.Settle(200);
+        plain.Handler?.DisconnectHandler();
+        await c.Settle(200);
+        return list;
+    }
+
+    private static async Task CollectFully(FixtureContext c)
+    {
+        // XAML releases its references to unloaded elements on the UI thread, between frames: collect, let frames run, again.
+        for (var k = 0; k < 4; k++)
+        {
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+            for (var f = 0; f < 3; f++) await CarouselPlatform.NextFrame();
+            await c.Settle(150);
+        }
+    }
+
+    private static async Task WinCarouselCollected(FixtureContext c, ElementHandlerRegistry registry)
+    {
+        // Positive control: plain MAUI's carousels, the same native list type, are collected once unmounted and collected.
+        var plain = new List<WeakReference>();
+        for (var i = 0; i < CollectedCarousels; i++) plain.Add(await MountAndUnmountPlainCarousel(c));
+        c.Unmount();
+        await CollectFully(c);
+        var plainAlive = plain.Count(w => w.IsAlive);
+
+        var reactor = new List<(WeakReference Port, WeakReference View, WeakReference List, string Shown)>();
+        for (var i = 0; i < CollectedCarousels; i++) reactor.Add(await MountAndUnmountReactorCarousel(c, registry, i));
+        await CollectFully(c);
+        var ports = reactor.Count(r => r.Port.IsAlive);
+        var views = reactor.Count(r => r.View.IsAlive);
+        var lists = reactor.Count(r => r.List.IsAlive);
+        Note($"after {CollectedCarousels} mounts each and forced collections: plain MAUI's lists alive {plainAlive}; Reactor's ports alive {ports}, views {views}, native lists {lists} (shown at unmount [{string.Join(",", reactor.Select(r => r.Shown))}])");
+        Equal(0, plainAlive, "plain MAUI's unmounted carousels are collected (positive control: the instrument sees a collection)");
+        Equal(0, ports, "Reactor's unmounted carousels' ports are collected");
+        Equal(0, lists, "and their native lists");
+        Equal(0, views, "and their views");
     }
 
     // ── Verification round 1, S2: the carousel's Windows handler without UseReactor() ─────────────────────────────────

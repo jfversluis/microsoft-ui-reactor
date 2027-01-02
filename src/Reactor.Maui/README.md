@@ -494,7 +494,8 @@ public sealed class App : Component
   a refused back moves nothing; an app navigation made during the user's back waits until it
   finishes, and so does a page change while one of the tab's modals is shown. A tab keeps its stack
   while another is shown. The host's third argument sets its modals and `Animated` here; the tab's
-  title and icon come from `ShellTab`, the bar colors from the Shell. A route page can't have a modal
+  title and icon come from `ShellTab`, the bar colors from the Shell (an `AutomationId` there is ignored too: set it on
+  the `Shell`; each is logged once). A route page can't have a modal
   `PresentationMode`: show it through the host's `Modals`.
 - **Routes with results.** A deep link is the selected tab plus the routes for that tab's handle
   (`SetState`); Reactor never navigates Shell by URI. For a back with a result (`..?refresh=true`),
@@ -515,8 +516,8 @@ public sealed class App : Component
   it was created before; Reactor evens these out.)
 - **Page properties in a Shell.** `.NavBarIsVisible(…)`, `.TabBarIsVisible(…)`, `.TitleView(element)`,
   and `with { SearchHandler = …, PresentationMode = …, BackButtonBehavior = new ShellBackButton(…) }`.
-- **A page's or view's `AutomationId`** (`with { AutomationId = … }` on a page, `.AutomationId(…)` on
-  a view) is set once, when it mounts: MAUI doesn't allow changing it. A later change is ignored and
+- **A page's or view's `AutomationId`** (`with { AutomationId = … }` on a page or a page-like root, `Tabs`, `NavigationStack`, `Flyout` or `Shell`,
+  `.AutomationId(…)` on a view; as in plain MAUI, a `Shell`'s id reaches no native view on Windows and Android) is set once, when it mounts: MAUI doesn't allow changing it. A later change is ignored and
   logged once per page or view as a Reactor warning; to use a new id, give it a new key so it mounts
   again.
 - With `using static Microsoft.UI.Reactor.Maui.Factories;`, `Shell` names the factory; write
@@ -1276,7 +1277,15 @@ Android 14. A bold or italic trait a single-face family can't show is reported o
 
 **Android's default colors.** Android computes some defaults (a label's text color, a button's text color and
 tint) from the theme when a view is created and doesn't update them when the theme changes. After a theme
-change, Reactor re-resolves those for views nothing else colors. Turn it off with
+change, Reactor re-resolves those for views nothing else colors. The window's background behaves the same way:
+after a night-mode switch without a relaunch, it keeps the launch theme's color. So the pages Reactor creates
+(page elements, `ReactorWindow`'s and `ReactorPage`) take the new theme's window color while nothing sets their
+background and nothing between them and the window has one, and until such a switch they have no background of
+their own, as plain MAUI's. Your own window, page or navigation backgrounds are never painted over; a Reactor
+page opts out with any background, `Colors.Transparent` included. Reactor views in a page Reactor didn't create
+(a `ReactorView` in your own page) sit on that page's background: give it a theme-aware one (`AppThemeBinding`)
+so they stay readable after a switch. Call `UseReactor()` (or `UseReactorDirectViews()`) in `MauiProgram` so
+Reactor sees each activity's window from its creation. Turn all of this off, pages included, with
 `ReactorTheme.ResolveAndroidDefaults = false` before the first Reactor root mounts.
 
 **Direct views in Controls layouts, and tools.** The Controls layouts Reactor creates are stock MAUI types,
@@ -1593,7 +1602,13 @@ runs the device suite on it in gate mode (`.github/workflows/maui-windows.yml`).
   the pan's own pointer from its press to its release (another touch or the mouse doesn't move it or take it over),
   and a pointer held still longer than 100 ms
   before its release ends at velocity 0 (the velocity is the pointer's own over its last 100 ms, or over a pause, the
-  move over the pause). Reactor refuses input to a view MAUI reads
+  move over the pause). The velocity is timed by the input's own timestamps, so a busy UI thread doesn't slow it. Two
+  things differ from the other platforms for the pan's **first** update (`onBegan` and its `onChanged`): WinUI starts
+  the pan before the pointer move that caused it, so Reactor holds that update until the move arrives (at most 100 ms;
+  without a move it's timed since the press, when it was handled); and Windows stamps the press 17–30 ms late relative
+  to the moves, so its velocity can read up to about 2× the finger's speed for a 60 ms first step (less for longer
+  steps). A first step shorter than that offset can't be timed at all and gets the since-the-press estimate. Later
+  updates read the pointer's speed. Reactor refuses input to a view MAUI reads
   disabled (WinUI's text blocks and panels have no enabled state). With MAUI 11.0.0, `InputTransparent` on a view with
   a background doesn't let a click through to the view beneath (fixed in MAUI 11.0.10), as in plain MAUI.
 - **Carousels** have their position port, through Reactor's Windows handler (see Carousels).

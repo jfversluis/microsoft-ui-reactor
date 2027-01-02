@@ -66,7 +66,9 @@ internal sealed class ReactorCarouselViewHandler : MauiCarouselHandler
         _centres.Push(e.CenterItemIndex);
         if (Owners is not { } owners) return;
         owners.OpenBracket();
-        if (owners.Neutralizing())
+        // Read through the controller, which lets go of the port with the handler: the view holds no reference to the port
+        // (a delegate on the view that captured it kept every unmounted carousel alive, spec 908 AB38).
+        if (VirtualView is ReactorCarouselView { Controller.Port: WinUICarouselPort { Neutralizing: true } })
         {
             e.CenterItemIndex = -1;
             owners.Neutralized++;
@@ -398,11 +400,6 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         _app = new AppScrollDriver(new AppSurface(this), new AppScrollTarget(global::System.Diagnostics.Stopwatch.GetTimestamp, ScrollBridge.SettleBound));
         _userKey = OnUserKey;
         _userWheel = OnUserWheel;
-        // MAUI's Scrolled answer is neutralized while the placement, a projection or an app's scroll is on its way, each
-        // bounded: a projection by its pending signal (landed within the offset's resolution, or ScrollBridge.SettleBound),
-        // an app's scroll by its own bound (PR #35's review, M1).
-        view.Owners.Neutralizing = () => !_disposed && (Placing || _app.Active
-            || _projection is { Superseded: false } && _sv is { } sv && _own.Pending(sv.HorizontalOffset));
         list.ContainerContentChanging += OnContainerContentChanging;
         list.Unloaded += OnListUnloaded;
         list.Loaded += OnListLoaded;
@@ -411,6 +408,14 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     }
 
     public object? Owner => _view.Handler?.PlatformView;
+
+    /// <summary>
+    /// WCP2.5: MAUI's <c>Scrolled</c> answer is neutralized while the placement, a projection or an app's scroll is on its
+    /// way, each bounded: a projection by its pending signal (landed within the offset's resolution, or
+    /// <c>ScrollBridge.SettleBound</c>), an app's scroll by its own bound (PR #35's review, M1).
+    /// </summary>
+    internal bool Neutralizing => !_disposed && (Placing || _app.Active
+        || _projection is { Superseded: false } && _sv is { } sv && _own.Pending(sv.HorizontalOffset));
 
     public bool JumpsInTheSameTurn => false;
 

@@ -359,6 +359,8 @@ internal static class NativeCell
     /// <summary>The native object's retain count: 1 when its managed peer's reference is the only one.</summary>
     public static nint RetainCount(IntPtr handle) => Send(handle, s_retainCount);
 
+    public static IntPtr Superview(IntPtr view) => Send(view, s_superview);
+
     public static void RemoveFromSuperview(IntPtr view) => Send(view, s_removeFromSuperview);
 }
 #endif

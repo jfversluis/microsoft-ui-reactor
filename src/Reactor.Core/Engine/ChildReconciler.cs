@@ -31,10 +31,12 @@ internal static class ChildReconciler<TElement, TNative, THost>
     where THost : struct, IChildReconcileHost<TElement, TNative>
 {
     /// <summary>
-    /// Reconciles old and new child element arrays against a container's live children.
+    /// Reconciles old and new child element arrays against a container's live children. Returns the
+    /// indices it visited when it took the dirty-only walk (the same children array, see
+    /// <c>ReconcileDirtyOnly</c>), or null after a full walk.
     /// </summary>
     // <snippet:child-diff>
-    internal static void Reconcile(
+    internal static int[]? Reconcile(
         TElement[] oldChildren,
         TElement[] newChildren,
         IChildList<TNative> children,
@@ -44,7 +46,21 @@ internal static class ChildReconciler<TElement, TNative, THost>
     {
         // Filter out nulls and empty elements, keeping each kept child's slot (ChildSlots)
         var oldFiltered = Filter(oldChildren, host, out var oldSlots);
-        var newFiltered = Filter(newChildren, host, out var newSlots);
+
+        // Children that lead to a component which updated its own state. Their elements can be
+        // unchanged — a reused instance, a memoized wrapper, a reused children array — and the
+        // skip arms below must still descend into them, or the pass never reaches the
+        // component. Resolved once here (default when nothing in the pass self-triggered).
+        var dirty = host.ResolveDirtyChildIndices(parentControl, children);
+
+        // Before the key scan, which reads every sibling of an unkeyed list.
+        bool sameChildren = ReferenceEquals(oldChildren, newChildren);
+        if (sameChildren
+            && ReconcileDirtyOnly(oldFiltered, children, host, requestRerender, dirty) is { } visited)
+            return visited;
+
+        var newSlots = oldSlots;
+        var newFiltered = sameChildren ? oldFiltered : Filter(newChildren, host, out newSlots);
 
         bool hasKeys = ChildReconcilerShared.HasAnyKeys(oldFiltered) || ChildReconcilerShared.HasAnyKeys(newFiltered);
 
@@ -56,12 +72,6 @@ internal static class ChildReconciler<TElement, TNative, THost>
         if (hasKeys && newFiltered.Length > 1 && !ChildReconcilerShared.SameKeys(oldFiltered, newFiltered))
             host.ReportDuplicateSiblingKeys(newFiltered, parentControl);
 
-        // Children that lead to a component which updated its own state. Their elements can be
-        // unchanged — a reused instance, a memoized wrapper, a reused children array — and the
-        // skip arms below must still descend into them, or the pass never reaches the
-        // component. Resolved once here (default when nothing in the pass self-triggered).
-        var dirty = host.ResolveDirtyChildIndices(parentControl, children);
-
         if (hasKeys)
             ReconcileKeyed(oldFiltered, newFiltered, children, host, requestRerender, dirty);
         // The slot walk also steps past controls an earlier pass left playing an exit
@@ -72,8 +82,63 @@ internal static class ChildReconciler<TElement, TNative, THost>
             ReconcileSlotted(oldFiltered, oldSlots, newFiltered, newSlots, children, host, requestRerender, dirty);
         else
             ReconcilePositional(oldFiltered, newFiltered, children, host, requestRerender, parentControl, dirty);
+        return null;
     }
     // </snippet:child-diff>
+
+    /// <summary>
+    /// The very same children array the container mounted: a component above skipped its render
+    /// and is walking its existing output down to pending work, or a parent reused a memoized
+    /// array. Every child is reference-equal to the one it mounted, so only the children on the
+    /// dirty-ancestor path have anything to do. Visits just those, instead of walking every
+    /// sibling (O(dirty) rather than O(children)), and returns their indices. Returns null, leaving
+    /// the full walk to run, whenever a sibling could still need a visit: a hot-reload or resource
+    /// refresh pass, an animation ambient, a context or theme change on the path
+    /// (<see cref="IChildReconcileHost{TElement, TNative}.MayHaveChangedContext"/>), a child the host
+    /// has to refresh on a skip (<see cref="IChildReconcileHost{TElement, TNative}.NeedsFullWalkWhenSkipped"/>),
+    /// controls an exit transition left in the collection, a slot without a control, or dirty
+    /// children that had to be probed one by one.
+    /// </summary>
+    private static int[]? ReconcileDirtyOnly(
+        TElement[] children,
+        IChildList<TNative> collection,
+        THost host,
+        Action requestRerender,
+        in DirtyChildIndices dirty)
+    {
+        if (host.HasAmbientAnimation
+            || host.ForceFullRenderActive
+            || host.MayHaveChangedContext
+            || dirty.ToIndices() is not { } indices
+            || collection.Count != children.Length
+            || host.HoldsExitingControlIn(collection))
+            return null;
+
+        foreach (var index in indices)
+        {
+            if ((uint)index >= (uint)children.Length) return null;
+        }
+
+        // A skipped child can still need its live state refreshed: the same element can stand for
+        // different mounted state when a caller reconciles fresh output against itself (a keyed
+        // Memo re-running its factory toward a dirty descendant). The full walk's skip arm does
+        // that refresh, so leave such a list to it.
+        foreach (var child in children)
+        {
+            if (host.NeedsFullWalkWhenSkipped(child))
+                return null;
+        }
+
+        foreach (var index in indices)
+        {
+            // Old and new are the same element, so this can only update in place; it never
+            // replaces the control or keeps an old one for an exit transition.
+            UpdateChildAt(children[index], children[index], index, index, collection, host, requestRerender, dirty);
+        }
+        host.CountSkipped(children.Length - indices.Length);
+        host.CountDirtyOnlyPass();
+        return indices;
+    }
 
     /// <summary>
     /// Unkeyed reconciliation when a conditional child (null / an empty element / a resized
@@ -96,11 +161,11 @@ internal static class ChildReconciler<TElement, TNative, THost>
         int startLive = 0)
     {
         // `start`/`startLive`: where the positional walk hands over after an exit transition
-        // re-inserted a replaced control (the children before it are already reconciled).
+        // kept a replaced control (the children before it are already reconciled).
         int oi = start, ni = start;
         // The live index the next old child sits at. It advances past every control the
         // collection holds for a child just handled — including an old control an exit
-        // transition left in place (removal) or re-inserted after its replacement.
+        // transition left in place, whether it was removed or replaced.
         int live = startLive;
         // The old child's index in the collection as it was when `dirty` was resolved: the
         // old children plus any control an earlier pass left exiting.
@@ -227,7 +292,7 @@ internal static class ChildReconciler<TElement, TNative, THost>
             if (i >= childCount) break;
             if (UpdateCommonChild(i, oldChildren, newChildren, children, host, requestRerender, dirty))
             {
-                // An exit transition re-inserted the replaced control right after its
+                // An exit transition kept the replaced control right after its
                 // replacement, so every later child's control moved one index: finish with the
                 // slot walk, which steps past it.
                 ReconcileSlotted(oldChildren, null, newChildren, null, children, host, requestRerender,
@@ -238,7 +303,7 @@ internal static class ChildReconciler<TElement, TNative, THost>
 
         // Remove excess old children (from end to start to keep indices stable). Use the live
         // children.Count — NOT the cached childCount — because ReplaceChildWithExitTransition in
-        // the common loop may have re-inserted elements for exit animation.
+        // the common loop may have kept elements for exit animation, increasing the actual count.
         for (int i = children.Count - 1; i >= common; i--)
         {
             host.RemoveChildWithExitTransition(children, i);
@@ -276,7 +341,7 @@ internal static class ChildReconciler<TElement, TNative, THost>
     /// <paramref name="children"/>. <paramref name="dirtyIndex"/> is the old child's index when
     /// <paramref name="dirty"/> was resolved — the same as <paramref name="i"/> except in the
     /// slot-matched walk, which inserts and removes around it. Returns true when an exit transition
-    /// re-inserted the replaced control right after its replacement, so the collection grew by one.
+    /// kept the replaced control right after its replacement, so the collection grew by one.
     /// </summary>
     private static bool UpdateChildAt(
         TElement oldEl,
@@ -298,8 +363,8 @@ internal static class ChildReconciler<TElement, TNative, THost>
             && !host.ForceRenderThroughWrapper(newEl)
             && (dirty.IsEmpty || !dirty.Contains(dirtyIndex, i, children, host, ref existingControl)))
         {
-            if (!host.HasActiveContextValues
-                || !host.ShouldDeclineSkip(existingControl ??= children.Get(i)))
+            if (!host.MayHaveChangedContext
+                || !host.ShouldDeclineSkip(existingControl ??= children.Get(i), newEl))
             {
                 host.CountSkipped(1);
                 // A skipped child can still need its native state refreshed (for example its
@@ -553,9 +618,9 @@ internal static class ChildReconciler<TElement, TNative, THost>
             if (host.CanSkipUpdate(oldEl, newEl)
                 && !host.ForceRenderThroughWrapper(newEl)
                 && (dirty.IsEmpty || !DirtyContains(dirty, ref map, prefixLen, children, host, ref existingControl))
-                && (!host.HasActiveContextValues
+                && (!host.MayHaveChangedContext
                     || map.At(prefixLen) >= childCount
-                    || !host.ShouldDeclineSkip(existingControl ??= map.ControlAt(prefixLen))))
+                    || !host.ShouldDeclineSkip(existingControl ??= map.ControlAt(prefixLen), newEl)))
             {
                 host.CountSkipped(1);
                 if (host.NeedsRefreshOnSkip(oldEl, newEl) && map.At(prefixLen) < childCount)
@@ -596,10 +661,10 @@ internal static class ChildReconciler<TElement, TNative, THost>
             if (host.CanSkipUpdate(oldEl, newEl)
                 && !host.ForceRenderThroughWrapper(newEl)
                 && (dirty.IsEmpty || !DirtyContains(dirty, ref map, oldIdx, children, host, ref existingControl))
-                && (!host.HasActiveContextValues
+                && (!host.MayHaveChangedContext
                     || map.At(oldIdx) < 0
                     || map.At(oldIdx) >= childCount
-                    || !host.ShouldDeclineSkip(existingControl ??= map.ControlAt(oldIdx))))
+                    || !host.ShouldDeclineSkip(existingControl ??= map.ControlAt(oldIdx), newEl)))
             {
                 host.CountSkipped(1);
                 if (host.NeedsRefreshOnSkip(oldEl, newEl)

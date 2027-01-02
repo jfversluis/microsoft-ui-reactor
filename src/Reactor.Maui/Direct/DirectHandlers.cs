@@ -56,6 +56,10 @@ public static class DirectHandlers
     // Spec 908 WMB7: every window's activation is followed from its creation (the menu bar's active-window guard).
     private static MauiAppBuilder ConfigureReactorLifecycle(this MauiAppBuilder builder)
     {
+#if ANDROID
+        // Spec 905 §2.9 rule 8: each activity's window is recorded from its creation (what it was inflated with).
+        ActivityWindows.Start();
+#endif
 #if WINDOWS
         builder.ConfigureLifecycleEvents(static events =>
             events.AddWindows(static windows => windows.OnWindowCreated(static window => Handlers.WindowsActivation.Track(window))));

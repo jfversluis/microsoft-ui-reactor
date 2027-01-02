@@ -72,7 +72,7 @@
         "src/Reactor/Core/ChildCollection.cs",
         "src/Reactor/Core/ElementFactory.cs",
         "src/Reactor/Core/ObservableTreeTracker.cs",
-        "src/Reactor.Core/PersistedStateCache.cs"
+        "src/Reactor.Core/ApplicationPersistedScope.cs"
       ],
       "description": "Core context, state management, and observable tracking \u2014 thread-safety boundaries"
     },
@@ -134,6 +134,8 @@
       "agent": "lifecycle",
       "files": [
         "src/Reactor/Core/Reconciler.cs",
+        "src/Reactor/Core/Reconciler.ScopedRender.cs",
+        "src/Reactor/Core/Reconciler.Effects.cs",
         "src/Reactor/Core/Reconciler.Mount.cs",
         "src/Reactor/Core/Reconciler.Update.cs",
         "src/Reactor/Core/Reconciler.ComponentRender.cs",
@@ -157,7 +159,7 @@
         "src/Reactor/Core/ElementPool.Generated.cs",
         "src/Reactor/Core/ElementFactory.cs",
         "src/Reactor/Core/ObservableTreeTracker.cs",
-        "src/Reactor.Core/PersistedStateCache.cs"
+        "src/Reactor.Core/ApplicationPersistedScope.cs"
       ],
       "description": "Context lifecycle, element pooling, observable dispose patterns"
     },
@@ -274,7 +276,7 @@
       "id": "lifecycle-batch-11",
       "agent": "lifecycle",
       "files": [
-        "src/Reactor/Core/Localization/LocaleContext.cs",
+        "src/Reactor/Core/Localization/IntlContexts.cs",
         "src/Reactor/Core/Localization/LocaleProviderElement.cs",
         "src/Reactor/Core/Localization/IntlAccessor.cs",
         "src/Reactor/Core/Localization/MessageCache.cs",
@@ -454,7 +456,6 @@
         "tests/Reactor.Tests/ObservableHookTests.cs",
         "tests/Reactor.Tests/ObservableTreeHookTests.cs",
         "tests/Reactor.Tests/MemoizationSelfHostTests.cs",
-        "tests/Reactor.Tests/MemoizationPropagationTests.cs",
         "tests/Reactor.Tests/PersistedStateTests.cs",
         "tests/Reactor.Tests/ThreadSafeHookTests.cs"
       ],
@@ -935,7 +936,7 @@
         "src/Reactor/Core/ChildCollection.cs",
         "src/Reactor/Core/ElementFactory.cs",
         "src/Reactor/Core/ObservableTreeTracker.cs",
-        "src/Reactor.Core/PersistedStateCache.cs",
+        "src/Reactor.Core/ApplicationPersistedScope.cs",
         "src/Reactor/Core/Theme.cs"
       ],
       "description": "Core context, state, and observable infrastructure"
@@ -969,7 +970,7 @@
       "id": "general-batch-5",
       "agent": "general",
       "files": [
-        "src/Reactor/Core/Localization/LocaleContext.cs",
+        "src/Reactor/Core/Localization/IntlContexts.cs",
         "src/Reactor/Core/Localization/LocaleProviderElement.cs",
         "src/Reactor/Core/Localization/IntlAccessor.cs",
         "src/Reactor/Core/Localization/MessageCache.cs",

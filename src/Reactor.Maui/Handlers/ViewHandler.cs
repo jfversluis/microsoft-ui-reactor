@@ -454,6 +454,86 @@ internal sealed class DirectViewHost : Grid
     }
 }
 
+#if IOS || MACCATALYST
+/// <summary>
+/// iOS and Mac Catalyst (spec 905 §4.12.3 deviation 19, the nested-list hang): what Core Animation's next commit may still
+/// lay out after a view is disconnected stays reachable until then. The disconnect leaves the view's native detached but
+/// marked for layout, and the commit lays it out with what it reaches:
+/// <list type="bullet">
+/// <item>the native it sat in (a direct view's host Grid, which nothing else keeps once the view is gone): had its
+/// managed peer been collected, MAUI's safe-area walk from the view (<c>UIView.Superview</c>) couldn't marshal it;</item>
+/// <item>the removed view and its visual-tree descendants: MAUI's items controllers reach their view through a weak
+/// reference, and a removed inner list collected before that commit threw from its controller's layout
+/// (<c>StructuredItemsViewController2.ViewWillLayoutSubviews</c> reads <c>ItemsView.Header</c>);</item>
+/// <item>their handlers, which keep what the natives call back into: an items view's controller is a generic type,
+/// whose managed peer can't be constructed again, so its layout callback couldn't be marshaled once the peer was
+/// collected (the nested fixture's laid-out detached lists, PR #43's review).</item>
+/// </list>
+/// Either exception lands in AppKit's commit observer on Mac Catalyst, which spins (CI:
+/// CollectionView_Nested_InnerListsLeaveTheOuterRows). The holds of one turn form a batch, released by a main-queue block
+/// queued from a block queued at its first hold: each held object outlives at least two main-queue dispatches after its
+/// hold. That is what is guaranteed, not a commit boundary: UIKit's commit runs at the end of the run-loop turn (iOS) or
+/// from its update cycle (Mac Catalyst), and the two dispatches span it in every measured run (the nested fixture's
+/// forced collections, flake ledger round 3), but no API orders a main-queue block after a given commit. A hold after
+/// the batch's first dispatch starts a new batch, so a later removal never rides on an expiring one.
+/// </summary>
+internal static class ReleasedPeers
+{
+    private static List<object>? s_batch;
+
+    public static void Hold(IView view)
+    {
+        var mode = ReleasedPeersSeams.Mode;
+        if (mode == ReleasedHold.None || view.Handler?.PlatformView is not UIKit.UIView native) return;
+        var batch = s_batch;
+        if (batch is null)
+        {
+            s_batch = batch = [];
+            var opened = batch;
+            // The first dispatch closes the batch (a later hold starts its own); the second lets it go.
+            CoreFoundation.DispatchQueue.MainQueue.DispatchAsync(() =>
+            {
+                if (ReferenceEquals(s_batch, opened)) s_batch = null;
+                CoreFoundation.DispatchQueue.MainQueue.DispatchAsync(() => GC.KeepAlive(opened));
+            });
+        }
+        batch.Add(native);
+        // The superview read by handle: a host whose peer is already gone has nothing left to hold.
+        if (ObjCRuntime.Runtime.TryGetNSObject(NativeCell.Superview(native.Handle)) is { } host) batch.Add(host);
+        if (mode != ReleasedHold.Full) return;
+        // Their handlers too, read before the disconnect clears them: a handler keeps what its native calls back into (an
+        // items view's generic controller, whose peer can't be constructed again once collected).
+        batch.Add(view);
+        if (view.Handler is { } own) batch.Add(own);
+        if (view is IVisualTreeElement tree)
+        {
+            foreach (var descendant in tree.GetVisualTreeDescendants())
+            {
+                batch.Add(descendant);
+                if (descendant is IView { Handler: { } handler }) batch.Add(handler);
+            }
+        }
+    }
+}
+
+/// <summary>What <see cref="ReleasedPeers"/> holds: the product's <see cref="Full"/>, or a device test's mutant.</summary>
+internal enum ReleasedHold
+{
+    /// <summary>The natives, their hosts, the views, their descendants and their handlers.</summary>
+    Full,
+    /// <summary>The natives and their hosts only (the items view's NRE returns).</summary>
+    Natives,
+    /// <summary>Nothing (the host's marshal failure returns too).</summary>
+    None,
+}
+
+/// <summary>Test seam: the nested-list fixture's mutants.</summary>
+internal static class ReleasedPeersSeams
+{
+    internal static ReleasedHold Mode { get; set; }
+}
+#endif
+
 /// <summary>What happens to a view once Reactor has removed it.</summary>
 internal static class RemovedViews
 {
@@ -482,7 +562,7 @@ internal static class RemovedViews
                 if (!MountRecords.MayRelease(loaded, null)) return;
                 try
                 {
-                    if (loaded.Handler is not null) loaded.DisconnectHandlers();
+                    if (loaded.Handler is not null) Disconnect(loaded);
                 }
                 catch (Exception ex)
                 {
@@ -491,6 +571,14 @@ internal static class RemovedViews
             });
             return;
         }
+        Disconnect(view);
+    }
+
+    private static void Disconnect(IView view)
+    {
+#if IOS || MACCATALYST
+        ReleasedPeers.Hold(view);
+#endif
         view.DisconnectHandlers();
     }
 

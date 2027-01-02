@@ -146,6 +146,13 @@ public abstract class Component : ReactorComponent
     protected bool UseReducedMotion()
         => Context.UseReducedMotion();
 
+    /// <summary>
+    /// Returns a value that eases toward <paramref name="target"/> once per frame, re-rendering
+    /// until it lands. See <see cref="WinUIHooks.extension(RenderContext).UseAnimatedValue(double, AnimatedValueOptions?)"/>.
+    /// </summary>
+    protected double UseAnimatedValue(double target, AnimatedValueOptions? options = null)
+        => Context.UseAnimatedValue(target, options);
+
     protected Localization.IntlAccessor UseIntl()
         => Context.UseIntl();
 
@@ -247,7 +254,9 @@ public abstract class Component<TProps> : Component, IPropsReceiver, IPropsCompa
     /// Controls whether this component should re-render when its parent re-renders with new props.
     /// Default: structural equality via record Equals — record props get auto-comparison for free;
     /// class props need an Equals override.
-    /// Override for custom comparison logic.
+    /// Override for custom comparison logic. Not consulted for an element instance the parent
+    /// hands back unchanged (cached, or a pass the parent itself skipped): that re-renders this
+    /// component only when a context it reads changed.
     /// </summary>
     protected internal virtual bool ShouldUpdate(TProps? oldProps, TProps? newProps)
         => !Equals(oldProps, newProps);

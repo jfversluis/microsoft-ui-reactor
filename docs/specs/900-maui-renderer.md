@@ -203,7 +203,8 @@ Design choices that differ from today's WinUI Reactor, and why:
   subtree (when it unloads, if it is still loaded), honoring `HandlerDisconnectPolicy.Manual`. Pages
   are left to MAUI's own disconnect after a pop. Reactor never reuses an unmounted view. Without
   this, a removed input view stayed subscribed to app theme changes, and on Android a theme change
-  crashed on its released native views (spec 901 §16).
+  crashed on its released native views (spec 901 §16). On iOS and Mac Catalyst the disconnect holds the removed view and its
+  natives past the next Core Animation commit, which may still lay them out (spec 905 §4.12.3 deviation 19).
 - **Controls are described or hand-written.** A public `ControlDescriptor<TElement, TView>` builds
   a handler from entries (`Property`, `OneWay`, `Initial`, `Controlled`, `Event`) with verbs modeled on WinUI's,
   and applies the element's modifiers like every built-in control (spec 901 §16). Eight built-ins use

@@ -296,12 +296,57 @@ The PowerShell counterpart of `run.sh`. Mapping:
 | the console log (NSLog, logcat) | stdout (`windows.<segment>.log`) **and** `REACTOR_DEVICE_TEST_TAP_FILE`, which the runner appends each TAP line to as it emits it, so a crash keeps the report so far |
 | one process per run | **crash isolation**: the runner writes the fixture it is running to `REACTOR_DEVICE_TEST_CURRENT_FILE`; when the app exits without the done marker, `run.ps1` reports that fixture `not ok` with the exit code (`0xC000027B`, a stowed WinRT exception, ends the process) and starts the app again at the next one (`REACTOR_DEVICE_TEST_FROM`, 1-based, same filter, so numbers match); segments are merged into one report with one plan, a recomputed summary (`crashes n`) and one done marker |
 | `REACTOR_DEVICE_TEST_FILTER`, `REACTOR_DEVICE_TEST_TIMEOUT` | `-Filter`, `-TimeoutSeconds` (the variables are read as defaults) |
-| host requests (`REACTOR-KEY-BACK`, `-TAP`, `-HOLD`, `-KEY`, `-KEYCOMBO`, `-DND`, `-MOUSE`, `-SEQ`, `-GESTURE`, `-LOOK-TOGGLE-SYSTEM`, `-ANIM-MOTION`, `-A11Y-DUMP`, `-BRING-TO-FRONT`) | **not answered**: on Windows the app injects input into its own window, in process (`SendInput` and `InputInjector` both work on the runner ⟨W2⟩), so the drivers move into the app (WI1); motion is the workflow's step (E10); theme and the UIA tree dump are WR3 |
+| host requests (`REACTOR-KEY-BACK`, `-TAP`, `-HOLD`, `-KEY`, `-KEYCOMBO`, `-DND`, `-MOUSE`, `-SEQ`, `-GESTURE`, `-LOOK-TOGGLE-SYSTEM`, `-ANIM-MOTION`, `-A11Y-DUMP`, `-BRING-TO-FRONT`) | **not answered**: on Windows the app injects input into its own window (`SendInput` and `InputInjector` both work on the runner ⟨W2⟩), so the drivers move into the app (WI1). Touch is the exception, since the flake ledger's round 3 (PR #43): it is injected from a helper process, below. Motion is the workflow's step (E10); theme and the UIA tree dump are WR3 |
 | one process per run, the app's own fixture timeouts | **hang isolation** as well: a blocked UI thread stops the app's own timeouts too, so `run.ps1` ends the app when no new fixture starts for `-StallSeconds` (420) and reports a hang against the running fixture, then resumes, as for a crash |
 | `artifacts/device-tests/<platform>.tap`, exit non-zero unless exactly one passing report | `artifacts/device-tests/windows.tap`; **gate mode** (`-Gate`, revision 1) fails closed on every condition of WR2, outside it those conditions are warnings in the report; `windows.skips.tsv` lists the run's skips |
 
-The runner change (`Runner.cs`) is three environment variables, inert when unset, and (revision 1) a Windows-only
-`# windows prerequisites:` line after the plan, so the Apple and Android runs are unchanged.
+The runner (`Runner.cs`) reads environment variables that are inert when unset:
+- `REACTOR_DEVICE_TEST_TAP_FILE`, `REACTOR_DEVICE_TEST_CURRENT_FILE` and `REACTOR_DEVICE_TEST_FROM`, above;
+- since the flake ledger's round 3 (PR #43), the diagnostic knobs on every platform:
+  - `REACTOR_DEVICE_TEST_REPEAT`: the selected fixtures *n* times in one process;
+  - `REACTOR_GC_STRESS_MS`: a background full collection every *n* ms;
+  - `REACTOR_MARSHAL_DIAG=1`: Apple's registry of connected layout natives, for the marshal diagnostics.
+
+It also writes a Windows-only `# windows prerequisites:` line after the plan (revision 1), and, since round 3, three
+diagnostic comment lines on every platform. None of them is a result line, so the report's verdict is unchanged:
+- `# stall witness, <fixture>: …` after a fixture that failed, or in which the main thread waited, or a background thread woke late, by 200 ms or more: the main
+  thread's longest wait, a background thread's lateness, and the runtime's GC events (generation, reason, pause);
+- `# leak census after fixture <n>: …` every 25 fixtures and at the end: the fixture contexts still alive 20 or more
+  fixtures later, and the last collection's GC handle count;
+- `# the run's GC events: …` and `# the run's GC: …` before the summary.
+
+**The touch injector** (`tests/Reactor.Maui.DeviceTests.Injector`, a console project `run.ps1` builds after the app).
+A full collection pauses every managed thread in the app, an injecting thread too (300–900 ms on the runner), and
+Windows lifts a contact left without a frame for about half a second. So `WinTouch.Drag` and `CarouselPlatform.Drag`
+send their frames to this process, which paces and injects them (`InputInjector` touch).
+
+*Protocol:* one line per command on stdin, one reply line per event on stdout.
+- `gesture <id> <stepMs> <contacts> <frames> <keep> <hwnd> x y …` starts a gesture. The injector replies
+  `moved <id> <maxGapMs> <qpc…>` after the last move, then `released <id> <maxGapMs> <qpc>`.
+- `up <id>` releases a kept gesture. The injector repeats its last frame every 16 ms until then, for at most 10 s.
+- `error <id> <reason>` replaces a gesture's later replies. The injector sends it, releasing (cancelling) any contact,
+  when a command is bad, an injection throws, or the hold reaches its 10 s cap. It also sends it when a window check
+  fails. On every frame, the window in front must belong to the app and have the same root owner
+  (`GetAncestor(GA_ROOTOWNER)`) as `<hwnd>`, so the target's own popups pass and another window of the app doesn't. A
+  missing or invalid `<hwnd>` fails closed. No window in front, as during an activation handoff, counts as unknown
+  until 3 checks in a row (about 50 ms). `Touch_InjectorWindowGuard_Windows` covers both cases: a second app window in
+  front cancels a held gesture, and the main window in front lets it be released.
+
+A shared memory-mapped file, `Local\ReactorTouchInjector-<app pid>`, holds the current gesture's id, press QPC and
+release QPC, written before each event. The app reads whether the contacts are down, the frames injected so far and
+the release time without a reply: `WinTouch.IsDown`, `FramesInjected`, and `CarouselPlatform.LastLiftAt` for the
+current gesture.
+
+*Lifetime:*
+- the injector ends, releasing any contact it holds, when its stdin ends or the app's process exits;
+- the app puts it in a kill-on-close job object;
+- the app fails the pending replies of an injector process whose output ends (that process's own, never its
+  replacement's), and bounds each wait.
+
+*Location and fallback:* `run.ps1` sets `REACTOR_TOUCH_INJECTOR` to its build. Without that variable, the app looks
+only at `tests\Reactor.Maui.DeviceTests.Injector\bin\<configuration>\net11.0-windows10.0.19041.0\`. When there is
+no build (an IDE launch, `-NoBuild` without one), it injects in process, as before. `REACTOR_TOUCH_INJECTOR=inprocess`
+forces that, and is the mutant. `WinTouch.LastInjector` names which injector a gesture used.
 
 ### 2.3 The device-test project on Windows (built)
 
@@ -1098,7 +1143,8 @@ control shows it, a device fixture with its positive control. The rows after W46
   - *Pan* (`TracksPanPointer`): MAUI's Windows pan reports only a translation; a pointer recognizer beside it gives the
     position and the velocity (`PointerVelocity`, 100 ms, DIP/ms). WinUI raises the manipulation that starts a pan
     before its pointer move, so until a move arrives the velocity is the translation over the time since the press
-    (the first `Changed` read 0 on the device). A sample repeated at one timestamp (one move raised to two listeners)
+    (the first `Changed` read 0 on the device). *Superseded by W48b (below): the update waits for that move and takes
+    its timestamped velocity; the estimate is only the backstop.* A sample repeated at one timestamp (one move raised to two listeners)
     is one sample, a sample that didn't move is none, both pointer paths read WinUI's one point, and the two newest
     samples always count, so a move after a pause counts over the pause. A mouse
     that leaves the view during a pan raises no more pointer events on it (no capture) while the manipulation goes on,
@@ -1194,6 +1240,49 @@ The review's product findings changed these rules' as-built behaviour; each has 
   rest; the follow also sees the release outside the view. A move without movement reports nothing through the follow
   and leaves the last move's velocity on `TrackPointer` (verification T5: one arriving more than 100 ms into a stall
   read 0 once M5 made a rest count).
+- **W48b: the first update's velocity through a UI-thread stall** (flake-hunter, the flake ledger's round 3
+  `Interaction_Pan_Values`; branch `maui/windows-carousel-leak`, PR #45. The ledger's round 3 is on
+  `maui/flake-fixes-3` and lands with PR #43; the integration that takes both marks its carousel-leak and first-update
+  clock entries fixed by #45: integration-4 does, in the ledger's "Fixed by PR #45"). The first update's velocity was the translation over
+  the *handling* clock since the press, so a collection between the press and the update read a tenth of the finger's
+  speed. `Interaction_PanVelocity_UIStall_Windows` (a background thread's `SendInput` at 0.3 DIP/ms, the UI thread
+  blocked 450 ms right after the press, move 1 sent during it) read 0.028–0.031 (runs `53238133468`, `53238143940`).
+  As built: an update made before the pan's pointer moved **waits for the move that caused it** and takes the tracker's
+  velocity, timed by `PointerPoint.Timestamp`. Two orderings, both measured: (a) unstalled, WinUI raises the
+  manipulation first (W48), and the move (`OnPanPointer` or the follower) completes the waiting update; (b) **after a
+  stall, XAML raises the move first**, before the manipulation's `Started`, so before the pan's session: the pointer's
+  latest move since its press (`State.MoveSincePress`, boxed for the row budget), once it reaches the update's
+  translation, is that move and times it at once (a shorter move, the press's jitter, or an earlier press's move
+  doesn't). The wait is timed (`PanMoveWait`, 100 ms), not posted: a posted flush ran before XAML's coalesced move and
+  timed it by the handling clock again (runs `53239317652`, `53239327084`: 0.031). Only an update no move completes
+  (the wait's end, the next update, the end or a new press flushing it) or a move the timestamps can't time completes
+  (W48c) is timed by the handling clock, **from its own press** (kept on the waiting update) **to its own handling**, not
+  to its delivery. A new press flushes a waiting update before anything of the new press is recorded, so it keeps its
+  own press's position and velocity (PR #45's review, L1). These estimates are counted (`t_estimatedPans`):
+  `Interaction_Pan_Values` asserts none for its 60 and 75 ms steps and at most one for its 16 ms steps on Windows (M3).
+  Device: 0.43–0.60 for the input's timestamped 0.41–0.60, the steady stretch 0.3 (runs `53249697045`,
+  `53249706121`); device mutants "no pre-session move" (0.038, run `53249715583`) and "the handling clock" (0.031, run
+  `53249725493`) fail. Headless: 17 mutants, 16 killed; the survivor (the estimate read from the state's press time, the
+  new press's early flush kept) is equivalent, the waiting update's own press time being defense in depth.
+  **Why not WinUI's `ManipulationDelta` (spec M10, §5.6.1) for the first update:** its `Velocities.Linear` would come
+  from the manipulation itself, but the manipulation handlers belong to MAUI's gesture manager on MAUI's container,
+  whose identity changes with a `WrapperView`: Reactor would subscribe to a native it doesn't own, and the stall's
+  order (W48b: the move before the manipulation) would still need the pointer path for the position. M10's reasons
+  stand; the pointer path now times the first update by the input's own timestamps.
+- **W48c: the press's timestamp runs a fixed 17–30 ms late of the moves'.** Under `SendInput`, the press's
+  `PointerPoint.Timestamp` is offset 17–30 ms later relative to the moves' than the input was sent (press to move 1:
+  30–43 ms for 60 ms; the moves' own steps exact to 0.1 ms; the stall fixture notes every event's timestamp and
+  handling time). It is an offset, not a ratio: a first step of `s` ms with the offset `o` is timed over `s − o`, so the
+  first update (timed from the press, stalled or not: the unstalled order W48 has the same first step) reads
+  `s / (s − o)` of the finger's speed, up to about 2× for a 60 ms step (0.43–0.60 for 0.3 in the runs) and about 1.67×
+  for 75 ms. A first step no longer than the offset has no positive span: the tracker reads 0, and such a move doesn't
+  time the update (`Timed`): the waiting update takes the handling clock's estimate instead, and the next update waits
+  for a move that can time it (headless `WindowsPan_AFirstMoveTheTimestampsCantTime_…` and the follower's). No handler
+  can correct the platform's stamp, so the stall fixture's oracle for the first update is the input's timestamped speed
+  within 10%, not the injected speed within 25% (the steady stretch keeps that; decided by the lead). Its positive
+  control (that timestamped speed between 0.5× and 3× the finger's) only checks that the two events it reads are the
+  press and move 1; its upper bound leaves headroom over the 2× the largest measured offset gives, and isn't this
+  bullet's claim. Whether a hardware mouse's press shows the skew is phase 9's (§7 below).
 - **WK1 (M7).** KA4 on Windows: a layout, a content host or a scroll view (a `ScrollViewer` is a WinUI `Control`) is
   never an endpoint; a search bar's endpoint is its `AutoSuggestBox`'s text box, re-resolved at the native's `Loaded`
   (the template's part appears then). The container rule is shared by the three ports (`FocusEndpoints.IsContainer`).
@@ -1588,7 +1677,7 @@ barrier's frame rule), plus `MauiWriteOwners` (WCP2's frames, brackets and owner
 
 | Device (`windows-latest`, both registries where listed) | Oracle | Mutants |
 |---|---|---|
-| The 21 `deferred-4g-3` rows (3 gates; 9 `CarouselView_*` × 2) | spec 904 §5.8's oracles, unchanged, on Windows. Drivers: `CarouselPlatform.Drag` is `InputInjector` touch (a real direct manipulation, W54), its hold re-injecting the contact while the hold's work runs and failing if the manipulation closed before or during it; `Fling` is a touch flick; `Accessibility` is UIA's `ScrollItem.ScrollIntoView` on the peeking neighbour (W55.4); `CarouselView_Swipe`'s positive witness extends to Windows (MAUI raised `PositionChanged` while moving, W60.10). **One oracle per platform** (Q-WCP5): `CarouselView_Geometry`'s item width on Windows is `width − peeks − spacing` (W58.1: MAUI's Windows pitch includes the spacing), its other two oracles unchanged | per rule below |
+| The 21 `deferred-4g-3` rows (3 gates; 9 `CarouselView_*` × 2) | spec 904 §5.8's oracles, unchanged, on Windows. Drivers: `CarouselPlatform.Drag` is `InputInjector` touch (a real direct manipulation, W54), injected from the touch injector's process since PR #43 (§2.2; in process without it), its hold re-injecting the contact while the hold's work runs and failing if the manipulation closed before or during it; `Fling` is a touch flick; `Accessibility` is UIA's `ScrollItem.ScrollIntoView` on the peeking neighbour (W55.4); `CarouselView_Swipe`'s positive witness extends to Windows (MAUI raised `PositionChanged` while moving, W60.10). **One oracle per platform** (Q-WCP5): `CarouselView_Geometry`'s item width on Windows is `width − peeks − spacing` (W58.1: MAUI's Windows pitch includes the spacing), its other two oracles unchanged | per rule below |
 | `CarouselView_Load_Windows` (new, both; replaces the load coverage `CarouselView_Fallback_NoPort` had) | W66's 14 cases through Reactor (Loop at 0, 1, 3 and the last; not looping at 0, 3 and the last; each without and with peek 40; spacing 8 on the peek cases): **from the first rendered frame, no visible frame shows another item or none**, aligned at the first rest, nothing reported. **While hidden** (sampled every frame): the scroll viewer's `Opacity` 0, `IsHitTestVisible` false, `IsEnabled` false; a hit test at the carousel's centre lands outside it; Tab from a button before the carousel lands on the button after it (the hidden period held open by a test seam that delays the reveal); a **recursive** walk of the list's peer finds **no control and no content element** (an item template of a label, a button and an entry; a far jump while hidden realizes new containers, and they and their content are out too: W71); **after the reveal**: Tab lands on an item, the item peers are control elements, the hit lands on a cell, every node the placement acquired has exactly its recorded prior local value back (the scroll viewer's `AccessibilityView` `Raw`, the containers' and their descendants' values as before), nodes it didn't acquire untouched, and the visible items' label, button and entry are control elements again (counts differ with the virtualization cache, W71.4, so the oracle is per node). Positive controls: MAUI's own looping placement at 3 is wrong (a plain carousel in the same run, W64) and the guard skipped MAUI's load answer (a seam count > 0) | WCP6 off (Loop 3 shows item 1; not looping shows item 0); placement steered by content (a stale frame visible or an overshoot); **containers only instead of the subtree** (the items' buttons and entries stay in the control view, W71.1); no isolation, or each of its parts off (a stale frame visible; the hit lands inside; Tab enters an item; the item peers stay control elements); restore by `ClearValue` (the scroll viewer's view becomes `Content`) |
 | `CarouselView_Placement_Watchdog_Windows` (new, both) | forced through seams: (1) the content never binds (the bound check always false), (2) the jumps exhausted (each jump's target off by a page), (3) layout stops (the port's `LayoutUpdated` handler detached after the first): in each, **at the bound** (30 frames, or 500 ms) the isolation is released to its recorded priors, the port is ready, one diagnostic names the case, and the controller's first rest lands the declared item, nothing reported; (4) **retired before the reveal** (the carousel unmounted, and separately its handler replaced, while hidden): every isolation value restored on the old native, the watchdog stopped (no diagnostic afterwards, no write to the old native after the retirement) | the watchdog driven by `LayoutUpdated` (case 3 never reveals); no release at expiry; readiness kept false at expiry (the controller never recovers); no release at retirement |
 | `CarouselView_ItemsChange_FirstFrame_Windows` (new, both; B2's device half) | the seven cases through Reactor (the controller, not a hand `ChangeView`): the first rendered frame after each change is the declared item (W69's oracle), nothing reported; and once more with a ref `ScrollTo` issued between the change and the completion: reported once, not projected over | WCP7e's mutants; WCP7c's |
@@ -1749,6 +1838,7 @@ set, which the carousel fixtures print).
 | AB36 | WCP6.2–6.3 | **A placement jump the panel's estimated end stopped short is refunded** (verification round 3's gates): it doesn't count as one of the three corrective jumps, at most 6 times (`CarouselPlacement.Refund`; the watchdog still bounds the placement), and the panel is measured again (its items panel's measure and the scroll info invalidated) so its estimate can grow toward the target. | A list loaded again re-estimates for several passes: every reload's placement jumped past the estimated end (50 of 50), 48 of 50 used 2 of the 3 corrective jumps, 2 used all 3 and 1 failed (`CarouselView_Reload_Stress_Windows`, `49074192266`; the gates' `49065940297`, `49072566927`). With refunds 50 of 50 pass, 6 of them needing 5 jumps (4 refunded) (`49074474925`). Headless `AB36_*` (without refunds the placement waits after 3: positive control); mutants: no refund, unbounded refunds. |
 | AB37 | AB26, AB35, V2 (shared: `CarouselPositionController.HeldCommandRuns`) | **A held app command states its provenance when it runs** (verification round 4, Z1): the port's deferred command (made while the list was out of the tree, being placed again, or behind a barrier) tells the controller it is input as it is issued, since `PlacedAgain` cleared the input and a jump raises no moving frame to show it again. | Headless `Z1_AHeldCommandRunAfterAPlacementAgain_IsReported_EvenAsAJump` (not stated: projected over, nothing reported, the positive control); mutants: the call does nothing, states no input. Device: `Reload`'s held command also as a jump (placed again first: positive control), device mutant z1 (the port's call removed). |
 | AB30 | Gate 3 (test) | **`RestDetection` allows nothing laid out at a far animation's first frames** (at most 2, on Windows only; 0 elsewhere; the count is in the fixture's note), never once the port has shown the way. A null sample is "nothing laid out", which the controller keeps looking past (`IdleFrameLimit`); WinUI re-realizes the panel at a far animated `ChangeView`'s first frame. | `48926147557`: one leading null frame (the fixture's `!` dereference crashed on it before the review round). |
+| AB38 | WCP2 (the port's lifetime) | **The view holds no reference to its port** (flake-hunter's diagnostic census: 62 of 66 disposed ports and their native lists alive; PR #45): the handler's `ScrolledOpen` reads whether MAUI's answer is neutralized through the controller (`Controller.Port` is a `WinUICarouselPort { Neutralizing: true }`), which lets go of the port with the handler. As first built, the port set a `Func<bool>` on the view's owners (`MauiWriteOwners.Neutralizing`) that captured it, and `Dispose` never reset it: that back-reference kept every unmounted carousel alive, port, view and native list, with no managed root (held from the native side, through the XAML tree, which the collector can't see into). The first fix reset it at `Dispose`; PR #45's review (L7) removed it. | `CarouselView_Unmounted_IsCollected_Windows` (6 mounts and unmounts, a forced full collection, plain MAUI's carousel as the control): 6/6 alive before (run `53236253207`), 0/6 after (runs `53239977921`, `53239987466`); device mutant "no reset" 6/6 (run `53240514074`). After L7 (no back-reference at all): 0/6 (run `53278417696`, and the gate's three runs), and the mutant "the port keeps a view back-reference" 6/6 (run `53278409097`). A seam bisection (runs `53236352699`, `53238547559`) collected only with the delegate never set or no port at all. The flake-fixes-3 suite's leak census: 58 of 445 fixture contexts alive at the end, 45 of them carousel fixtures, 490,625 GC handles and a 52 MB heap (run `53240024070`), against 13, none a carousel, 191,080 and 22 MB with the fix (run `53240032918`). |
 | AB13 | W67 | Its teardown crash (`0xC000027B`) was the fixture's own `LayoutUpdated` handler outliving the case and throwing; guarded, it reran with no crash (run `48778870113`). Not the carousel's. | — |
 
 
@@ -2016,6 +2106,10 @@ Every finding is fixed or deferred with a reason. A product fix has a test that 
   (CHANGELOG, README).
 - **L10: remove before merging into main.** `maui-windows.yml`'s `push` trigger on `maui/phase-04g*` exists only
   because a dispatch needs the workflow on the default branch; it goes when the workflow lands on `main`.
+- **W48c, phase 9:** whether a hardware mouse's (and a touch's or pen's) press carries the ~1-frame timestamp skew
+  `SendInput`'s shows (W48c), measured on real hardware against the moves' timestamps. If it does, the first pan update
+  can read up to about 2× the finger's speed on real input too, and phase 9 decides whether to time the first step some
+  other way (for example from the pointer's last rest before the press).
 - **L21:** `REACTOR_DIALOG_001` (an imperative `ContentDialog.ShowAsync`) is suppressed in the device tests only,
   where the foreign dialog is the oracle (WD1–WD3); phase 9's MAUI analyzer audit decides what it means for MAUI code.
 

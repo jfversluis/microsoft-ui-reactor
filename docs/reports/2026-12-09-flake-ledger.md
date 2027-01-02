@@ -18,6 +18,7 @@ This ledger covers every device-test fixture that failed in one CI attempt and p
 - **Open:** `ScrollView_ScrollToAnElement_Superseded` (iOS, 2 of 59), `MenuBar_RetainedTokens_Windows [direct]`'s residual failure (1 of 67), `Echo_CoercedWrites_ShowTheCoercedValue_AndReportNothing [controls]` (Windows, 1 in about 80 runs; it needs the full suite, and a failure now prints its trace). See "Not resolved".
 - **Fixed after the review round:** `Dialogs_Prompt_ReportsTheTextTyped` (iOS, 2 timeouts), root-caused to the process's first software keyboard and fixed in the test app (section 5).
 - **Round 2 (2026-12-13, `maui/flake-fixes-2`):** `Interaction_Pinch_Values [direct]` on Windows (37 of 101 runs on #35) root-caused to injected contacts lifted by a UI-thread or collection stall mid-pinch, fixed in the test driver; an Android product bug (a direct entry's keyboard change could erase the user's text) fixed with a deterministic check; the iOS host gesture driver's replay of a previous run fixed with a positive control; four Windows timings. The iOS stack overflow in `Class.Lookup` is open (not replay-only). See "Round 2".
+- **Round 3 (2027-01-01, `maui/flake-fixes-3`):** the Windows default suite's "one different fixture per run" is blocking gen2 collections of 300–900 ms. Touch gestures now come from a separate injector process, so a collection can't lift a contact (control and mutant; no driver premise failure in 24 full runs, 7 in the 27 before; 17 of 24 green, against 14 of 27). The remaining failures are collections in an oracle window, and their length grows with a native-held leak of every Reactor carousel on Windows, identified but not fixed. On Mac Catalyst, the nested-list hang had two causes, both a commit laying out a removed native whose managed objects were collected. Both are fixed in Reactor, each with a mutant: 0 of 90 against 7 of 30 and 30 of 30 for the items view, and 0 of 30 against 15 of 15 for the host. The test host now crashes instead of hanging on such an exception. See "Round 3".
 - **Recorded, not fixed here:** `WrapperCommand_CommandRemovedClearsMetadata` (a known upstream WinUI selftest flake, 3 occurrences), `Characterize_StreamImage_LoadCount` (iOS, 2 in about 205 jobs; a slow off-thread decode, recommended for on-demand), and the macOS build job's long silent link and trim steps (7 jobs hit the limit; the limit is now 150 minutes and the step prints a heartbeat and keeps its binary log). See "Failures that aren't fixture flakes" and "PR #33's CI at f6dd2c5b7".
 
 ## Sources and method
@@ -581,7 +582,7 @@ Full suites at `6f0b537d0`:
 - **`CarouselView_` and W54/W60 on Windows with all of it:** 52 of 52 (run 49194048348), plus earlier 52 of 52 three times and 51 of 52 once.
   - The one failure was `CarouselView_ShrinkBelow_Stress_Windows [direct]`, "every run shows the declared item on every visible frame", an on-demand stress fixture with no drag. It failed in 2 of 11 such runs here (also 49174743052): **queued.**
 
-### A Mac Catalyst hang in `CollectionView_Nested_InnerListsLeaveTheOuterRows [direct]` (PR #39, after #33's mitigation): open
+### A Mac Catalyst hang in `CollectionView_Nested_InnerListsLeaveTheOuterRows [direct]` (PR #39, after #33's mitigation): fixed in round 3
 
 **The occurrence.** PR #39's Apple CI run 49181439450, attempt 1, job 151295030357 (`maui/fix-entry-autocap` at `d4b5b8a6`, a line with #33's TemplatedCell2 mitigation). The fixture hung 6.5 s in, about 1.2 s after its "inner lists removed" note, during the re-render with inner lists and the scroll that recycles the outer cells. The supervisor ended the app, and the suite finished 369 passed, 93 skipped, 1 failed, 1 hang. Attempt 2 passed.
 
@@ -610,6 +611,240 @@ Full suites at `6f0b537d0`:
 - **`Flow_Walk`** (Windows, 5 recent): three rows read with no ink right after a scroll or a flip, one read with no row. The read waits up to 2 s for an on-screen row with ink in every row, as `FlowStateRead` does for the labels; a side is never waited for. One "left ×9, right ×1" after a clear stays open.
 - Focused on Windows CI (`maui/diag-flakes-2v`): `Entry_InputBeforeRender|Flow_Walk` ×20 and `Animate_Channels|Transition_EnterExit` ×20, 160 of 160; a full default suite at `maui/flake-fixes-2`'s code, green.
 
+## Round 3 (2027-01-01): the Windows default suite's collections, and the Mac nested-list hang
+
+Branch `maui/flake-fixes-3`, from integration-2 (`d3893c7af`). Diagnostic branches, not for merge: `maui/diag-flakes-3-off` (GC discipline mutant), `maui/diag-flakes-3-servergc`, `maui/diag-flakes-3-inproc` (injector mutant), `maui/diag-flakes-3-mac` (`maui.yml` dispatch inputs `filter`, `repeat`, `gcms`, `trap` and `viewhold`) and `maui/diag-flakes-3-mac-nohold`.
+
+### The Windows default suite: one different fixture per run
+
+**Count.** 147 Windows default-suite jobs since 12-11, 52 of them completed suites. Of the last 40 suites, 15 failed, nearly every one on a different fixture. integration-2 after #37's merge was 8 of 9 green. The #39 and #40 lines, based on integration-1 without #37's fixes, failed 4 of 7. No suite-wide slowness: each run's median fixture duration matched the others' (ratio 1.00).
+
+**Instrument.** A fixture that fails, or in which the main thread waited or a background thread woke late by 200 ms or more, now prints a stall witness: the main thread's longest wait, a background thread's lateness, and the runtime's GC events (generation, reason, pause) through an `EventListener`. Every 25 fixtures, a leak census lists the fixture contexts still alive 20 or more fixtures later, with the GC handle count.
+
+**The shared cause: blocking gen2 collections of 300–900 ms.**
+- Nearly every collection in a run is a blocking gen2: `Induced` (fixtures' own `GC.Collect`, and the touch drivers' `TryStartNoGCRegion`, whose entry is a full collection) and `InducedNotForced`. The latter comes from CsWinRT: under JIT (`RuntimeFeature.IsDynamicCodeCompiled`), each `IObjectReference` adds `GC.AddMemoryPressure(1000)`.
+- A run pauses 40–55 s in total. A full collection's pause grows along the suite, from a median of about 280 ms early to about 500 ms in the middle and about 850 ms at the end, while the heap stays flat at about 55 MB. The GC handle count grows from about 22k to 500–580k. About 56 fixture contexts stay alive at the end, the same list every run: `Shell_FlyoutOpenedByTheUser_IsReported`, `SystemBack_RealKeyInAShell_…`, `ModalPresentationStyle_PageSheet_OnIOS`, `Shapes_UpdateInPlace [direct]`, `Gradients_Render [direct]`, the `Shell_FlyoutBehaviors_*` fixtures, and, above all, the carousel fixtures (`CarouselView_* [direct]` 244–249 and the `CarouselView_*_Windows` block).
+- 27 runs at integration-2's code with the witness had 13 failures:
+  - 7 were a touch driver's own premise check, with frames 395–1020 ms apart because a collection paused the driver's thread mid-gesture (`CarouselView_Swipe` ×5, `CarouselView_Fling`, `Interaction_Pinch_Dynamic`);
+  - 2 were app-level stalls: a collection paused the UI thread during the fixture's oracle window (`CarouselView_MauiQuiet_Windows [controls]`, `OwnCallCommands [controls]`);
+  - 3 were `CarouselView_Reload_Windows`'s "timed out after 5000 ms waiting for the re-placement's expiry", with no stall and no collection (below);
+  - 1 was a Swipe failure in the GC-discipline experiment.
+
+**Two experiments that failed, recorded as negative results.**
+- *GC discipline* (`LowLatency` during fixtures, a forced collection at each teardown, drivers' regions without a full collection; `REACTOR_GC_DISCIPLINE=0` as the mutant): the total pause rose to 260–345 s per run (about 2,300 collections, about 990 of them forced at about 340 ms each), the job took 5 minutes longer, and it was still only 6 of 8 green. Backed out (`42a259ef9`).
+- *Server GC* (`DOTNET_gcServer=1`): 1 of 3 green, and pauses still 800–1200 ms.
+
+**Fix: an out-of-process touch injector (test driver).** A collection suspends every managed thread in the process, so no thread in the app can pace touch frames through it; a no-GC region doesn't help either, because an induced collection from another thread still runs (the in-process mutant took its region and still had a 479 ms gap). The frames now come from a separate console process, `tests/Reactor.Maui.DeviceTests.Injector`, which `run.ps1` builds:
+- the app's `TouchInjector` client sends a gesture's frames over stdin and reads `moved` and `released` replies carrying QPC times (comparable across processes);
+- a shared memory-mapped file (`Local\ReactorTouchInjector-<pid>`) holds the current gesture id, its press time and its release time, so `WinTouch.IsDown` and `FramesInjected` read the injector's state at any moment; since PR #43's review (M6), so does `CarouselPlatform.LastLiftAt` for the current gesture. The carousel's `FingerAt` reads the frames' times from the `moved` reply.
+- `WinTouch.Drag` and `CarouselPlatform.Drag` use it; `REACTOR_TOUCH_INJECTOR=inprocess` restores the in-process driver (the mutant).
+
+*Positive control,* `Pinch_CollectionsMidGesture_Windows`: a ballast of about 22–24 M small objects makes one full collection of 400 ms or more mid-pinch. With the injector: frames at most 33 ms apart and one pinch, 2 of 2 (run 53208115737). The in-process mutant: driver premise failures with gaps of 479 ms and 455 ms, 2 of 2 red (53208122431). A filtered run through every touch fixture (Swipe, Fling, Pinch, W54, W60, MauiQuiet, UIThreadBlocked) passed through the injector (53206011087).
+
+*A race in the first version, found by the suite.* `Pinch_UIThreadBlocked_Windows` failed once (53208150277) with "the UI thread was unavailable 602 ms, from -0 ms into the gesture": its observer fired at the gesture's start. The injector wrote the new gesture id while the shared state still held the previous gesture's press time, so for a moment `FramesInjected` read a full count. The injector now clears the times before it writes the id, and the app counts no frames before a gesture's state is published (`0cb9fe626`). The fixture's own positive control (`requested > first`) caught it, as it should.
+
+**Full default suites with the injector.** 17 of 24 green, against 14 of 27 with the in-process driver in the same period (the witness runs at integration-2's code).
+
+| Head | Runs | Green | Failures |
+|---|---|---|---|
+| `b7ed713ed` (injector) | 53208129214 … 53208163591 | 4 of 6 | `Pinch_UIThreadBlocked_Windows` (the race below); `Gate_CarouselView_RestDetection` (376 ms gen2 mid-scroll) |
+| `94ae23675` (the injector's write order) | 53213868806 … 53213920684 | 7 of 8 | `Interaction_Pan_Values [direct]` (below) |
+| `0cb9fe626` (the app's frame count) | 53220756629 … 53220812829 | 6 of 10 | `Interaction_Pan_Values [direct]`; `CarouselView_OwnCallCommands_Windows [direct]` (585 ms gen2); `CarouselView_MauiQuiet_Windows [direct]` (693 ms gen2); `CollectionView_Threshold [direct]` (no stall) |
+
+No touch driver premise failure in 24 runs (7 in the 27 before).
+
+**What remains: app-level collections during an oracle window.** Of the 7 failures in the 24 runs, 5 follow a gen2 collection of 330–700 ms inside the fixture's oracle window (`Gate_CarouselView_RestDetection`, `CarouselView_OwnCallCommands_Windows [direct]`, `CarouselView_MauiQuiet_Windows [direct]`, and `Interaction_Pan_Values [direct]` twice, below). One was the injector's own race (fixed), and one, `CollectionView_Threshold [direct]` ("reaching the end reports the threshold"), had no stall: 1 in 63 logs, recorded.
+
+**The next shared lever: the suite's pause growth comes from a leak in Reactor's Windows carousel.** Over the fixtures of 11 of those runs (the logs fetched), each fixture's longest gen2 pause tracks the GC handle count at the last census:
+
+| GC handles at the fixture | Fixtures | Median pause | 90th percentile |
+|---|---|---|---|
+| under 100k | 27 | 240 ms | 445 ms |
+| 100–200k | 148 | 348 ms | 500 ms |
+| 200–300k | 169 | 417 ms | 594 ms |
+| 300–400k | 94 | 551 ms | 884 ms |
+| 400–500k | 48 | 804 ms | 1092 ms |
+| 500–700k | 104 | 642 ms | 973 ms |
+
+The longest collection's reason, over those fixtures: 416 `InducedNotForced`, 152 `Induced`, 22 `InducedCompacting`. The handle count jumps with each carousel block: at the run's end, every Reactor carousel fixture's context is still alive on Windows (`Gate_CarouselView_*`, `CarouselView_* [controls]/[direct]` 231–249, the `CarouselView_*_Windows` block 393–416), and none on iOS. On Windows, `CarouselView_WithoutUseReactor_Windows` (MAUI's carousel on the same path, without Reactor's handler and port) doesn't leak. A focused diagnostic run (`maui/diag-flakes-3-leak`, 53228959214, 12 fixtures): 66 ports created and 66 disposed, every carousel handler disconnected and every list unloaded, yet 62 ports, 64 views and 62 native lists still alive after three forced collections. A heap dump's `gcroot` finds **no managed root** for any of them (53227747326), so they are held from the native side: something in the XAML tree keeps the lists alive, and the XAML reference tracker keeps their managed handlers and everything those reach, the fixture's context included. The late carousel block (fixtures 393–416), where most of the "different fixture each run" failures land, runs at 400–580k handles and 600–850 ms pauses. **Not fixed in this round; fixed by PR #45** (spec 908 AB38; below, "Fixed by PR #45"): the native root was a delegate the port left on the view. Expected effect: handles stay near 130k through the carousel blocks and late pauses drop to about 350 ms, below most fixtures' stall sensitivity. Also open: CsWinRT's `AddMemoryPressure(1000)` per `IObjectReference` under JIT, which drives the `InducedNotForced` collections (not added under NativeAOT).
+
+### `Interaction_Pan_Values [direct]` (Windows): a collection between the press and the first update, fixed by PR #45 (below)
+
+**Count.** Two failures in the 24 full runs with the injector (53213906072, 53220782308), both in the deliberate-stall leg, both "… at move 1 → no stall", and both with a 329–413 ms gen2 `InducedNotForced` in the fixture. This is a different signature from round 2's (4.227 over the band, after a 571 ms late move 1).
+
+**The failure, from the pointer trace and the velocities.** Take the second run. The press is at 1301.6. Move 1 comes at 1380.7 (79 ms later). Move 2 comes at 1996.2: a **615 ms** gap, not the deliberate one, which is at step 6. The mouse driver (`WinInput.Drag`, `SendInput` paced in the app) was paused by the collection. The first two Changed velocities are 0.022 and 0.031.
+- 0.031 is the unintended stall's own speed, 19 DIPs over 615 ms. The matcher accepts it.
+- 0.022 is the first update, from move 1. Its tracker samples would give 19 over 79 ms, 0.24. Instead it is 19 DIPs over about 860 ms.
+
+WinUI raises the manipulation that starts a pan before the pointer move that caused it, so Reactor times the first updates as the translation over `port.Now - PressTime` (`Interaction.cs`, the W48 fallback). That is the time the update is *handled*, and the same collection had paused the UI thread. So the first update's velocity is neither the finger's speed (0.24) nor the stall's (0.031), and the matcher (within 25% of a stall's speed) rejects it. The first run is the same: 0.027 against a 493 ms stall at 0.038.
+
+**Two parts, neither fixed here.**
+- *The driver's unintended stall* is the touch drivers' round-3 class: a collection pauses a driver that paces input from inside the app. Routing `WinInput.Drag` through the injector process would remove it (the fixture's deliberate stall stays).
+- *The product's clock*: even with steady input, a collection between a manipulation's start and its handling makes the fallback velocity too low. A real app's pan would report that too. **Proposed fix** (4g-2's code, `Interaction.cs`): don't time the first updates by the handling clock. Either defer their velocity until the pointer move that caused them has been tracked (it is dispatched right after, and the pending-pan flush already exists), or time them in the pointer's timestamp domain. Positive control: block the UI thread for 400 ms at the manipulation's start with steady input; the first update must be within the band. Round 2's blocked-UI check doesn't contradict this: it blocked before move 1 was *sent*, so the manipulation started after the block.
+
+### `CarouselView_Reload_Windows` (Windows): the re-placement's expiry, open
+
+3 of 27 runs before the injector, "timed out after 5000 ms waiting for the re-placement's expiry", with no stall and no collection. It is the fixture's second case: the list is loaded again with its placement forced off (`CarouselPlacementSeams.JumpOffByPages = 1`, each jump lands a page off), and the watchdog (30 frames, or 500 ms of flowing frames) must end the placement. In those 3 runs it never did, within 5 s. The first case's trace in the same runs shows a re-placement that converged normally. So either the forced placement converged after all (a jump past the estimated end is clamped and "refunded", which may land on the declared item), or the watchdog wasn't started. The timeout now prints the shown item and the port's last 30 trace entries, so the next failure tells which. It didn't fail in the 24 full runs since.
+
+### The Mac Catalyst nested-list hang: two native callbacks into collected managed objects, fixed
+
+This closes the open item from round 2 ("A Mac Catalyst hang in `CollectionView_Nested_InnerListsLeaveTheOuterRows [direct]`").
+
+**Count.** Besides PR #39's hang (49181439450), the fixture hung in integration-3's Apple CI (53172526765, attempt 1): "no result 159 s after the fixture started", the main thread in `+[NSApplication _crashOnException:]`, the last managed exception to reach Objective-C an NRE in `StructuredItemsViewController2.InvalidateLayoutIfItemsMeasureChanged`. It passed in the other 6 Mac jobs checked since.
+
+**1. Crash instead of hang (test host only).** The device-test app handles `Runtime.MarshalManagedException`: it logs the exception (and, for a marshal failure, the dead object: its class, retain count, superview chain and subviews), then, on Mac Catalyst, sets `MarshalManagedExceptionMode.Abort` (`REACTOR_MARSHALED_EXCEPTION_TRAP=1` keeps AppKit's trap). `run.sh` now reports an app that ended without a result as a `crash` with that exception and continues at the next fixture; before, the app spun until the 150 s supervisor limit. Positive control, `Characterize_MarshaledException_InCommit`: a throw from `LayoutSubviews` during a commit is reported as a crash within seconds. The trap mutant (`=1`) also crashed rather than hung, on macOS 27 locally and on CI, even under a display link: the commit-observer trap isn't reproducible with a synthetic throw. So the handler's value is shown by the real cases: the nested fixture's NRE now ends the app in seconds (full Apple CI 53205530102) where integration-3's hung 159 s.
+
+**2. The `LayoutView` path: a host whose peer was collected (product).** With `REACTOR_MARSHAL_DIAG=1`, the failing object is named: a `DirectViewHost` (the Grid that is `ReactorCell.Content` for a `[direct]` row, "outer 7", connected 0.8 s earlier), detached, retain count 1, with no managed peer. Its child is the row's disconnected `DirectStackLayout`, whose peer is alive. Core Animation's commit laid out the detached pair after the host's peer had been collected, and MAUI's safe-area walk (`UIView.Superview`) couldn't marshal the host. **Fix** (`ReleasedPeers.Hold`, in `RemovedViews`' disconnect): a disconnected view's native and its superview are held through two main-queue hops, past the next commit. Nested `[direct]` ×15 with the diagnostics registry: with the hold, 0 of 30 `LayoutView` failures (53200161035, 53200170632); the mutant without it, 15 of 15 (53200180149).
+
+**3. The NRE path: an items view collected before its controller's layout (product).** MAUI 11's `ItemsViewController2.ItemsView` is a `WeakReference<TItemsView>`. `StructuredItemsViewController2.ViewWillLayoutSubviews` reads `ItemsView.Header` when its collection view needs cell layout. The native stack of the abort shows the caller: `CA::Transaction::commit` → `-[CALayer layoutSublayers]` → `viewWillLayoutSubviews`. A removed inner list's detached native was laid out at the commit after Reactor released it, and its `CollectionView`, no longer referenced by anything, had been collected. That explains why plain MAUI didn't reproduce it in three variants: a plain-MAUI page keeps the view referenced. It also explains why a 20 ms GC stress makes it deterministic (40 of 40 locally). **Fix:** `ReleasedPeers.Hold` now also holds the removed view and its visual-tree descendants past the commit, with their natives. The mutant was `REACTOR_RELEASED_VIEW_HOLD=0`, the natives held alone; since PR #43's review, `REACTOR_RELEASED_HOLD=natives` (below).
+
+| Nested (both registries) ×15 on Mac CI | NRE crashes |
+|---|---|
+| fix (53214694170, 53214700371) | 0 of 60 |
+| mutant (53214706974) | 7 of 30 |
+| fix, GC stress 20 ms (53214713165) | 0 of 30 |
+| mutant, GC stress 20 ms (53214719970) | 30 of 30 |
+
+Full Apple CI at the fix (`0cb9fe626`, run 53220844966): green. Mac Catalyst 368 passed, 97 skipped, 0 failed, and its interop leg 23 passed; iOS 358 passed, 107 skipped. No managed exception reached Objective-C in either job, and the nested fixture passed in both registries on both platforms.
+
+### PR #43's review round (2 high, 11 medium, 11 low)
+
+Seven dimensions plus a cross-family check (`files/pr43-review.md`); every item fixed on `maui/flake-fixes-3`.
+
+**The removed-view hold (H1, M1, L2, L3).**
+- Each turn's holds form a batch. Its first dispatch closes it, so a later hold starts its own, and its second
+  dispatch releases it. Before this, a removal in a later turn could join a batch that was about to expire.
+- A commit boundary was not proven on both platforms, so the code, the CHANGELOG and spec 905 deviation 19 state the
+  actual guarantee: at least two main-queue dispatches after each hold.
+- The host is read by handle (L2). The seam has three modes, `full`, `natives` and `none` (L3, `REACTOR_RELEASED_HOLD`).
+
+**The nested fixture made deterministic (M1).**
+- *Collecting in the render's turn wasn't enough.* The mutants failed only some runs: locally `natives` 5 of 10 and
+  `none` 2 of 10; on Mac CI `natives` 3 of 20, `none` 3 of 20, and the shared-batch mutant 0 of 20, with the hold
+  20 of 20 green. The removal's commit wasn't what failed: a loaded list is disconnected at its `Unloaded`, not in the
+  render.
+- *A precondition read through MAUI's visual tree* found no inner list. Its positive control read 0, because Reactor's
+  cells aren't in that tree.
+- *What the fixture does now:* it hooks the disconnect (`HandlerChanged`), waits one dispatch, collects, then lays out
+  the detached natives in the state a cell's growth leaves them in. It then removes the lists shown until then and lays
+  them out one dispatch later, past the first batch's release.
+- *A third path it found:* the removed list's controller is a generic type whose peer can't be constructed again.
+  With the handler collected, the layout callback couldn't be marshaled (`Cannot construct an instance of the type
+  ReorderableItemsViewController2`1`). The hold now keeps the handlers too.
+- *Results* (×3 in both registries, no GC stress):
+
+  | Seam | Mac Catalyst, locally | iPhone 6B8971B9 |
+  |---|---|---|
+  | `full` (the hold) | 6 of 6 pass | 6 of 6 pass |
+  | `natives` | 6 of 6 crash (NRE) | the first execution failed (NRE), then the app ended |
+  | `none` | 6 of 6 crash (NRE) | the first execution failed (NRE), then the app ended |
+  | shared batch (`maui/diag-flakes-3-mac-shared`) | 6 of 6 crash (4 NRE, 2 the generic controller) | – |
+
+  On Mac CI, ×10 in both registries: with the hold 20 of 20 passed (53256493318); `natives` crashed 20 of 20 (53256499009,
+  all the generic controller); `none` crashed 20 of 20 (53256504449: 19 the generic controller, 1 NRE); the shared
+  batch crashed 20 of 20 (53256510318: 17 NRE, 3 the generic controller).
+- The iPhone's simulator runtime lost its system frameworks partway through (dyld: `Accelerate` not found under the
+  cryptex mount), so it was rebooted under the lock and left booted.
+
+**The injector (H2, M2, M6, M7, M8, M10, L1, L11).**
+- *Lifetime (H2):* the injector releases and exits when its input ends or the app's process exits, caps a hold at
+  10 s, and sits in the app's kill-on-close job object.
+- *Window guard (M2):* each gesture names its window, and every frame checks that the window exists and that the
+  foreground window is the app's; otherwise the gesture is cancelled.
+- *Failures (M7):* the injector answers `error <id> <reason>`, its end fails every pending reply, and every wait is
+  bounded.
+- *Lift time (M6):* `LastLiftAt` reads the shared release QPC for the current gesture.
+- *Location (M8):* `REACTOR_TOUCH_INJECTOR` (set by `run.ps1`) or the known bin path, otherwise in-process input.
+- *CI (M10, L1):* the injector is in the Windows workflow's paths and in its Release build.
+
+**Verification round 1 (at `a6a9e989c`).**
+- *The injector's window guard:* on every frame, the window in front must belong to the app and share the target's
+  root owner (`GA_ROOTOWNER`). A missing target fails closed. No window in front counts as unknown until 3 checks in
+  a row.
+- *The guard's fixture:* `Touch_InjectorWindowGuard_Windows`. A second app window in front cancels a held gesture
+  ("another window of the app is in front"), and the main window in front lets it be released.
+- *`StallMonitor`:* one token per monitor, a slim event per probe (no kernel handle), nothing waited on from the UI
+  thread.
+- *Replies:* each injector process has its own pending replies.
+- *Windows:* the gate 53265492729 is green, with 425 passed and the guard fixture passing. The PR run 53265497494 had
+  two failures, both collections in an oracle window: `Animation_Ports [controls]` ("WithAnimationAsync completed after
+  25 ms", a 470 ms gen2; 1 in 99 logs) and `CarouselView_OwnCallCommands_Windows [controls]` (1034 ms). Every touch
+  fixture passed, with no driver premise failure.
+
+**Instruments.**
+- M9: `StallMonitor` no longer joins its UI probe from the UI thread.
+- M11, L4: the ballast control skips as inconclusive below 400 ms, and the collection must begin between the press
+  and the release.
+- M3: the marshal control's comment says it isn't discriminating.
+- L5: the plain-MAUI nested characterization says its lists stay referenced.
+- L6: the marshal diagnostics check `isKindOfClass:` before sending view selectors.
+
+**Docs (M4, M5, L7):**
+- spec 905 §4.12.3 deviation 19 and open item 1;
+- spec 908 §2.2: the injector's protocol, lifetime, location and fallback, the runner's variables, and the diagnostic
+  lines;
+- specs 900 and 901 §16.
+
+**Evidence.**
+- *Headless:* `Reactor.Maui.Tests` 2704 of 2704 and `Reactor.Maui.Engine.Tests` 92 of 92 (en-US; under this Mac's
+  Dutch locale, two `InteractionTests` format `1,5`, which is pre-existing and unrelated).
+- *Windows at `7317596a7`:* the PR run 53235241360, gates 53235307394, 53235313165 and 53235319262, and a further
+  dispatch, 53240024070: 5 of 5 green, no touch-driver premise failure, the injector used throughout,
+  `Pinch_CollectionsMidGesture_Windows` passed (not skipped), and `CarouselView_MauiQuiet_Windows` passed 8 of 8
+  executions. Too few runs to tell M6's effect on MauiQuiet's rate (1 failure in 48 executions in the 24 injector runs before).
+- *Apple:* at `7317596a7`, the PR run 53235241310 passed Mac Catalyst and the build. iOS failed one fixture, below.
+  At `a6a9e989c`, the PR run 53265497474 is green: Mac Catalyst 368 passed, 98 skipped, with the interop leg 23
+  passed; iOS 358 passed, 108 skipped. No managed exception reached Objective-C, and the nested fixture passed in both
+  registries on both platforms.
+- *A new single occurrence, not this PR's code:* iOS `Characterize_ShellFlyout_PageChange` timed out in the PR's CI at
+  `7317596a7` (53235241310). The main thread didn't answer for 30 s, 2.1 s into the Locked case's push, with no
+  collection. It had 0 failures in 67 earlier iOS executions and passed at the two heads before. It touches no removed
+  Reactor view (its pages are MAUI's to disconnect). Recorded; open if it recurs.
+- *Also open:* `CarouselView_Reload_Windows`. The Windows carousel leak and `Interaction_Pan_Values`' first-update
+  clock were open here; PR #45 fixed both (next section).
+
+### Fixed by PR #45 (integration-4): the Windows carousel leak and the pan's first-update clock
+
+PR #45 (`maui/windows-carousel-leak`, gated at `a09382810`) was built on integration-3 alongside this round, and its
+spec notes (908 W48b) leave these two entries to the integration that takes both. That is integration-4
+(`docs/reports/2027-01-02-integration-4.md`).
+
+**The Windows carousel leak: fixed (spec 908 AB38).**
+- *The native root.* The port set a `Func<bool>` on the carousel view's owners (`MauiWriteOwners.Neutralizing`) that
+  captured the port, and `Dispose` never reset it. The view, held from the native side through the XAML tree, kept its
+  port and through it the native list, the handler and the fixture's context, with no managed root (the heap dump's
+  `gcroot` above). A seam bisection (53236352699, 53238547559) collected only with the delegate never set or no port.
+- *The fix.* The view holds no reference to its port: the handler's `ScrolledOpen` asks the controller's current port
+  whether MAUI's answer is neutralized (PR #45's review L7; the first fix reset the delegate at `Dispose`).
+- *The fixture,* `CarouselView_Unmounted_IsCollected_Windows` (6 mounts and unmounts, a forced full collection, plain
+  MAUI's carousel as the positive control): 6 of 6 alive before (53236253207), 0 of 6 after (53239977921, 53239987466,
+  and after L7 53278417696). Mutants: "no reset" 6 of 6 alive (53240514074), "the port keeps a view back-reference" 6
+  of 6 (53278409097).
+- *The suite's census* (this round's leak census): 58 of 445 fixture contexts alive at the end, 45 of them carousel
+  fixtures, 490,625 GC handles and a 52 MB heap (53240024070), against 13, none a carousel, 191,080 handles and 22 MB
+  with the fix (53240032918). So the late carousel block no longer runs at 400–580k handles.
+- *Gate:* #45's Windows gate ×3, 430/41/0 each (53278427078, 53278437975, 53278448046), the carousel fixtures 48 of 48.
+
+**`Interaction_Pan_Values`' first-update clock: fixed (spec 908 W48b, W48c).**
+- *The product part* (the "proposed fix" above): an update made before the pan's pointer moved waits for the move that
+  caused it (at most 100 ms, `PanMoveWait`) and takes the tracker's velocity, timed by `PointerPoint.Timestamp`. After a
+  stall XAML raises that move before the manipulation's `Started`, so the pointer's latest move since its press, once
+  it reaches the update's translation, is that move. Only an update no move completes is timed by the handling clock,
+  from its own press to its own handling.
+- *Positive control,* `Interaction_PanVelocity_UIStall_Windows` (a background thread's `SendInput` at 0.3 DIP/ms, the
+  UI thread blocked 450 ms right after the press): 0.028–0.031 before (53238133468, 53238143940); 0.43–0.60 for the
+  input's timestamped 0.41–0.60, the steady stretch 0.3, after (53249697045, 53249706121). Device mutants "no
+  pre-session move" (0.038, 53249715583) and "the handling clock" (0.031, 53249725493) fail.
+- *Residual, accepted (W48c):* `SendInput` stamps the press 17–30 ms late of the moves, so the first update can read up
+  to about 2× the finger's speed for a 60 ms step. `Interaction_Pan_Values` counts the estimated deliveries: none for
+  its 60 and 75 ms steps, at most one for its 16 ms steps. A hardware mouse's, touch's and pen's press are phase 9's.
+- *The driver part* (the mouse driver paused mid-drag by a collection) is not #45's: `WinInput.Drag` still paces
+  `SendInput` in the app, with no gap check of its own. A failure whose pointer trace shows an unintended gap between
+  moves (615 ms in the run above) is still the driver's, not the product's; routing `WinInput.Drag` through the injector
+  process is the remaining step.
+
+integration-4's Windows measurement (10 default suites with both #43's injector and #45's fix) is in its report.
+
 ## Tooling
 
 `maui/diag-flakes` isn't for merge. It adds the following to `maui.yml`'s `workflow_dispatch`:
@@ -625,6 +860,16 @@ Full suites at `6f0b537d0`:
 `maui-windows.yml` on the same branch adds `repeat` and `diag` (`REACTOR_DIAG`). `diag=fresh:<n>` runs the selection in n fresh app processes (with the gate's mode when `gate=true`).
 
 `run.sh` passes the repeat and mutant variables through. Jobs from a filtered dispatch skip the macOS build job and the interop acceptance step.
+
+Since round 3, the runner itself (in-tree, on every platform) reads these variables:
+- `REACTOR_DEVICE_TEST_REPEAT`: the selected fixtures *n* times in one process.
+- `REACTOR_GC_STRESS_MS`: a full collection every *n* ms from a background thread.
+- `REACTOR_MARSHAL_DIAG=1`: Apple's registry of connected layout natives, for the marshal diagnostics.
+- `REACTOR_RELEASED_HOLD=natives|none`: the removed-view hold's mutants.
+- `REACTOR_MARSHALED_EXCEPTION_TRAP=1`: keeps AppKit's trap instead of the test host's abort.
+- `REACTOR_TOUCH_INJECTOR`: the injector's path, or `inprocess`, the mutant.
+
+`run.sh` passes them to Mac Catalyst (`open --env`) and to the iOS simulator (`SIMCTL_CHILD_`), and the Windows app inherits them from `run.ps1`. The round-3 diagnostic branches `maui/diag-flakes-3-mac` (`maui.yml` inputs `filter`, `repeat`, `gcms`, `trap`, `viewhold`) and `maui/diag-flakes-3-leak` (a heap dump and `gcroot` after a filtered Windows run) aren't for merge.
 
 ## Appendix A: every flaky failure (run, attempt, job, SHA)
 
