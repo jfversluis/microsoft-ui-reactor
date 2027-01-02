@@ -61,6 +61,25 @@ public class CalibrationTests
         Assert.NotNull(r.Failure);
     }
 
+    [Fact] // rev 3.6: the positive control at the calibrated tol — a control whose change is at or under tol drops to not
+           // caught (calibration then fails the profile); one over it is caught with its margin; a size mismatch is no
+           // evidence. Mutants: judging at tol 0; a size mismatch counted as caught.
+    public void PixelControlsAreRejudgedAtTheCalibratedTolerance()
+    {
+        var page = RgbaImage.Solid(40, 40, 200, 200, 200);
+        var red = page.Clone(); for (var x = 0; x < 20; x++) red.Set(x, 5, 255, 0, 0);          // 20 px, Δ200
+        var faint = page.Clone(); for (var x = 0; x < 20; x++) faint.Set(x, 5, 202, 200, 200);  // 20 px, Δ2
+        var t = new Thresholds(2, 0.01, 4, 0.05);
+        var caught = ControlMargins.Judge("fixture", "NC-theme-dark", [("theme/dark", ControlMargins.Margin(page, red, t))]);
+        Assert.True(caught.Caught);
+        Assert.Equal(125, caught.Margin, 3); // the largest branch: 1.25 % of pixels against 0.01 %
+        var lost = ControlMargins.Judge("fixture", "NC-faint", [("fields/initial", ControlMargins.Margin(page, faint, t))]);
+        Assert.False(lost.Caught);
+        Assert.True(ControlMargins.Judge("fixture", "NC-faint", [("fields/initial", ControlMargins.Margin(page, faint, t with { Tol = 0 }))]).Caught);
+        Assert.False(ControlMargins.Judge("fixture", "NC-size", [("x", ControlMargins.Margin(page, RgbaImage.Solid(40, 41, 0, 0, 0), t))]).Caught);
+        Assert.False(ControlMargins.Judge("fixture", "NC-none", []).Caught);
+    }
+
     [Fact] // mutant: the 4× separation unchecked
     public void LadderRungMustExceedAThresholdFourfold()
     {
@@ -72,20 +91,49 @@ public class CalibrationTests
 
 public class NoiseTableTests
 {
-    [Fact] // §4.1/4.3: identical captures calibrate to tol 0 and the floors; a 1-px, Δ8 flicker needs tol 8; a 10-capture
-           // checkpoint gives 45 pairs. Mutant: pairs only adjacent (9), or one tolerance for all.
+    static List<RgbaImage> Flicker(int delta, int pixels) => Enumerable.Range(0, 10).Select(i =>
+    {
+        var m = RgbaImage.Solid(32, 32, 50, 50, 50);
+        if (i % 2 == 1) for (var k = 0; k < pixels; k++) m.Set(k % 32, k / 32, (byte)(50 + delta), 50, 50);
+        return m;
+    }).ToList();
+
+    [Fact] // §4.1/4.3: identical captures calibrate to tol 0 and the floors; a 1-px, Δ2 flicker needs tol 2 and is recorded as
+           // absorbed; a 10-capture checkpoint gives 45 pairs. Mutant: pairs only adjacent (9), or one tolerance for all.
     public void AllPairsAtEveryTolerance()
     {
-        var steady = Enumerable.Range(0, 10).Select(_ => RgbaImage.Solid(16, 16, 50, 50, 50)).ToList();
-        var flicker = Enumerable.Range(0, 10).Select(i => { var m = RgbaImage.Solid(16, 16, 50, 50, 50); if (i % 2 == 1) m.Set(3, 3, 58, 50, 50); return m; }).ToList();
-        var t = NoiseTable.Build(new Dictionary<string, IReadOnlyList<RgbaImage>> { ["a"] = steady, ["b"] = flicker });
+        var steady = Enumerable.Range(0, 10).Select(_ => RgbaImage.Solid(32, 32, 50, 50, 50)).ToList();
+        var t = NoiseTable.Build(new Dictionary<string, IReadOnlyList<RgbaImage>> { ["a"] = steady, ["b"] = Flicker(2, 1) });
         Assert.Equal(45, t[0]["a"].Count);
         Assert.Equal(25, t[0]["b"].Count(p => p.Pct > 0)); // 5 odd × 5 even pairs differ
-        Assert.All(t[8]["b"], p => Assert.Equal(0, p.Pct));
+        Assert.All(t[2]["b"], p => Assert.Equal(0, p.Pct));
         var r = Calibration.Derive(t);
         Assert.Null(r.Failure);
-        Assert.Equal(8, r.Thresholds!.Tol);
+        Assert.Equal(2, r.Thresholds!.Tol);
         Assert.Equal(Calibration.FloorPct, r.Thresholds.MaxPct);
+        Assert.Equal([new Calibration.Absorbed("b", 1, 2)], r.Absorbed);
+    }
+
+    [Fact] // rev 3.6 (§4.2): a large blob under the tolerance the platform needs (iOS 27's tab bar, 262 px at Δ2) is stable,
+           // recorded as absorbed; the same blob at Δ8, above the cap of 3, is unstable and never absorbed. Mutants: stability
+           // judged at tol 0 (the Δ2 blob unstable); the cap raised (the Δ8 blob absorbed).
+    public void StabilityIsJudgedAtTheCappedTolerance()
+    {
+        var steady = Enumerable.Range(0, 10).Select(_ => RgbaImage.Solid(32, 32, 50, 50, 50)).ToList();
+        var soft = Calibration.Derive(NoiseTable.Build(new Dictionary<string, IReadOnlyList<RgbaImage>> { ["a"] = steady, ["tabbar"] = Flicker(2, 262) }));
+        Assert.Null(soft.Failure);
+        Assert.Empty(soft.Unstable);
+        Assert.Equal(2, soft.StabilityTol);
+        Assert.Equal(2, soft.Thresholds!.Tol);
+        Assert.Equal([new Calibration.Absorbed("tabbar", 262, 2)], soft.Absorbed);
+
+        var hard = Calibration.Derive(NoiseTable.Build(new Dictionary<string, IReadOnlyList<RgbaImage>>
+            { ["a"] = steady, ["c"] = steady, ["d"] = steady, ["tabbar"] = Flicker(8, 262) }));
+        Assert.Equal(["tabbar"], hard.Unstable);
+        Assert.Equal(Thresholds.TolCap, hard.StabilityTol);
+        Assert.Equal(0, hard.Thresholds!.Tol);
+        Assert.Empty(hard.Absorbed);
+        Assert.Equal(3, Thresholds.TolCap);
     }
 }
 

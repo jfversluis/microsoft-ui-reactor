@@ -5,7 +5,43 @@ namespace Microsoft.UI.Reactor.Parity;
 
 /// <summary>A reviewed set of calibrated thresholds keyed by capture profile (spec 909 PX7, §4.6; rev 3.3, K1):
 /// <c>parity/thresholds.json</c> is the reviewed copy of the <c>parity-calibration</c> branch's entries.</summary>
-public sealed record ThresholdsEntry(string Profile, string Platform, string CalibrationRun, IReadOnlyDictionary<string, string> Hard, Thresholds Thresholds);
+public sealed record ThresholdsEntry(string Profile, string Platform, string CalibrationRun, IReadOnlyDictionary<string, string> Hard, Thresholds Thresholds)
+{
+    /// <summary>Rev 3.6: the tolerance stability was judged at (§4.2).</summary>
+    public int StabilityTol { get; init; }
+
+    /// <summary>Rev 3.6: per checkpoint, the between-session noise the tolerance absorbs (pixels and largest delta at tol 0).</summary>
+    public IReadOnlyList<Calibration.Absorbed> Absorbed { get; init; } = [];
+
+    /// <summary>Rev 3.6: every pixel-only negative control of the calibration run, re-judged at these thresholds, with its
+    /// margin; calibration fails for the profile if one required Caught isn't.</summary>
+    public IReadOnlyList<ControlMargin> Controls { get; init; } = [];
+}
+
+/// <summary>A pixel-only negative control judged at a profile's calibrated thresholds (rev 3.6): caught or not, and its
+/// margin — the largest ratio of a branch's value to its threshold (above 1 is caught).</summary>
+public sealed record ControlMargin(string App, string Name, bool Caught, double Margin, string Detail);
+
+public static class ControlMargins
+{
+    /// <summary>One checkpoint of a control at the thresholds: its margin, or null when the sizes differ (a size mismatch
+    /// is no evidence of the mutation).</summary>
+    public static double? Margin(RgbaImage original, RgbaImage port, Thresholds t)
+    {
+        var d = PixelDiff.Diff(original, port, t.Tol);
+        if (d.SizeMismatch) return null;
+        return Math.Max(d.Pct / t.MaxPct, Math.Max(d.MaxCluster / (double)t.MaxBlob, d.MeanDelta / t.MaxMean));
+    }
+
+    /// <summary>A control is caught when any of its checkpoints' margin exceeds 1 (the same as <see cref="PixelDiff.Judge"/>).</summary>
+    public static ControlMargin Judge(string app, string name, IEnumerable<(string Checkpoint, double? Margin)> checkpoints)
+    {
+        var list = checkpoints.ToList();
+        var best = list.Where(c => c.Margin is not null).OrderByDescending(c => c.Margin).FirstOrDefault();
+        if (best.Margin is not { } m) return new(app, name, false, 0, list.Count == 0 ? "no pixel evidence" : "every checkpoint's sizes differ");
+        return new(app, name, m > 1, m, $"{best.Checkpoint}: ×{m:0.##}");
+    }
+}
 
 public static class ThresholdsBook
 {

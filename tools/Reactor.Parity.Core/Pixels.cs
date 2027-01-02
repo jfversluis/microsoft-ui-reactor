@@ -74,7 +74,9 @@ public sealed record DiffResult(bool SizeMismatch, int DiffPixels, int ComparedP
 /// <summary>Per capture profile (PX7). MaxPct in percent of the unmasked area; MaxMean in channel units (0–255).</summary>
 public sealed record Thresholds(int Tol, double MaxPct, int MaxBlob, double MaxMean)
 {
-    public const int TolCap = 16;
+    /// <summary>The largest per-channel tolerance calibration may pick (§4.3; rev 3.6: 3, was 16) — noise that needs more
+    /// is unstable (§4.2), never absorbed.</summary>
+    public const int TolCap = 3;
 }
 
 public sealed record PixelVerdict(bool Passed, bool PctExceeded, bool BlobExceeded, bool MeanExceeded, bool SizeMismatch);
