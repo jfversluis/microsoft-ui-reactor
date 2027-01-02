@@ -1098,7 +1098,8 @@ control shows it, a device fixture with its positive control. The rows after W46
   - *Pan* (`TracksPanPointer`): MAUI's Windows pan reports only a translation; a pointer recognizer beside it gives the
     position and the velocity (`PointerVelocity`, 100 ms, DIP/ms). WinUI raises the manipulation that starts a pan
     before its pointer move, so until a move arrives the velocity is the translation over the time since the press
-    (the first `Changed` read 0 on the device). A sample repeated at one timestamp (one move raised to two listeners)
+    (the first `Changed` read 0 on the device). *Superseded by W48b (below): the update waits for that move and takes
+    its timestamped velocity; the estimate is only the backstop.* A sample repeated at one timestamp (one move raised to two listeners)
     is one sample, a sample that didn't move is none, both pointer paths read WinUI's one point, and the two newest
     samples always count, so a move after a pause counts over the pause. A mouse
     that leaves the view during a pan raises no more pointer events on it (no capture) while the manipulation goes on,
@@ -1194,6 +1195,49 @@ The review's product findings changed these rules' as-built behaviour; each has 
   rest; the follow also sees the release outside the view. A move without movement reports nothing through the follow
   and leaves the last move's velocity on `TrackPointer` (verification T5: one arriving more than 100 ms into a stall
   read 0 once M5 made a rest count).
+- **W48b: the first update's velocity through a UI-thread stall** (flake-hunter, the flake ledger's round 3
+  `Interaction_Pan_Values`; branch `maui/windows-carousel-leak`, PR #45. The ledger's round 3 is on
+  `maui/flake-fixes-3` and lands with PR #43; the integration that takes both marks its carousel-leak and first-update
+  clock entries fixed by #45). The first update's velocity was the translation over
+  the *handling* clock since the press, so a collection between the press and the update read a tenth of the finger's
+  speed. `Interaction_PanVelocity_UIStall_Windows` (a background thread's `SendInput` at 0.3 DIP/ms, the UI thread
+  blocked 450 ms right after the press, move 1 sent during it) read 0.028–0.031 (runs `53238133468`, `53238143940`).
+  As built: an update made before the pan's pointer moved **waits for the move that caused it** and takes the tracker's
+  velocity, timed by `PointerPoint.Timestamp`. Two orderings, both measured: (a) unstalled, WinUI raises the
+  manipulation first (W48), and the move (`OnPanPointer` or the follower) completes the waiting update; (b) **after a
+  stall, XAML raises the move first**, before the manipulation's `Started`, so before the pan's session: the pointer's
+  latest move since its press (`State.MoveSincePress`, boxed for the row budget), once it reaches the update's
+  translation, is that move and times it at once (a shorter move, the press's jitter, or an earlier press's move
+  doesn't). The wait is timed (`PanMoveWait`, 100 ms), not posted: a posted flush ran before XAML's coalesced move and
+  timed it by the handling clock again (runs `53239317652`, `53239327084`: 0.031). Only an update no move completes
+  (the wait's end, the next update, the end or a new press flushing it) or a move the timestamps can't time completes
+  (W48c) is timed by the handling clock, **from its own press** (kept on the waiting update) **to its own handling**, not
+  to its delivery. A new press flushes a waiting update before anything of the new press is recorded, so it keeps its
+  own press's position and velocity (PR #45's review, L1). These estimates are counted (`t_estimatedPans`):
+  `Interaction_Pan_Values` asserts none for its 60 and 75 ms steps and at most one for its 16 ms steps on Windows (M3).
+  Device: 0.43–0.60 for the input's timestamped 0.41–0.60, the steady stretch 0.3 (runs `53249697045`,
+  `53249706121`); device mutants "no pre-session move" (0.038, run `53249715583`) and "the handling clock" (0.031, run
+  `53249725493`) fail. Headless: 17 mutants, 16 killed; the survivor (the estimate read from the state's press time, the
+  new press's early flush kept) is equivalent, the waiting update's own press time being defense in depth.
+  **Why not WinUI's `ManipulationDelta` (spec M10, §5.6.1) for the first update:** its `Velocities.Linear` would come
+  from the manipulation itself, but the manipulation handlers belong to MAUI's gesture manager on MAUI's container,
+  whose identity changes with a `WrapperView`: Reactor would subscribe to a native it doesn't own, and the stall's
+  order (W48b: the move before the manipulation) would still need the pointer path for the position. M10's reasons
+  stand; the pointer path now times the first update by the input's own timestamps.
+- **W48c: the press's timestamp runs a fixed 17–30 ms late of the moves'.** Under `SendInput`, the press's
+  `PointerPoint.Timestamp` is offset 17–30 ms later relative to the moves' than the input was sent (press to move 1:
+  30–43 ms for 60 ms; the moves' own steps exact to 0.1 ms; the stall fixture notes every event's timestamp and
+  handling time). It is an offset, not a ratio: a first step of `s` ms with the offset `o` is timed over `s − o`, so the
+  first update (timed from the press, stalled or not: the unstalled order W48 has the same first step) reads
+  `s / (s − o)` of the finger's speed, up to about 2× for a 60 ms step (0.43–0.60 for 0.3 in the runs) and about 1.67×
+  for 75 ms. A first step no longer than the offset has no positive span: the tracker reads 0, and such a move doesn't
+  time the update (`Timed`): the waiting update takes the handling clock's estimate instead, and the next update waits
+  for a move that can time it (headless `WindowsPan_AFirstMoveTheTimestampsCantTime_…` and the follower's). No handler
+  can correct the platform's stamp, so the stall fixture's oracle for the first update is the input's timestamped speed
+  within 10%, not the injected speed within 25% (the steady stretch keeps that; decided by the lead). Its positive
+  control (that timestamped speed between 0.5× and 3× the finger's) only checks that the two events it reads are the
+  press and move 1; its upper bound leaves headroom over the 2× the largest measured offset gives, and isn't this
+  bullet's claim. Whether a hardware mouse's press shows the skew is phase 9's (§7 below).
 - **WK1 (M7).** KA4 on Windows: a layout, a content host or a scroll view (a `ScrollViewer` is a WinUI `Control`) is
   never an endpoint; a search bar's endpoint is its `AutoSuggestBox`'s text box, re-resolved at the native's `Loaded`
   (the template's part appears then). The container rule is shared by the three ports (`FocusEndpoints.IsContainer`).
@@ -1749,6 +1793,7 @@ set, which the carousel fixtures print).
 | AB36 | WCP6.2–6.3 | **A placement jump the panel's estimated end stopped short is refunded** (verification round 3's gates): it doesn't count as one of the three corrective jumps, at most 6 times (`CarouselPlacement.Refund`; the watchdog still bounds the placement), and the panel is measured again (its items panel's measure and the scroll info invalidated) so its estimate can grow toward the target. | A list loaded again re-estimates for several passes: every reload's placement jumped past the estimated end (50 of 50), 48 of 50 used 2 of the 3 corrective jumps, 2 used all 3 and 1 failed (`CarouselView_Reload_Stress_Windows`, `49074192266`; the gates' `49065940297`, `49072566927`). With refunds 50 of 50 pass, 6 of them needing 5 jumps (4 refunded) (`49074474925`). Headless `AB36_*` (without refunds the placement waits after 3: positive control); mutants: no refund, unbounded refunds. |
 | AB37 | AB26, AB35, V2 (shared: `CarouselPositionController.HeldCommandRuns`) | **A held app command states its provenance when it runs** (verification round 4, Z1): the port's deferred command (made while the list was out of the tree, being placed again, or behind a barrier) tells the controller it is input as it is issued, since `PlacedAgain` cleared the input and a jump raises no moving frame to show it again. | Headless `Z1_AHeldCommandRunAfterAPlacementAgain_IsReported_EvenAsAJump` (not stated: projected over, nothing reported, the positive control); mutants: the call does nothing, states no input. Device: `Reload`'s held command also as a jump (placed again first: positive control), device mutant z1 (the port's call removed). |
 | AB30 | Gate 3 (test) | **`RestDetection` allows nothing laid out at a far animation's first frames** (at most 2, on Windows only; 0 elsewhere; the count is in the fixture's note), never once the port has shown the way. A null sample is "nothing laid out", which the controller keeps looking past (`IdleFrameLimit`); WinUI re-realizes the panel at a far animated `ChangeView`'s first frame. | `48926147557`: one leading null frame (the fixture's `!` dereference crashed on it before the review round). |
+| AB38 | WCP2 (the port's lifetime) | **The view holds no reference to its port** (flake-hunter's diagnostic census: 62 of 66 disposed ports and their native lists alive; PR #45): the handler's `ScrolledOpen` reads whether MAUI's answer is neutralized through the controller (`Controller.Port` is a `WinUICarouselPort { Neutralizing: true }`), which lets go of the port with the handler. As first built, the port set a `Func<bool>` on the view's owners (`MauiWriteOwners.Neutralizing`) that captured it, and `Dispose` never reset it: that back-reference kept every unmounted carousel alive, port, view and native list, with no managed root (held from the native side, through the XAML tree, which the collector can't see into). The first fix reset it at `Dispose`; PR #45's review (L7) removed it. | `CarouselView_Unmounted_IsCollected_Windows` (6 mounts and unmounts, a forced full collection, plain MAUI's carousel as the control): 6/6 alive before (run `53236253207`), 0/6 after (runs `53239977921`, `53239987466`); device mutant "no reset" 6/6 (run `53240514074`). After L7 (no back-reference at all): 0/6 (run `53278417696`, and the gate's three runs), and the mutant "the port keeps a view back-reference" 6/6 (run `53278409097`). A seam bisection (runs `53236352699`, `53238547559`) collected only with the delegate never set or no port at all. The flake-fixes-3 suite's leak census: 58 of 445 fixture contexts alive at the end, 45 of them carousel fixtures, 490,625 GC handles and a 52 MB heap (run `53240024070`), against 13, none a carousel, 191,080 and 22 MB with the fix (run `53240032918`). |
 | AB13 | W67 | Its teardown crash (`0xC000027B`) was the fixture's own `LayoutUpdated` handler outliving the case and throwing; guarded, it reran with no crash (run `48778870113`). Not the carousel's. | — |
 
 
@@ -2016,6 +2061,10 @@ Every finding is fixed or deferred with a reason. A product fix has a test that 
   (CHANGELOG, README).
 - **L10: remove before merging into main.** `maui-windows.yml`'s `push` trigger on `maui/phase-04g*` exists only
   because a dispatch needs the workflow on the default branch; it goes when the workflow lands on `main`.
+- **W48c, phase 9:** whether a hardware mouse's (and a touch's or pen's) press carries the ~1-frame timestamp skew
+  `SendInput`'s shows (W48c), measured on real hardware against the moves' timestamps. If it does, the first pan update
+  can read up to about 2× the finger's speed on real input too, and phase 9 decides whether to time the first step some
+  other way (for example from the pointer's last rest before the press).
 - **L21:** `REACTOR_DIALOG_001` (an imperative `ContentDialog.ShowAsync`) is suppressed in the device tests only,
   where the foreign dialog is the oracle (WD1–WD3); phase 9's MAUI analyzer audit decides what it means for MAUI code.
 

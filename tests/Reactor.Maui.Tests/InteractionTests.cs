@@ -681,9 +681,49 @@ public sealed class InteractionTests : IDisposable
     }
 
     [Fact]
-    public void WindowsPan_BeforeAnyPointerMove_EstimatesTheVelocityFromThePress()
+    public void WindowsPan_AnUpdateBeforeAnyPointerMove_WaitsForIt_AndTakesItsTimestampedVelocity()
     {
-        _port.Tracks = true; // W48: WinUI's first manipulation comes before the pointer move that caused it
+        // W48: WinUI's first manipulation comes before the pointer move that caused it. The update waits for that move, whose
+        // velocity the tracker times by the input's own timestamps: a UI-thread stall between the press and the update's
+        // handling (the clock at 1500 ms for a 40 ms step) doesn't count (the flake ledger's Interaction_Pan_Values, round 3).
+        _port.Tracks = true;
+        var seen = new List<PanGesture>();
+        var host = Controls().Render(VStack(Label("a").OnPan(seen.Add, onBegan: seen.Add)));
+        var label = First(host);
+        var pan = (IPanGestureController)One<PanGestureRecognizer>(label);
+        var helper = One<PointerGestureRecognizer>(label);
+
+        _port.Clock = TimeSpan.FromMilliseconds(1000);
+        helper.SendPointerPressed(label, _ => new Point(4, 4));
+        _port.Clock = TimeSpan.FromMilliseconds(1500);
+        pan.SendPanStarted(label, 1);
+        pan.SendPan(label, 20, 2, 1);
+        Assert.Empty(seen); // waits for the move
+        // W48b: after a stall, XAML raises the coalesced move in a later input pass, so dispatched work runs before it.
+        host.Scheduler.Drain();
+        Assert.Empty(seen);
+
+        _port.TrackedVelocity = new Point(0.5, 0.05); // the tracker's: 20 DIP over the 40 ms between the press and the move
+        helper.SendPointerMoved(label, _ => new Point(24, 6));
+        Assert.Equal([GesturePhase.Began, GesturePhase.Changed], seen.Select(u => u.Phase));
+        foreach (var update in seen) Assert.Equal(new Point(0.5, 0.05), update.Velocity);
+
+        // Once the pointer moved, updates are delivered at once with its tracker's velocity, even 0 (a pointer that rested).
+        _port.TrackedVelocity = default;
+        helper.SendPointerMoved(label, _ => new Point(24, 6));
+        pan.SendPan(label, 20, 2, 1);
+        Assert.Equal(3, seen.Count);
+        Assert.Equal(default, seen[^1].Velocity);
+        foreach (var (_, work) in _port.Delays) work();
+        Assert.Equal(3, seen.Count); // the backstop found nothing left to deliver
+    }
+
+    [Fact]
+    public void WindowsPan_AnUpdateNoPointerMoveCompletes_IsDeliveredByTheTimedBackstop_TimedSinceThePress()
+    {
+        // The backstop: no pointer move comes (none is tracked) within the wait, so the update is delivered then, timed as
+        // before by the handling clock since the press (20 DIP over 40 ms).
+        _port.Tracks = true;
         var seen = new List<PanGesture>();
         var host = Controls().Render(VStack(Label("a").OnPan(seen.Add, onBegan: seen.Add)));
         var label = First(host);
@@ -695,15 +735,252 @@ public sealed class InteractionTests : IDisposable
         _port.Clock = TimeSpan.FromMilliseconds(1040);
         pan.SendPanStarted(label, 1);
         pan.SendPan(label, 20, 2, 1);
-        pan.SendPan(label, 20, 2, 1);
-        Assert.Equal([GesturePhase.Began, GesturePhase.Changed, GesturePhase.Changed], seen.Select(u => u.Phase));
-        foreach (var update in seen) Assert.Equal(new Point(0.5, 0.05), update.Velocity); // 20 DIP over 40 ms
+        Assert.Empty(seen);
+        host.Scheduler.Drain();
+        Assert.Empty(seen);
+        var (wait, backstop) = Assert.Single(_port.Delays);
+        Assert.Equal(Interaction.PanMoveWait, wait);
+        _port.Clock = TimeSpan.FromMilliseconds(1140); // the wait's end: the estimate is the update's handling, not this
+        backstop();
+        Assert.Equal([GesturePhase.Began, GesturePhase.Changed], seen.Select(u => u.Phase));
+        foreach (var update in seen) Assert.Equal(new Point(0.5, 0.05), update.Velocity);
+    }
 
-        // Once the pointer moved, its tracker's velocity is the pan's, even 0 (a pointer that rested).
-        _port.TrackedVelocity = default;
-        helper.SendPointerMoved(label, _ => new Point(24, 6));
+    [Fact]
+    public void WindowsPan_AWaitingUpdate_FlushedByTheNextUpdate_BeforeAnyMove_IsTimedSinceThePress()
+    {
+        // The next manipulation update comes before the wait ends and before any move: the waiting update is delivered first,
+        // timed by the handling clock since the press (20 DIP over 40 ms), not with the press sample's velocity.
+        _port.Tracks = true;
+        var seen = new List<PanGesture>();
+        var host = Controls().Render(VStack(Label("a").OnPan(seen.Add, onBegan: seen.Add)));
+        var label = First(host);
+        var pan = (IPanGestureController)One<PanGestureRecognizer>(label);
+        var helper = One<PointerGestureRecognizer>(label);
+
+        _port.TrackedVelocity = new Point(9, 9); // the press sample's, which must not be reported
+        _port.Clock = TimeSpan.FromMilliseconds(1000);
+        helper.SendPointerPressed(label, _ => new Point(4, 4));
+        _port.Clock = TimeSpan.FromMilliseconds(1040);
+        pan.SendPanStarted(label, 1);
         pan.SendPan(label, 20, 2, 1);
-        Assert.Equal(default, seen[^1].Velocity);
+        _port.Clock = TimeSpan.FromMilliseconds(1080);
+        pan.SendPan(label, 40, 4, 1);
+        Assert.Equal([GesturePhase.Began, GesturePhase.Changed], seen.Select(u => u.Phase));
+        foreach (var update in seen) Assert.Equal(new Point(0.5, 0.05), update.Velocity);
+    }
+
+    [Fact]
+    public void WindowsPan_TheMoveThatCausedTheFirstUpdate_RaisedBeforeThePanStarted_TimesItAtOnce()
+    {
+        // W48b: after a UI-thread stall XAML raises the move before the manipulation it caused, so before the pan's session.
+        // The move has reached the update's translation, so it is that move: its timestamped velocity (the tracker's, 20 DIP
+        // over 40 ms), at once, not the handling clock's estimate since the press (20 DIP over 500 ms).
+        _port.Tracks = true;
+        var seen = new List<PanGesture>();
+        var host = Controls().Render(VStack(Label("a").OnPan(seen.Add, onBegan: seen.Add)));
+        var label = First(host);
+        var pan = (IPanGestureController)One<PanGestureRecognizer>(label);
+        var helper = One<PointerGestureRecognizer>(label);
+
+        _port.Clock = TimeSpan.FromMilliseconds(1000);
+        helper.SendPointerPressed(label, _ => new Point(4, 4));
+        _port.Clock = TimeSpan.FromMilliseconds(1500);
+        _port.TrackedVelocity = new Point(0.5, 0.05);
+        helper.SendPointerMoved(label, _ => new Point(24, 6));
+        pan.SendPanStarted(label, 1);
+        pan.SendPan(label, 20, 2, 1);
+        Assert.Equal([GesturePhase.Began, GesturePhase.Changed], seen.Select(u => u.Phase));
+        foreach (var update in seen) Assert.Equal(new Point(0.5, 0.05), update.Velocity);
+        Assert.Equal(new Point(24, 6), seen[^1].Position);
+    }
+
+    [Fact]
+    public void WindowsPan_AMoveBeforeThePanThatFallsShortOfItsTranslation_OrAnEarlierPresss_IsNotTheMoveThatCausedIt()
+    {
+        // An earlier press's move (far enough) and this press's jitter (not far enough) aren't the move that caused the
+        // update: it waits for that move, which the manipulation came before as usual (W48).
+        _port.Tracks = true;
+        var seen = new List<PanGesture>();
+        var host = Controls().Render(VStack(Label("a").OnPan(seen.Add, onBegan: seen.Add), Label("b").OnPan(seen.Add, onBegan: seen.Add)));
+        var stack = host.View<VerticalStackLayout>();
+        void Check(MauiLabel label, Action beforePan)
+        {
+            seen.Clear();
+            var pan = (IPanGestureController)One<PanGestureRecognizer>(label);
+            var helper = One<PointerGestureRecognizer>(label);
+            beforePan();
+            pan.SendPanStarted(label, 1);
+            pan.SendPan(label, 20, 2, 1);
+            Assert.Empty(seen);
+            _port.TrackedVelocity = new Point(0.5, 0.05);
+            helper.SendPointerMoved(label, _ => new Point(24, 6));
+            Assert.Equal([GesturePhase.Began, GesturePhase.Changed], seen.Select(u => u.Phase));
+            foreach (var update in seen) Assert.Equal(new Point(0.5, 0.05), update.Velocity);
+        }
+
+        var a = (MauiLabel)stack.Children[0];
+        var helperA = One<PointerGestureRecognizer>(a);
+        Check(a, () =>
+        {
+            _port.TrackedVelocity = new Point(7, 7);
+            helperA.SendPointerPressed(a, _ => new Point(4, 4));
+            helperA.SendPointerMoved(a, _ => new Point(34, 4)); // far enough, but the earlier press's
+            helperA.SendPointerPressed(a, _ => new Point(4, 4));
+        });
+        var b = (MauiLabel)stack.Children[1];
+        var helperB = One<PointerGestureRecognizer>(b);
+        Check(b, () =>
+        {
+            helperB.SendPointerPressed(b, _ => new Point(4, 4));
+            _port.TrackedVelocity = new Point(9, 9);
+            helperB.SendPointerMoved(b, _ => new Point(5, 4)); // this press's, but short of the translation
+        });
+    }
+
+    [Fact]
+    public void WindowsPan_ANewPressFlushingAWaitingUpdate_KeepsItsOwnPress_PositionAndVelocity()
+    {
+        // PR #45's review, L1: a new press flushes the update still waiting for its move with the estimate from its own
+        // press (20 DIP over 40 ms) and its own session's position, not the new press's (whose time would give a negative
+        // span, read 0).
+        _port.Tracks = true;
+        Interaction.t_estimatedPans = 0;
+        var seen = new List<PanGesture>();
+        var host = Controls().Render(VStack(Label("a").OnPan(seen.Add, onBegan: seen.Add)));
+        var label = First(host);
+        var pan = (IPanGestureController)One<PanGestureRecognizer>(label);
+        var helper = One<PointerGestureRecognizer>(label);
+
+        _port.Clock = TimeSpan.FromMilliseconds(1000);
+        helper.SendPointerPressed(label, _ => new Point(4, 4));
+        _port.Clock = TimeSpan.FromMilliseconds(1040);
+        pan.SendPanStarted(label, 1);
+        pan.SendPan(label, 20, 2, 1);
+        Assert.Empty(seen);
+        _port.Clock = TimeSpan.FromMilliseconds(2000);
+        _port.TrackedVelocity = new Point(9, 9);
+        helper.SendPointerPressed(label, _ => new Point(50, 50));
+        Assert.Equal([GesturePhase.Began, GesturePhase.Changed], seen.Select(u => u.Phase));
+        foreach (var update in seen)
+        {
+            Assert.Equal(new Point(0.5, 0.05), update.Velocity);
+            Assert.Equal(new Point(4, 4), update.Position);
+        }
+        Assert.Equal(1, Interaction.t_estimatedPans);
+    }
+
+    [Fact]
+    public void WindowsPan_AFirstMoveTheTimestampsCantTime_IsNotTheMove_TheUpdateTakesTheEstimate()
+    {
+        // W48c: the press's timestamp runs 17–30 ms late of the moves', so a shorter first step reads 0 (no positive span).
+        // Such a move doesn't time the update: raised before the pan, it isn't taken as the move that caused it; raised
+        // after, it delivers the update with the handling clock's estimate (20 DIP over 40 ms), and the next update still
+        // waits for a move that can time it.
+        _port.Tracks = true;
+        Interaction.t_estimatedPans = 0;
+        var seen = new List<PanGesture>();
+        var host = Controls().Render(VStack(Label("a").OnPan(seen.Add, onBegan: seen.Add)));
+        var label = First(host);
+        var pan = (IPanGestureController)One<PanGestureRecognizer>(label);
+        var helper = One<PointerGestureRecognizer>(label);
+
+        _port.Clock = TimeSpan.FromMilliseconds(1000);
+        helper.SendPointerPressed(label, _ => new Point(4, 4));
+        _port.TrackedVelocity = default;
+        helper.SendPointerMoved(label, _ => new Point(24, 6)); // before the pan, far enough, but untimed
+        _port.Clock = TimeSpan.FromMilliseconds(1040);
+        pan.SendPanStarted(label, 1);
+        pan.SendPan(label, 20, 2, 1);
+        Assert.Empty(seen);
+
+        _port.Clock = TimeSpan.FromMilliseconds(1050);
+        helper.SendPointerMoved(label, _ => new Point(25, 6)); // after, still untimed
+        Assert.Equal([GesturePhase.Began, GesturePhase.Changed], seen.Select(u => u.Phase));
+        foreach (var update in seen) Assert.Equal(new Point(0.5, 0.05), update.Velocity);
+        Assert.Equal(1, Interaction.t_estimatedPans);
+
+        pan.SendPan(label, 40, 4, 1);
+        Assert.Equal(2, seen.Count); // waits again
+        _port.TrackedVelocity = new Point(0.3, 0.03);
+        helper.SendPointerMoved(label, _ => new Point(44, 8));
+        Assert.Equal(3, seen.Count);
+        Assert.Equal(new Point(0.3, 0.03), seen[^1].Velocity);
+        Assert.Equal(1, Interaction.t_estimatedPans);
+    }
+
+    [Fact]
+    public void WindowsPan_AFollowersMoveTheTimestampsCantTime_GivesTheEstimate_AndTheNextUpdateWaits()
+    {
+        // W48c through the follower (the pointer outside the view): an untimed move delivers the waiting update with the
+        // estimate (20 DIP over 40 ms), and the next update waits for a move that can time it.
+        _port.Tracks = true;
+        var seen = new List<PanGesture>();
+        var host = Controls().Render(VStack(Label("a").OnPan(seen.Add, onBegan: seen.Add)));
+        var label = First(host);
+        var pan = (IPanGestureController)One<PanGestureRecognizer>(label);
+        var helper = One<PointerGestureRecognizer>(label);
+
+        _port.Clock = TimeSpan.FromMilliseconds(1000);
+        helper.SendPointerPressed(label, _ => new Point(4, 4));
+        _port.Clock = TimeSpan.FromMilliseconds(1040);
+        pan.SendPanStarted(label, 1);
+        pan.SendPan(label, 20, 2, 1);
+        _port.Followed!(new Point(24, 6), default);
+        Assert.Equal([GesturePhase.Began, GesturePhase.Changed], seen.Select(u => u.Phase));
+        Assert.Equal(new Point(0.5, 0.05), seen[^1].Velocity);
+        pan.SendPan(label, 40, 4, 1);
+        Assert.Equal(2, seen.Count);
+        _port.Followed!(new Point(44, 8), new Point(0.3, 0.03));
+        Assert.Equal(new Point(0.3, 0.03), seen[^1].Velocity);
+    }
+
+    [Fact]
+    public void WindowsPan_AMoveBeforeAHorizontalPan_IsMeasuredAlongItsAxis()
+    {
+        // PR #45's review, L2: a horizontal pan's translation is restricted to X, so a move before it reaches it only along X:
+        // (8, 30) from the press is 31 DIPs away but 8 along the axis, short of 20.
+        _port.Tracks = true;
+        var seen = new List<PanGesture>();
+        var host = Controls().Render(VStack(Label("a").OnPan(seen.Add, onBegan: seen.Add, axis: PanAxis.Horizontal)));
+        var label = First(host);
+        var pan = (IPanGestureController)One<PanGestureRecognizer>(label);
+        var helper = One<PointerGestureRecognizer>(label);
+
+        helper.SendPointerPressed(label, _ => new Point(4, 4));
+        _port.TrackedVelocity = new Point(9, 9);
+        helper.SendPointerMoved(label, _ => new Point(12, 34));
+        pan.SendPanStarted(label, 1);
+        pan.SendPan(label, 20, 2, 1);
+        Assert.Empty(seen);
+
+        _port.TrackedVelocity = new Point(0.5, 0);
+        helper.SendPointerMoved(label, _ => new Point(24, 34));
+        Assert.Equal([GesturePhase.Began, GesturePhase.Changed], seen.Select(u => u.Phase));
+        Assert.Equal(new Point(20, 0), seen[^1].Translation);
+        Assert.Equal(new Point(0.5, 0), seen[^1].Velocity);
+    }
+
+    [Fact]
+    public void WindowsPan_AWaitingUpdate_IsCompletedByTheFollowersMove_OutsideTheView()
+    {
+        // A mouse that left the view moves only through the follower: its sample completes the waiting update too.
+        _port.Tracks = true;
+        var seen = new List<PanGesture>();
+        var host = Controls().Render(VStack(Label("a").OnPan(seen.Add, onBegan: seen.Add)));
+        var label = First(host);
+        var pan = (IPanGestureController)One<PanGestureRecognizer>(label);
+        var helper = One<PointerGestureRecognizer>(label);
+
+        _port.Clock = TimeSpan.FromMilliseconds(1000);
+        helper.SendPointerPressed(label, _ => new Point(4, 4));
+        _port.Clock = TimeSpan.FromMilliseconds(1500);
+        pan.SendPanStarted(label, 1);
+        pan.SendPan(label, 20, 2, 1);
+        Assert.Empty(seen);
+        _port.Followed!(new Point(24, 6), new Point(0.5, 0.05));
+        Assert.Equal([GesturePhase.Began, GesturePhase.Changed], seen.Select(u => u.Phase));
+        Assert.Equal(new Point(0.5, 0.05), seen[^1].Velocity);
     }
 
     [Fact]
