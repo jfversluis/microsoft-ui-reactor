@@ -5,7 +5,7 @@ name: Parity harness
 
 on:
   push:
-    branches: [maui/phase-05-parity]
+    branches: [maui/phase-05-parity, maui/phase-06-ports, 'maui/port-*']
     paths:
       - 'tools/Reactor.Parity/**'
       - 'tools/Reactor.Parity.Core/**'
@@ -386,11 +386,164 @@ jobs:
           name: ${{ matrix.app }}-windows
           path: out/
 
+  # Spec 910 §10: each app's patched original against its Reactor port (parity/apps/<app>/port), one platform × app per
+  # runner: [run:ports] runs every platform, [run:ports-<android|ios|mac|windows>] one. The port builds in its own closure
+  # from the baseline root (PL2a, PL3) with the original's build properties (PA5), on the direct registry (PC8).
+  port-runs:
+    name: ${{ matrix.app }} port (${{ matrix.platform }}; original vs port)
+    if: contains(format('{0} {1}', github.event.head_commit.message, inputs.tags), '[run:ports')
+    runs-on: ${{ matrix.platform == 'windows' && 'windows-latest' || (matrix.platform == 'android' && 'ubuntu-latest' || 'xcode-27') }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [android, ios, mac, windows]
+        app: [calculator]
+    env:
+      APP: ${{ matrix.app }}
+      PORT_TARGET: ${{ matrix.platform }}
+      # [run:ports] runs every platform; [run:ports-<platform>] only that one (the other legs end at once)
+      PORT_SELECTED: ${{ (contains(format('{0} {1}', github.event.head_commit.message, inputs.tags), '[run:ports]') || contains(format('{0} {1}', github.event.head_commit.message, inputs.tags), format('[run:ports-{0}]', matrix.platform))) && '1' || '0' }}
+    steps:
+      - name: Selected?
+        shell: bash
+        run: echo "port leg ${{ matrix.platform }} selected=$PORT_SELECTED"
+      - name: Record the runner's time zone (V-12 restores it whatever happens)
+        if: env.PORT_SELECTED == '1' && matrix.platform == 'windows'
+        run: tzutil /g | Out-File -Encoding ascii "$env:RUNNER_TEMP/tz-at-start.txt"
+      - uses: actions/checkout@v4
+        if: env.PORT_SELECTED == '1'
+      - uses: actions/setup-dotnet@v4
+        if: env.PORT_SELECTED == '1'
+        with:
+          dotnet-version: 11.0.x
+      - name: Start the V-6 dialog watcher (answers with Allow, ledgered)
+        if: env.PORT_SELECTED == '1' && matrix.platform == 'mac'
+        run: mkdir -p out && (ACTION=allow nohup parity/premises/mac-dialog-watch.sh out/v6 > out/v6-watch.log 2>&1 & echo $! > out/v6-watch.pid) ; sleep 2
+      - name: The pinned original, patched (PA1, PA2), and its baseline root (spec 910 PL2a)
+        if: env.PORT_SELECTED == '1'
+        id: fetch
+        shell: bash
+        run: |
+          T="$RUNNER_TEMP"; [ "$PORT_TARGET" = windows ] && T="$(cygpath -u "$RUNNER_TEMP")"
+          source parity/ci/app-env.sh $APP && parity/ci/fetch-original.sh parity/originals/maui-samples "$SUBTREE" parity/apps/$APP/original.patch "$PROJ_DIR" "$T/orig/maui-samples" "$T/base/maui-samples"
+      - name: Install the maui workload (infrastructure retries)
+        if: env.PORT_SELECTED == '1'
+        shell: bash
+        run: |
+          w=maui; [ "$PORT_TARGET" = android ] && w=maui-android
+          for i in 1 2 3 4; do dotnet workload install $w && exit 0; echo "::warning::workload install attempt $i failed (infrastructure)"; sleep 180; done; exit 1
+      - name: Build the original and the port (Release, the fork's MAUI, PA5), the flows and the harness
+        if: env.PORT_SELECTED == '1'
+        shell: bash
+        run: |
+          set -e
+          mkdir -p out
+          source parity/ci/app-env.sh $APP
+          T="$RUNNER_TEMP"; [ "$PORT_TARGET" = windows ] && T="$(cygpath -u "$RUNNER_TEMP")"
+          case $PORT_TARGET in
+            android) tfm=net11.0-android; props="-p:EmbedAssembliesIntoApk=true" ;;
+            ios) parity/ci/select-xcode.sh; tfm=net11.0-ios; props="-p:RuntimeIdentifier=iossimulator-arm64" ;;
+            mac) parity/ci/select-xcode.sh; tfm=net11.0-maccatalyst; props="-p:RuntimeIdentifier=maccatalyst-arm64" ;;
+            windows) tfm=net11.0-windows10.0.19041.0; props="-p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -p:GenerateAppxPackageOnBuild=false" ;;
+          esac
+          s=$(date +%s)
+          # shellcheck disable=SC2086
+          dotnet build "$T/orig/maui-samples/$CSPROJ" -f $tfm -c Release -p:TargetFrameworks=$tfm -p:MauiVersion=11.0.0 $props -nologo -v:q
+          echo "$PORT_TARGET $APP original: $(( $(date +%s)-s ))s" | tee -a out/summary.txt
+          s=$(date +%s)
+          base="$T/base/maui-samples/"; [ "$PORT_TARGET" = windows ] && base="$(cygpath -m "$T/base/maui-samples")/"
+          # shellcheck disable=SC2086
+          dotnet build parity/apps/$APP/port/*.Port.csproj -f $tfm -c Release -p:MauiVersion=11.0.0 "-p:ParityBaselineRoot=$base" $props -nologo -v:q
+          echo "$PORT_TARGET $APP port: $(( $(date +%s)-s ))s" | tee -a out/summary.txt
+          dotnet build parity/apps/$APP/flows/Flows.csproj -c Release -nologo -v:q
+          dotnet build tools/Reactor.Parity/Reactor.Parity.csproj -c Release -nologo -v:q
+          echo "baseline.patch ${{ steps.fetch.outputs.baseline_patch_sha256 }}; AutomationId patch ${{ steps.fetch.outputs.automationid_patch_sha256 }}" | tee -a out/summary.txt
+      - name: Enable KVM
+        if: env.PORT_SELECTED == '1' && matrix.platform == 'android'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Appium and its driver
+        if: env.PORT_SELECTED == '1'
+        shell: bash
+        run: |
+          if [ "$PORT_TARGET" = mac ] || [ "$PORT_TARGET" = ios ]; then sudo automationmodetool enable-automationmode-without-authentication || true; fi
+          A="$RUNNER_TEMP/appium"; [ "$PORT_TARGET" = windows ] && A="$(cygpath -u "$RUNNER_TEMP")/appium"
+          mkdir -p "$A" && cd "$A"
+          npm init -y >/dev/null && npm install --no-audit --no-fund appium@4.0.2
+          export APPIUM_HOME="$A/home"
+          case $PORT_TARGET in
+            android) npx appium driver install uiautomator2@10.5.0 ;;
+            windows) npx appium driver install wincore@6.1.1 ;;
+            ios)
+              npx appium driver install xcuitest@13.8.6
+              wda=$(find home/node_modules -name WebDriverAgent.xcodeproj -path '*appium-webdriveragent*' | head -1)
+              xcodebuild build-for-testing -project "$wda" -scheme WebDriverAgentRunner -destination 'generic/platform=iOS Simulator' \
+                -derivedDataPath $RUNNER_TEMP/wda-ios CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO -quiet > $GITHUB_WORKSPACE/out/wda-ios-build.log 2>&1 \
+                && echo "PARITY_WDA_DERIVED=$RUNNER_TEMP/wda-ios" >> $GITHUB_ENV || echo "::warning::WDA prebuild failed; the first session builds it" ;;
+            mac)
+              npx appium driver install mac2@5.3.0
+              xcodebuild build-for-testing -project home/node_modules/appium-mac2-driver/WebDriverAgentMac/WebDriverAgentMac.xcodeproj -scheme WebDriverAgentRunner COMPILER_INDEX_STORE_ENABLE=NO -quiet > $GITHUB_WORKSPACE/out/wda-mac-build.log 2>&1 || true ;;
+          esac
+      - name: Emulator run
+        if: env.PORT_SELECTED == '1' && matrix.platform == 'android'
+        timeout-minutes: 90
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_7
+          ram-size: 4096M
+          cores: 4
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot-save -noaudio -no-boot-anim
+          emulator-boot-timeout: 900
+          script: parity/ci/port-run.sh android ${{ matrix.app }}
+      - name: Apple run
+        if: env.PORT_SELECTED == '1' && (matrix.platform == 'ios' || matrix.platform == 'mac')
+        continue-on-error: true
+        run: parity/ci/port-run.sh $PORT_TARGET $APP
+      - name: Windows run (harness-launched)
+        if: env.PORT_SELECTED == '1' && matrix.platform == 'windows'
+        continue-on-error: true
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          $env:APPIUM_HOME="$env:RUNNER_TEMP\appium\home"
+          Start-Process -FilePath npx.cmd -ArgumentList 'appium','--address','127.0.0.1','--port','4723','--keep-alive-timeout','1800','--log',"$env:GITHUB_WORKSPACE\out\appium.log",'--log-timestamp' -WorkingDirectory "$env:RUNNER_TEMP\appium" -WindowStyle Hidden
+          for ($i = 0; $i -lt 90; $i++) { try { Invoke-RestMethod http://127.0.0.1:4723/status | Out-Null; break } catch { Start-Sleep 2 } }
+          $a = Get-Content "parity/apps/$env:APP/app.json" | ConvertFrom-Json
+          $assembly = $a.assembly; $clock = "$($a.clockHour)"
+          $exe = (Get-ChildItem "$env:RUNNER_TEMP/orig/maui-samples" -Recurse -Filter "$assembly.exe" | Where-Object FullName -like '*bin*Release*' | Select-Object -First 1).FullName
+          $portExe = (Get-ChildItem "parity/apps/$env:APP/port/bin/Release" -Recurse -Filter "$assembly.exe" | Select-Object -First 1).FullName
+          if (-not $exe -or -not $portExe) { throw "an exe is missing: original '$exe', port '$portExe'" }
+          $flows = (Get-ChildItem parity/apps/$env:APP/flows/bin/Release -Recurse -Filter Flows.dll | Select-Object -First 1).FullName
+          $common = @('--platform','windows','--harness-launch','--flows',$flows,'--manifest',"parity/apps/$env:APP/manifest.json",'--observability','parity/observability.json','--maui-version','11.0.0','--bundle',$a.applicationId)
+          if ($clock) { $common += @('--clock-hour', $clock) }
+          $px = @($env:PIXEL_ARGS -split ' ' | Where-Object { $_ })
+          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll run @common --original $exe --port $portExe --port-launch registry=direct --app-name "$env:APP-port" @px --out out/op
+          "windows $env:APP original vs port: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
+      - name: Stop the watcher
+        if: always() && env.PORT_SELECTED == '1' && matrix.platform == 'mac'
+        run: kill "$(cat out/v6-watch.pid)" 2>/dev/null || true; cat out/v6/dialog-watch.jsonl 2>/dev/null || echo "no dialog seen"
+      - name: Restore the runner's time zone (V-12)
+        if: always() && env.PORT_SELECTED == '1' && matrix.platform == 'windows'
+        run: |
+          $tz = (Get-Content "$env:RUNNER_TEMP/tz-at-start.txt" -ErrorAction SilentlyContinue | Select-Object -First 1)
+          if ($tz) { tzutil /s "$tz"; "time zone restored to $tz" } else { "no recorded zone" }
+      - uses: actions/upload-artifact@v4
+        if: always() && env.PORT_SELECTED == '1'
+        with:
+          name: ${{ matrix.app }}-port-${{ matrix.platform }}
+          path: out/
+
   # §11: the legs' reports merged into one (images rebased); with [gate], checked against every app × platform × flow ×
   # checkpoint the flows declare (§9 item 3). Runs after whichever legs this push triggered.
   report:
     name: Merged report
-    needs: [fixture-windows, fixture-android, app-android, apple-runs, app-windows]
+    needs: [fixture-windows, fixture-android, app-android, apple-runs, app-windows, port-runs]
     if: always() && (contains(needs.*.result, 'success') || contains(needs.*.result, 'failure'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -441,7 +594,7 @@ jobs:
   # for the reviewed copy parity/thresholds.json.
   thresholds:
     name: Thresholds per capture profile
-    needs: [fixture-windows, fixture-android, app-android, apple-runs, app-windows]
+    needs: [fixture-windows, fixture-android, app-android, apple-runs, app-windows, port-runs]
     if: always() && contains(format('{0} {1}', github.event.head_commit.message, inputs.tags), '[calibrate]')
     runs-on: ubuntu-latest
     timeout-minutes: 30

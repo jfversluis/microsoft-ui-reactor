@@ -87,6 +87,24 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                     case BackStep when p is PlatformKind.Windows: Find("NavigationViewBackButton").Click(); WindowsInput.Park(); break;
                     // UIKit's navigation-bar back button has the identifier BackButton; Mac2 has no W3C back.
                     case BackStep when p is PlatformKind.MacCatalyst: Find("BackButton").Click(); break;
+                    // PF3 (spec 910 §7): phones rotate, Windows resizes; the change is read back, else the step fails
+                    case RotateStep r when p is PlatformKind.Android or PlatformKind.Ios:
+                    {
+                        var want = r.Orientation == Orientation.Landscape ? OpenQA.Selenium.ScreenOrientation.Landscape : OpenQA.Selenium.ScreenOrientation.Portrait;
+                        d.Orientation = want;
+                        Thread.Sleep(1000);
+                        if (d.Orientation != want) throw new InvalidOperationException($"Rotate({r.Orientation}): the device reads {d.Orientation}");
+                        break;
+                    }
+                    case ResizeStep z when p is PlatformKind.Windows:
+                    {
+                        d.Manage().Window.Size = new System.Drawing.Size(z.Width, z.Height);
+                        WindowsInput.Park();
+                        Thread.Sleep(1000);
+                        var got = d.Manage().Window.Size;
+                        if (got.Width != z.Width || got.Height != z.Height) throw new InvalidOperationException($"Resize({z.Width}, {z.Height}): the window reads {got.Width}×{got.Height}");
+                        break;
+                    }
                     case SetThemeStep th when ThemeControl.Controlled(p):
                     {
                         // PF3 (rev 3.2, J4): the switch must succeed and read back, else the step fails
@@ -300,8 +318,8 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
     /// configuration (run 53220181446) fails, never compares. Not applicable to an original app.</summary>
     void VerifyLaunch(string when)
     {
-        if (!LaunchConfig.MustVerify(FixtureFlows, appPackage)) return;
-        var expected = LaunchConfig.Expected(LaunchEnv);
+        if (ExpectedLaunch is null && !LaunchConfig.MustVerify(FixtureFlows, appPackage)) return;
+        var expected = ExpectedLaunch ?? LaunchConfig.Expected(LaunchEnv);
         var el = Find(LaunchConfig.Id, 30);
         var attribute = p switch { PlatformKind.Android => "content-desc", PlatformKind.Windows => "Name", _ => "label" };
         var actual = el.GetAttribute(attribute);
@@ -309,6 +327,10 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
             throw new LaunchConfigException($"the app launched as '{actual ?? "∅"}', the configuration is '{expected}'");
         _region.Add($"{LaunchConfig.Id} after the {when}: '{actual}' as configured");
     }
+
+    /// <summary>Spec 910 PC8: what a port must report on its launch element (<c>registry=direct</c>), verified at the start
+    /// and after every relaunch like ParityFixture's configuration; null for an original.</summary>
+    public string? ExpectedLaunch { get; init; }
 
     /// <summary>The launch configuration (variant, mutant) the session started the app with; a relaunch keeps it.</summary>
     public IReadOnlyDictionary<string, string> LaunchEnv { get; init; } = new Dictionary<string, string>();

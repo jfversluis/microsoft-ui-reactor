@@ -213,6 +213,22 @@ public class EvaluationTests
         Assert.NotEmpty(GateChecks.Pixels([("a", legacy with { Header = legacy.Header with { Environment = new Dictionary<string, string>() } })]));
     }
 
+    [Fact] // spec 910 PC8: a port's leg must have verified registry=direct on its launch element; an original's leg isn't asked.
+    // Mutants: the check skipped (the controls leg passes); IsPort always false (no leg is checked)
+    public void TheGateRequiresTheDirectRegistryOnPorts()
+    {
+        Report Leg(string app, string? launch) =>
+            new(new ReportHeader("c", null, DateTimeOffset.UnixEpoch, "P", null, new Dictionary<string, string>(),
+                    launch is null ? new Dictionary<string, string>() : new Dictionary<string, string> { ["portLaunch"] = launch }),
+                [new MatrixCell(app, "Android", CellStatus.Passed)], [], [], [], []);
+        Assert.Empty(GateChecks.PortRegistry([("a", Leg("calculator-port", PortLaunch.Direct))]));
+        Assert.Empty(GateChecks.PortRegistry([("a", Leg("calculator", null))]));
+        Assert.Single(GateChecks.PortRegistry([("a", Leg("calculator-port", "registry=controls"))]));
+        Assert.Single(GateChecks.PortRegistry([("a", Leg("calculator-port", ""))]));
+        Assert.Single(GateChecks.PortRegistry([("a", Leg("calculator-port", null))]));
+        Assert.Equal("calculator", PortLaunch.AppOf("calculator-port"));
+    }
+
     [Fact] // K1: the thresholds book is keyed by the profile's hard hash; a run of another profile finds nothing
     public void TheBookIsKeyedByProfile()
     {

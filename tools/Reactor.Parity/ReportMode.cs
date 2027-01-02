@@ -95,6 +95,7 @@ public static class ReportMode
         extra.AddRange(GateChecks.Failures(merged, inventory, apps));
         extra.AddRange(GateChecks.Controls(expectedControls, controls));
         if (!File.Exists(lossesPath)) extra.Add($"{lossesPath} is missing: the named coverage losses are part of the gate (H4)");
+        extra.AddRange(GateChecks.PortRegistry(legs.Where(l => l.Report.Matrix.Any(m => apps.Contains(m.App))).Select(l => (l.Dir, l.Report))));
         extra.AddRange(GateChecks.Pixels(legs.Where(l => l.Report.Matrix.Any(m => apps.Contains(m.App))).Select(l => (l.Dir, l.Report))));
         // §4.6: the reviewed book must equal the authoritative parity-calibration branch (--calibration <dir of thresholds/*.json>)
         var gatedLegs = legs.Where(l => l.Report.Matrix.Any(m => apps.Contains(m.App))).ToList();

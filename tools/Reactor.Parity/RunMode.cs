@@ -24,6 +24,8 @@ public static class RunMode
         Foreign.DeviceUdid = a.Optional("udid");
         // ParityFixture against another of its variants is a renderer comparison, not PC5: named apart in the report
         var appName = a.Optional("app-name") ?? (a.Optional("original-variant") is { } ov0 && a.Optional("port-variant") is { } pv0 && ov0 != pv0 ? $"fixture-{pv0}" : "fixture");
+        // spec 910 PC8: a port reports its registry on its launch element; the gate requires registry=direct
+        var portLaunch = a.Optional("port-launch");
         var portApp = a.Get("port", originalApp);
         IReadOnlyDictionary<string, string> originalEnv = a.Optional("original-variant") is { } ov ? new Dictionary<string, string> { ["PARITY_VARIANT"] = ov } : new Dictionary<string, string>();
         IReadOnlyDictionary<string, string> portEnv = a.Optional("port-variant") is { } pv ? new Dictionary<string, string> { ["PARITY_VARIANT"] = pv } : new Dictionary<string, string>();
@@ -80,7 +82,7 @@ public static class RunMode
         // rev 3.7, 3.8: the theme oracle — the sentinels the profile's calibration validated at a checkpoint are obligated
         // there (a missing reading fails, on either side); without a calibrated profile every declared sentinel is, at the
         // floor (noted). A post-switch checkpoint with nothing obligated is named theme-invariant coverage, for each side.
-        var sentinelApp = appName.StartsWith("fixture", StringComparison.Ordinal) ? "fixture" : appName;
+        var sentinelApp = appName.StartsWith("fixture", StringComparison.Ordinal) ? "fixture" : PortLaunch.AppOf(appName);
         IReadOnlyDictionary<string, double> Obligations(string checkpoint) => pixels.Entry is { } e
             ? e.Obligations(sentinelApp, checkpoint)
             : sentinels.ToDictionary(id => id, _ => ThemeSentinels.Floor, StringComparer.Ordinal);
@@ -117,6 +119,7 @@ public static class RunMode
                 var runner = new FlowRunner(d, platform, manifest, matrix, bundle, dir)
                 {
                     LaunchEnv = env, ThemeSentinelIds = sentinels, CheckClock = clock.Check, FixtureFlows = fixtureFlows,
+                    ExpectedLaunch = side == "port" ? portLaunch : null,
                     PrepareLaunch = () => clock.Before(launchEnv),
                     NewSession = old => Sessions.Recreate(old, platform, T(app), clock.Before(launchEnv)),
                 };
@@ -239,7 +242,7 @@ public static class RunMode
                     ["tolAbsorbs"] = pixels.Entry is { } te ? (te.Absorbed.Count == 0 ? "nothing" : string.Join("; ", te.Absorbed.Select(x => $"{x.Checkpoint} {x.Pixels} px at Δ{x.MaxDelta}"))) : "",
                     ["controlMargins"] = pixels.Entry is { } tm ? string.Join("; ", tm.Controls.Select(c => $"{c.App}/{c.Name} {(c.Caught ? "" : "NOT ")}caught {c.Detail}")) : "",
                     ["thresholdsSource"] = a.Optional("thresholds-book") ?? a.Optional("thresholds") ?? (pixels.Mode == PixelMode.Measure ? "measure" : ""),
-                    ["profileFields"] = pixels.Profile is null ? "" : string.Join("; ", pixels.Profile.Hard.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => $"{k.Key}={k.Value}")), ["portMutant"] = a.Optional("port-mutant") ?? "", ["portApp"] = portApp, ["winInput"] = platform == PlatformKind.Windows ? Environment.GetEnvironmentVariable("PARITY_WIN_INPUT") ?? "mouse" : "n/a", ["notes"] = string.Join(" | ", notes), ["evidence"] = string.Join(" | ", evidence), ["statusBar"] = statusBar ? string.Join(" | ", notesPrefix) : "not normalized (--no-status-bar)" }),
+                    ["profileFields"] = pixels.Profile is null ? "" : string.Join("; ", pixels.Profile.Hard.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => $"{k.Key}={k.Value}")), ["portMutant"] = a.Optional("port-mutant") ?? "", ["portLaunch"] = portLaunch ?? "", ["portApp"] = portApp, ["winInput"] = platform == PlatformKind.Windows ? Environment.GetEnvironmentVariable("PARITY_WIN_INPUT") ?? "mouse" : "n/a", ["notes"] = string.Join(" | ", notes), ["evidence"] = string.Join(" | ", evidence), ["statusBar"] = statusBar ? string.Join(" | ", notesPrefix) : "not normalized (--no-status-bar)" }),
             [new(appName, platform.ToString(), cellStatus)],
             coverage.GroupBy(c => (c.Platform, c.Subject, c.Kind))
                 .Select(g => new CoverageEntry(g.Key.Platform, g.Key.Subject, g.Key.Kind, $"{g.Count()} checkpoint(s), e.g. {g.First().Detail}"))

@@ -51,6 +51,11 @@ public static class Sessions
     public static void Close(AppiumDriver? d)
     {
         if (d is null) return;
+        // a Rotate step's flow that stopped early leaves the device in landscape for the next session (spec 910 §7)
+        if (d is OpenQA.Selenium.Appium.iOS.IOSDriver or OpenQA.Selenium.Appium.Android.AndroidDriver)
+        {
+            try { if (d.Orientation != OpenQA.Selenium.ScreenOrientation.Portrait) d.Orientation = OpenQA.Selenium.ScreenOrientation.Portrait; } catch { }
+        }
         // iOS: end on the home screen, or the next app launched shows a "◀ <previous app>" breadcrumb in the status bar
         // (Calculator after ParityFixture, run 49194431096: 5,329 px).
         if (d is OpenQA.Selenium.Appium.iOS.IOSDriver) { try { d.ExecuteScript("mobile: pressButton", new Dictionary<string, object> { ["name"] = "home" }); } catch { } }

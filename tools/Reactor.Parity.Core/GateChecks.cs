@@ -132,6 +132,14 @@ public static class GateChecks
         return problems;
     }
 
+    /// <summary>Spec 910 PC8: every leg that ran a port (an app named <c>&lt;app&gt;-port</c>) verified its launch element as
+    /// <see cref="PortLaunch.Direct"/>; another registry, or no verification, fails the gate.</summary>
+    public static IReadOnlyList<string> PortRegistry(IEnumerable<(string Leg, Report Report)> legs) =>
+        legs.Where(l => l.Report.Matrix.Any(m => PortLaunch.IsPort(m.App)))
+            .Where(l => l.Report.Header.Environment.GetValueOrDefault("portLaunch") != PortLaunch.Direct)
+            .Select(l => $"leg {l.Leg}: the port's launch was verified as '{l.Report.Header.Environment.GetValueOrDefault("portLaunch") ?? ""}', not '{PortLaunch.Direct}' (spec 910 PC8)")
+            .ToList();
+
     /// <summary>K1 (rev 3.3): a gated leg's pixels must have been judged — mode <c>judged</c>, thresholds calibrated for the
     /// leg's own profile, and pixel evidence on every checkpoint. Measure mode, no pixel evidence, or another profile's
     /// thresholds fail; until calibration exists, the gate fails for exactly this reason.</summary>
