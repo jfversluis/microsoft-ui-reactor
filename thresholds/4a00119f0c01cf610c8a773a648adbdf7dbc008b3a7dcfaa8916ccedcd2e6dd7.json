@@ -1,0 +1,87 @@
+{
+  "profile": "4a00119f0c01cf610c8a773a648adbdf7dbc008b3a7dcfaa8916ccedcd2e6dd7",
+  "platform": "Windows",
+  "calibrationRun": "53342698435",
+  "hard": {
+    "maui-version": "11.0.0",
+    "structural-masks": "v1:none",
+    "device": "win25-vs2026",
+    "os-runtime": "Microsoft Windows NT 10.0.26100.0",
+    "scale": "100%",
+    "locale": "en-US",
+    "font-scale": "default",
+    "capture-size": "1024x688",
+    "theme": "light",
+    "configuration": "Release"
+  },
+  "thresholds": {
+    "tol": 1,
+    "maxPct": 0.01,
+    "maxBlob": 4,
+    "maxMean": 0.05
+  },
+  "stabilityTol": 1,
+  "absorbed": [
+    {
+      "checkpoint": "weathertwentyone:home/home",
+      "pixels": 11,
+      "maxDelta": 1
+    },
+    {
+      "checkpoint": "weathertwentyone:home/launched",
+      "pixels": 11,
+      "maxDelta": 1
+    }
+  ],
+  "controls": [
+    {
+      "app": "calculator",
+      "name": "NC-offset-win",
+      "caught": true,
+      "margin": 742,
+      "detail": "arithmetic/start: \u00d7742",
+      "belowLadder": false
+    },
+    {
+      "app": "fixture",
+      "name": "NC-range-stepper",
+      "caught": true,
+      "margin": 9,
+      "detail": "fields/initial: \u00d79",
+      "belowLadder": false
+    },
+    {
+      "app": "fixture",
+      "name": "NC-input-style",
+      "caught": true,
+      "margin": 7484,
+      "detail": "fields/initial: \u00d77484",
+      "belowLadder": false
+    },
+    {
+      "app": "fixture",
+      "name": "NC-theme-dark",
+      "caught": true,
+      "margin": 8.75,
+      "detail": "theme/dark: \u00d78.75",
+      "belowLadder": false
+    },
+    {
+      "app": "weathertwentyone",
+      "name": "NC-chrome-win",
+      "caught": true,
+      "margin": 11563.5,
+      "detail": "home/launched: \u00d711563.5",
+      "belowLadder": false
+    }
+  ],
+  "themeSentinels": {
+    "fixture:parity_surface": {
+      "minimum": 205,
+      "checkpoints": [
+        "theme/dark",
+        "theme/light-again"
+      ]
+    }
+  }
+}
