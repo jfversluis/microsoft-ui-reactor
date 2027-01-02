@@ -87,6 +87,7 @@ public static partial class Fixtures
         .. WindowsDesktopFixtures(),
         .. CarouselWindowsFixtures(),
         .. WindowsTouchFixtures(),
+        .. GcAnatomyFixtures(),
         .. RootAutomationIdFixtures(),
         .. WindowsDialogFixtures(),
         .. A11yFixtures(),

@@ -46,6 +46,9 @@ on:
     paths: *maui-windows-paths
   workflow_dispatch:
     inputs:
+      diag_env:
+        description: "Diagnostics (maui/diag-flakes-4w, not for merge): NAME=VALUE pairs, separated by ';', for the app"
+        default: ""
       filter:
         description: "Fixture filter (substrings joined by |); empty runs the default suite"
         required: false
@@ -429,6 +432,19 @@ jobs:
         env:
           DISPLAY_SCALE: ${{ inputs.display_scale }}
         run: tests/Reactor.Maui.DeviceTests/DisplayScale.ps1 -Percent ([int]$env:DISPLAY_SCALE)
+
+      - name: Diagnostic environment (not for merge)
+        if: ${{ inputs.diag_env != '' }}
+        shell: pwsh
+        env:
+          DIAG_ENV: ${{ inputs.diag_env }}
+        run: |
+          foreach ($pair in $env:DIAG_ENV.Split(';', [StringSplitOptions]::RemoveEmptyEntries)) {
+            $name, $value = $pair.Split('=', 2)
+            if ($name -notmatch '^REACTOR_[A-Z0-9_]+$') { throw "diag_env: $name isn't a REACTOR_ variable" }
+            "$name=$value" >> $env:GITHUB_ENV
+            "diag env: $name=$value"
+          }
 
       - name: Run device tests
         shell: pwsh

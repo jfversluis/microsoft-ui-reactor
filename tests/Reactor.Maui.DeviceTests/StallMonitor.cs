@@ -229,6 +229,19 @@ internal sealed class GcEvents : System.Diagnostics.Tracing.EventListener
         }
     }
 
+    /// <summary>DIAG (round 4): every GC by generation, reason and type (0 blocking, 1 background, 2 foreground): count, median and largest pause.</summary>
+    public static string Histogram()
+    {
+        List<Gc> gcs;
+        lock (s_gate) gcs = [.. s_gcs];
+        return string.Join("; ", gcs.GroupBy(g => (g.Generation, g.Reason, g.Type)).OrderByDescending(g => g.Count()).Select(g =>
+        {
+            var p = g.Select(x => x.PauseMs).OrderBy(x => x).ToList();
+            return string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"gen{g.Key.Generation} {g.Key.Reason} type {g.Key.Type}: {p.Count}, median {p[p.Count / 2]:0} ms, max {p[^1]:0} ms, total {p.Sum():0} ms");
+        }));
+    }
+
     /// <summary>The GCs from index <paramref name="from"/> on: by generation and reason, with the longest pauses.</summary>
     public static string Describe(int from, DateTime? since = null)
     {

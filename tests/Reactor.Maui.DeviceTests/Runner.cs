@@ -308,7 +308,12 @@ public static class Runner
                 }
             }
             finished.Add((i + 1, fixture.Name, new WeakReference(context)));
-            if ((i + 1) % 25 == 0 || i == fixtures.Count - 1) Emit(Census(finished, i + 1, fixtures.Count));
+            if ((i + 1) % 25 == 0 || i == fixtures.Count - 1)
+            {
+                Emit(Census(finished, i + 1, fixtures.Count));
+                // DIAG (round 4, item 0; not for merge): what a forced gen1 and gen2 cost here, with the handles alive now.
+                if (Environment.GetEnvironmentVariable("REACTOR_DIAG_GC_PROBE") == "1") Emit($"# gc probe after fixture {i + 1}: {GcProbe()}");
+            }
             // Checked after teardown: unmounting runs effect cleanups, which can fail too.
             if (failure is null && context.UnhandledErrors.Count > 0) failure = "unhandled render error: " + context.UnhandledErrors[0];
 
@@ -328,6 +333,21 @@ public static class Runner
                 foreach (var line in failure.Split('\n')) Emit("#   " + line.TrimEnd());
             }
             if (stallWitness is not null) Emit($"# stall witness, {fixture.Name}: {stallWitness}");
+        }
+
+        static string GcProbe()
+        {
+            static double Time(int gen)
+            {
+                var before = GC.GetTotalPauseDuration();
+                GC.Collect(gen, GCCollectionMode.Forced, blocking: true, compacting: false);
+                return (GC.GetTotalPauseDuration() - before).TotalMilliseconds;
+            }
+            var g1 = Time(1);
+            var g2a = Time(2);
+            var g2b = Time(2);
+            return string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"gen1 {g1:0} ms, gen2 {g2a:0} then {g2b:0} ms; GC handles {GcEvents.HeapStats.Handles}, heap {GC.GetTotalMemory(false) / 1048576.0:0} MB");
         }
 
         string Census(List<(int Index, string Name, WeakReference Context)> finished, int at, int total)
@@ -358,6 +378,7 @@ public static class Runner
         WinNative.RestoreAppsUseLightTheme();
 #endif
         Emit($"# the run's GC events: {GcEvents.Describe(0)}");
+        Emit($"# the run's GC events by kind: {GcEvents.Histogram()}");
         Emit(FormattableString.Invariant($"# the run's GC: pause {GC.GetTotalPauseDuration().TotalMilliseconds:0} ms, collections {GC.CollectionCount(0)}/{GC.CollectionCount(1)}/{GC.CollectionCount(2)}, heap {GC.GetTotalMemory(false) / 1048576.0:0} MB, committed {GC.GetGCMemoryInfo().TotalCommittedBytes / 1048576.0:0} MB, server {System.Runtime.GCSettings.IsServerGC}, latency {System.Runtime.GCSettings.LatencyMode}"));
         Emit($"# passed {fixtures.Count - (from - 1) - failures - skips}, skipped {skips}, failed {failures}");
         Emit($"{DoneMarker} exit={(failures == 0 ? 0 : 1)}");
