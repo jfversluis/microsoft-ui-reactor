@@ -1,7 +1,7 @@
 {
   "profile": "affd67b4a90939a8446c8cbd2bb993787b4e343d4fd9f21c468ca05af36faa22",
   "platform": "Windows",
-  "calibrationRun": "53206606230",
+  "calibrationRun": "53220566149",
   "hard": {
     "maui-version": "11.0.0",
     "structural-masks": "v1:none",
@@ -15,7 +15,7 @@
     "configuration": "Release"
   },
   "thresholds": {
-    "tol": 1,
+    "tol": 0,
     "maxPct": 0.01,
     "maxBlob": 4,
     "maxMean": 0.05
