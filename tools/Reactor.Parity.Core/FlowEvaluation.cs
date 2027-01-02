@@ -50,6 +50,13 @@ public static class FlowEvaluation
 
     /// <summary>Rev 3.7: what makes a calibration session unusable — the original must run clean there as in a run (PF7):
     /// an error, **every failed expectation**, an unsettled capture, a skipped step.</summary>
+    /// <summary>Rev 3.11: a calibration session whose clock left its bucket (a long calibration crosses hours: run
+    /// 53322688861's WeatherTwentyOne, two of ten sessions) is run again — infrastructure — unless the attempt already
+    /// showed something of the original's own (a failed expectation, an unsettled checkpoint, a skipped step), which a
+    /// retry must never discard.</summary>
+    public static bool MayRetryCalibrationClock(SideOutcome o, int attempt) =>
+        o.SetupFailure == "clock" && attempt < Taxonomy.MaxRetries && o.FailedExpectations.Count == 0 && o.Unsettled.Count == 0 && o.Skipped.Count == 0;
+
     public static IReadOnlyList<string> CalibrationErrors(string flow, int session, SideOutcome o)
     {
         var e = new List<string>();

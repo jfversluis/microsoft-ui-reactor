@@ -191,3 +191,24 @@ public class EvidencePathTests
         Assert.Null(PixelControls.EvidencePath(root, @"theme\original\light.png"));
     }
 }
+
+public class CalibrationClockRetryTests
+{
+    static SideOutcome Clock => new("ClockException: clock: at 2027-01-02 18:02 UTC ... outside the bucket", [], [], [], null) { SetupFailure = "clock" };
+
+    [Fact] // a calibration session that only lost its clock bucket runs again, twice at most
+    public void ALostBucketIsRetried()
+    {
+        Assert.True(FlowEvaluation.MayRetryCalibrationClock(Clock, 0));
+        Assert.False(FlowEvaluation.MayRetryCalibrationClock(Clock, Taxonomy.MaxRetries));
+        Assert.False(FlowEvaluation.MayRetryCalibrationClock(Clock with { SetupFailure = "session" }, 0));
+    }
+
+    [Fact] // never when the attempt already showed something of the original's own
+    public void AnOriginalsDefectIsNeverDiscarded()
+    {
+        Assert.False(FlowEvaluation.MayRetryCalibrationClock(Clock with { Unsettled = ["launched"] }, 0));
+        Assert.False(FlowEvaluation.MayRetryCalibrationClock(Clock with { FailedExpectations = ["w21_temp: text"] }, 0));
+        Assert.False(FlowEvaluation.MayRetryCalibrationClock(Clock with { Skipped = ["3:SetTheme"] }, 0));
+    }
+}

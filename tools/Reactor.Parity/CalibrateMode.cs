@@ -18,6 +18,7 @@ public static class CalibrateMode
         // V-14: a calibration counts only when every flow finished in every session; a flow that failed is listed and
         // fails the calibration (5-1: WeatherTwentyOne's favorites failed 10/10 and calibration still exited 0).
         var errors = new List<string>();
+        var clockRetries = new List<string>();
         var themeReadings = new List<ThemeReading>();
         var sentinelMisses = new List<SentinelMiss>();
         var sessionCount = 0;
@@ -42,16 +43,17 @@ public static class CalibrateMode
             StatusBar.Normalize(platform, a.Optional("udid"));
             for (int i = 1; i <= n; i++)
                 foreach (var (name, build) in FlowDiscovery.Select(flows, null, platform.ToString()))
+                for (var attempt = 0; ; attempt++)
                 {
                     OpenQA.Selenium.Appium.AppiumDriver d;
                     // PR1 (J4): light before every launch, verified
                     try { DeviceTheme.EnsureLaunchTheme(platform, a.Optional("udid")); }
-                    catch (ThemeException ex) { Fail($"{name} #{i}: theme: {ex.Message}"); continue; }
+                    catch (ThemeException ex) { Fail($"{name} #{i}: theme: {ex.Message}"); break; }
                     IReadOnlyDictionary<string, string> env;
                     try { env = clock.Before(baseEnv); }
-                    catch (ClockException ex) { Fail($"{name} #{i}: {ex.Message}"); continue; }
+                    catch (ClockException ex) { Fail($"{name} #{i}: {ex.Message}"); break; }
                     try { d = Sessions.Create(platform, target, env, maximize: true); }
-                    catch (Exception ex) { Fail($"{name} #{i}: session: {ex.Message.Split('\n')[0]}"); continue; }
+                    catch (Exception ex) { Fail($"{name} #{i}: session: {ex.Message.Split('\n')[0]}"); break; }
                     var runner = new FlowRunner(d, platform, manifest, matrix, bundle, Path.Combine(capturesRoot, name, $"{i:00}"))
                     {
                         LaunchEnv = env, ThemeSentinelIds = sentinels, CheckClock = clock.Check, FixtureFlows = FlowDiscovery.IsParityFixture(flowsAssembly),
@@ -62,11 +64,20 @@ public static class CalibrateMode
                     {
                         d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
                         var r = runner.Run(name, build(new FlowBuilder(idiom)));
+                        if (FlowEvaluation.MayRetryCalibrationClock(r.Outcome, attempt))
+                        {
+                            // the session's captures are discarded with it; the next attempt recomputes the zone
+                            Console.Error.WriteLine($"{name} #{i}: retried after the clock left its bucket: {r.Outcome.Error}");
+                            clockRetries.Add($"{name} #{i}: {r.Outcome.Error}");
+                            try { Directory.Delete(Path.Combine(capturesRoot, name, $"{i:00}"), recursive: true); } catch (DirectoryNotFoundException) { }
+                            continue;
+                        }
                         foreach (var e in FlowEvaluation.CalibrationErrors(name, i, r.Outcome)) Fail(e);
                         themeReadings.AddRange(r.ThemeReadings);
                         sentinelMisses.AddRange(r.SentinelMisses);
                     }
                     finally { Sessions.Close(runner.Driver); }
+                    break;
                 }
             try { clock.Restore(); }
             catch (ClockException ex) { Fail($"teardown: {ex.Message}"); }
@@ -101,6 +112,7 @@ public static class CalibrateMode
             unstable = result.Unstable,
             failure = result.Failure,
             flowErrors = errors,
+            clockRetries,
             themeSentinels = sentinels,
             themeReadings,
             sentinelMisses,
