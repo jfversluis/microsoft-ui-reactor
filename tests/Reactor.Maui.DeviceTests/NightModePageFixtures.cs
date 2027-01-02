@@ -30,6 +30,7 @@ public static partial class Fixtures
         new("Theme_SystemNightMode_AppColorAfterRepair [same color]", c => NightModeAppColorAfterRepair(c, "same color"), 120),
         new("Theme_SystemNightMode_AppColorAfterRepair [native]", c => NightModeAppColorAfterRepair(c, "native"), 120),
         .. Renderers.Select(r => new Fixture($"Theme_SystemNightMode_ModalPageFollows [{r.Name}]", c => NightModeModal(c, r.Create()), 120)),
+        new("Theme_SystemNightMode_ModalPageFollows [native white]", c => NightModeModal(c, MauiHandlers.CreateRegistry(), appWhite: true), 120),
         new("Theme_SystemNightMode_AppWindowBackgroundKept [color]", c => NightModeAppWindowKept(c, gradient: false), 120),
         new("Theme_SystemNightMode_AppWindowBackgroundKept [gradient]", c => NightModeAppWindowKept(c, gradient: true), 120),
         .. Renderers.Select(r => new Fixture($"Theme_SystemNightMode_DeferredReactorPageFirstHost [{r.Name}]", c => NightModeDeferredFirstHost(c, r.Create()), 120)),
@@ -307,8 +308,12 @@ public static partial class Fixtures
     /// Verification round 1: a modal Reactor page open across a runtime switch follows it (MAUI gives a modal page with
     /// no background the window's background drawable, its theme's default, which Reactor may replace).
     /// </summary>
-    private static async Task NightModeModal(FixtureContext c, ElementHandlerRegistry registry)
+    private static async Task NightModeModal(FixtureContext c, ElementHandlerRegistry registry, bool appWhite = false)
     {
+#if !ANDROID
+        // "native white": the app's own drawable on the modal page's platform view (only Android's is ever replaced).
+        if (appWhite) throw new SkipException("Android: the modal page's native drawable");
+#endif
 #if WINDOWS || MACCATALYST
         await Task.CompletedTask;
         throw new SkipException("Android and iOS: the system appearance is switched by the host");
@@ -323,13 +328,23 @@ public static partial class Fixtures
         await ((ContentPage)basePage).Navigation.PushModalAsync(modal, false);
         var label = await Loaded<IView>(c, "md-label");
         await c.Settle(800);
+#if ANDROID
+        // Verification round 3: the app gives the open modal a drawable of its own, of exactly the light theme's color. It
+        // isn't the drawable MAUI gave the page, so it is the app's and stays.
+        if (appWhite) ((Android.Views.View)modal.Handler!.PlatformView!).Background = new Android.Graphics.Drawables.ColorDrawable(Android.Graphics.Color.White);
+#endif
         Console.WriteLine($"#   light: modal bg {NightPlatform.Background(modal)}, behind {NightPlatform.Behind(modal)}, root {NightPlatform.RootBackground(modal)}, layers {NightPlatform.Layers(modal)}");
         try
         {
             await FirstSwitch(AppTheme.Dark);
             await c.Settle(1500);
             Console.WriteLine($"#   dark: modal bg {NightPlatform.Background(modal)}, behind {NightPlatform.Behind(modal)}, root {NightPlatform.RootBackground(modal)}, layers {NightPlatform.Layers(modal)}");
-            TextReadable(modal, label, c.ById<IView>("md-entry"), dark: true, "dark, a modal page open across the switch");
+            if (appWhite)
+            {
+                Check(NightPlatform.Background(modal) == "#FFFFFF", $"the app's own white drawable on the modal page stays, got {NightPlatform.Background(modal)}");
+                Check(NightPlatform.Behind(modal) == "#FFFFFF", $"the modal page shows the app's white, got {NightPlatform.Behind(modal)}");
+            }
+            else TextReadable(modal, label, c.ById<IView>("md-entry"), dark: true, "dark, a modal page open across the switch");
         }
         finally
         {
