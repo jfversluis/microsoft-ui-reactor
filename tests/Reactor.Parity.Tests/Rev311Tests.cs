@@ -177,3 +177,17 @@ public class SettleQuietTests
         Assert.True(r.Took >= TimeSpan.FromSeconds(2), $"settled at {r.Took}");
     }
 }
+
+public class EvidencePathTests
+{
+    [Fact] // a report written on Windows names its evidence with backslashes; the thresholds job (Linux) must still find it
+    public void AWindowsReportsEvidenceIsFoundAnywhere()
+    {
+        var dir = global::System.IO.Directory.CreateDirectory(global::System.IO.Path.Combine(AppContext.BaseDirectory, "evidence-test", "theme", "original")).FullName;
+        global::System.IO.File.WriteAllBytes(global::System.IO.Path.Combine(dir, "dark.png"), [1]);
+        var root = global::System.IO.Path.Combine(AppContext.BaseDirectory, "evidence-test");
+        Assert.NotNull(PixelControls.EvidencePath(root, @"theme\original\dark.png"));
+        Assert.NotNull(PixelControls.EvidencePath(root, "theme/original/dark.png"));
+        Assert.Null(PixelControls.EvidencePath(root, @"theme\original\light.png"));
+    }
+}

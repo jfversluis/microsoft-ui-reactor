@@ -102,7 +102,7 @@ public static class ThresholdsMode
                 var reportPath = Path.Combine(dir, name, "report.json");
                 if (!File.Exists(reportPath)) continue;
                 var baseDir = Path.Combine(dir, name);
-                yield return new(app, name, ReportWriter.Read(reportPath), rel => File.Exists(Path.Combine(baseDir, rel)) ? RgbaImage.Load(Path.Combine(baseDir, rel)) : null);
+                yield return new(app, name, ReportWriter.Read(reportPath), rel => PixelControls.EvidencePath(baseDir, rel) is { } f ? RgbaImage.Load(f) : null);
             }
         }
     }

@@ -206,7 +206,8 @@ public static class RunMode
                     var diff = PixelDiff.Diff(oi, pi, judge.Tol);
                     var diffPath = Path.Combine(outRoot, name, $"{oc.Observation.Checkpoint}.diff.png");
                     DiffImage.Render(oi, pi, judge.Tol).SavePng(diffPath);
-                    px = new(Path.GetRelativePath(outRoot, oc.Screenshot), Path.GetRelativePath(outRoot, pc.Screenshot), Path.GetRelativePath(outRoot, diffPath), diff, judge, PixelDiff.Judge(diff, judge));
+                    static string Rel(string root, string f) => Path.GetRelativePath(root, f).Replace('\\', '/'); // portable (rev 3.11)
+                    px = new(Rel(outRoot, oc.Screenshot), Rel(outRoot, pc.Screenshot), Rel(outRoot, diffPath), diff, judge, PixelDiff.Judge(diff, judge));
                 }
                 var unsettled = port.Unsettled.Contains(oc.Observation.Checkpoint);
                 checkpoints.Add(new CheckpointReport(appName, platform.ToString(), name, oc.Observation.Checkpoint, oracles, px)

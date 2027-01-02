@@ -51,6 +51,15 @@ public static class PixelControls
     /// report's relative path; null when missing).</summary>
     public sealed record Found(string App, string Name, Report Report, Func<string, RgbaImage?> Image);
 
+    /// <summary>A report's evidence path on this machine, or null when the file is missing. A report written on Windows
+    /// records <c>theme\original\dark.png</c>; read on Linux (the thresholds job) that named no file, so every Windows
+    /// control's evidence read as missing (run 53334991257) — separators are normalized.</summary>
+    public static string? EvidencePath(string baseDir, string relative)
+    {
+        var f = Path.Combine(baseDir, relative.Replace('\\', '/').Replace('/', Path.DirectorySeparatorChar));
+        return File.Exists(f) ? f : null;
+    }
+
     /// <summary>Each expected control must be present exactly once in this profile, with every checkpoint reached and
     /// settled and pixel evidence whose images load, and caught at the thresholds. Anything else is a problem.</summary>
     public static (IReadOnlyList<ControlMargin> Margins, IReadOnlyList<string> Problems) Judge(
