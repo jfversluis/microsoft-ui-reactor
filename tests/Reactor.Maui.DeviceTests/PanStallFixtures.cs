@@ -8,8 +8,9 @@ namespace Reactor.Maui.DeviceTests;
 
 // The pan's velocity through a UI-thread stall (the flake ledger's Interaction_Pan_Values round 3: a collection between the
 // press and the first update): input sent from a background thread at a steady speed, the UI thread blocked right after the
-// press is handled, the first move sent during the block. Every update's velocity must be the finger's speed, timed by the
-// input's own timestamps, not by when the update was handled.
+// press is handled, the first move sent during the block. Every update's velocity must be timed by the input's own
+// timestamps, not by when the update was handled: the first is the timestamps' speed over its step, the steady stretch the
+// finger's speed within 25%.
 public static partial class Fixtures
 {
 #if !WINDOWS
@@ -57,11 +58,11 @@ public static partial class Fixtures
         });
         hit.AddHandler(Microsoft.UI.Xaml.UIElement.PointerPressedEvent, onPress, true);
         // What the tracker is fed: each event's input timestamp and position, and when it was handled.
-        var raw = new List<string>();
+        var raw = new List<(bool Pressed, double X, double Stamp, long Handled)>();
         var onRaw = new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
         {
             var p = e.GetCurrentPoint(null);
-            raw.Add($"{(p.Properties.IsLeftButtonPressed ? "" : "~")}{p.Position.X:0.#}@{p.Timestamp / 1000.0:0.#}h{clock.ElapsedMilliseconds}");
+            raw.Add((p.Properties.IsLeftButtonPressed, p.Position.X, p.Timestamp / 1000.0, clock.ElapsedMilliseconds));
         });
         hit.AddHandler(Microsoft.UI.Xaml.UIElement.PointerPressedEvent, onRaw, true);
         hit.AddHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent, onRaw, true);
@@ -109,13 +110,20 @@ public static partial class Fixtures
         lock (changed) updates = [.. changed];
         var move1 = sends.FirstOrDefault(s => s.Step == 1).Ms;
         var move2 = sends.FirstOrDefault(s => s.Step == 2).Ms;
-        Note($"sends [{string.Join(" ", sends.Select(s => $"{s.Step}@{s.Ms}"))}]; stall {stallStart}–{stallEnd} ms; Changed [{string.Join(" ", updates.Select(u => $"{u.G.Translation.X:0.#}:{u.G.Velocity.X:0.###}@{u.Ms}"))}]; speed {Speed:0.###} DIP/ms; events (x@timestamp, h handled) [{string.Join(" ", raw.Take(14))}]");
+        Note($"sends [{string.Join(" ", sends.Select(s => $"{s.Step}@{s.Ms}"))}]; stall {stallStart}–{stallEnd} ms; Changed [{string.Join(" ", updates.Select(u => $"{u.G.Translation.X:0.#}:{u.G.Velocity.X:0.###}@{u.Ms}"))}]; speed {Speed:0.###} DIP/ms; events (x@timestamp, h handled) [{string.Join(" ", raw.Take(14).Select(r => $"{(r.Pressed ? "" : "~")}{r.X:0.#}@{r.Stamp:0.#}h{r.Handled}"))}]");
         Check(stallStart >= 0 && move1 > stallStart && move1 < stallEnd, $"move 1 was sent during the UI thread's block (positive control: {move1} in {stallStart}–{stallEnd})");
         Check(updates.Count >= 3, $"the pan reported its updates ({updates.Count})");
         bool Near(double v) => v >= Speed * 0.75 && v <= Speed * 1.25;
-        // The first update is move 1's: the finger's speed over its first step, whatever the handling's delay.
+        // The first update is move 1's: its velocity is the one the input's own timestamps give over the first step (press to
+        // move 1), whatever the handling's delay. Not the injected speed within 25%: the press's timestamp runs about a frame
+        // late of the moves' (W48c: 43 ms read for a 60 ms step, the moves' own steps exact), which no handler can correct;
+        // the handling clock's estimate this replaces read a tenth of it (0.03 for 0.3).
+        var press = raw.FindIndex(r => r.Pressed);
+        var step = press < 0 ? -1 : raw.FindIndex(press + 1, r => r.Pressed && r.X > raw[press].X);
+        var stamped = step < 0 ? double.NaN : (raw[step].X - raw[press].X) / (raw[step].Stamp - raw[press].Stamp);
+        Check(stamped >= Speed * 0.5 && stamped <= Speed * 2, $"the input's timestamps give the first step a speed near the finger's (positive control: {stamped:0.###} for {Speed:0.###})");
         var first = updates[0];
-        Check(Near(first.G.Velocity.X), $"the first update's velocity is the finger's speed within 25% ({first.G.Velocity.X:0.###} for {Speed:0.###}, translation {first.G.Translation.X:0.#})");
+        Check(Math.Abs(first.G.Velocity.X - stamped) <= stamped * 0.1, $"the first update's velocity is the input's timestamped speed within 10% ({first.G.Velocity.X:0.###} for {stamped:0.###}; the finger's {Speed:0.###}, translation {first.G.Translation.X:0.#})");
         // The steady stretch after the finger resumed: updates from move 3 on (move 2's velocity spans the finger's rest).
         var steady = updates.Where(u => u.Ms > move2 + StepMs / 2).ToList();
         Check(steady.Count >= 3, $"updates of the steady stretch ({steady.Count})");
