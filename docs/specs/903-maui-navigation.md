@@ -611,8 +611,9 @@ differs from §4.1–4.6, or §4 left a choice open:
 - **Modal route pages are rejected.** A route page of a Shell tab's host with a modal
   `PresentationMode` throws, pointing at the host's `Modals`: Shell would put it on the window's modal
   stack, outside the section's stack the navigator reconciles.
-- **A host in a `ShellTab` ignores the stack's title, icon and bar colors** (the tab's come from
-  `ShellTab`, the colors from the Shell's appearance) and logs a warning once if they are set.
+- **A host in a `ShellTab` ignores the stack's title, icon, bar colors and `AutomationId`** (the tab's come from
+  `ShellTab`, the colors from the Shell's appearance, and there is no navigation page to carry an id) and logs a warning
+  once if they are set.
 - **`TitleView`** is an element in a second slot of the page; `SearchHandler` is the app's object.
   Page properties are applied whether or not the page is in a Shell (nothing else reads them), and
   `PresentationMode` is set at mount, before the page can be pushed.

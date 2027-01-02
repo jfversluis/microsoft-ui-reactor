@@ -569,6 +569,7 @@ internal sealed class NavigationStackHandler : Reactor.Hosting.IElementHandler<N
     public ReactorNavigationPage Mount(HandlerContext<NavigationStackElement> context, NavigationStackElement element)
     {
         var page = new ReactorNavigationPage();
+        if (element.AutomationId is { } automationId) page.AutomationId = automationId;
         var navigator = page.Navigator = new StackNavigator(page) { OnError = context.ReportError };
         page.ReportPopped = popped =>
         {
@@ -617,6 +618,7 @@ internal sealed class NavigationStackHandler : Reactor.Hosting.IElementHandler<N
 
     public void Update(HandlerContext<NavigationStackElement> context, NavigationStackElement oldElement, NavigationStackElement newElement, ReactorNavigationPage control)
     {
+        AutomationIds.WarnIfChanged(control, oldElement.AutomationId, newElement.AutomationId, "NavigationStack.AutomationId");
         if (!ReferenceEquals(oldElement.HostBinding, newElement.HostBinding))
         {
             oldElement.HostBinding?.Detach(control);
@@ -680,6 +682,7 @@ internal sealed class TabsHandler : Reactor.Hosting.IElementHandler<TabsElement,
     public ReactorTabbedPage Mount(HandlerContext<TabsElement> context, TabsElement element)
     {
         var tabs = new ReactorTabbedPage();
+        if (element.AutomationId is { } automationId) tabs.AutomationId = automationId;
         tabs.CurrentPageChanged += (_, _) =>
         {
             if (tabs.Syncing || context.IsEchoing(tabs)) return;
@@ -692,6 +695,7 @@ internal sealed class TabsHandler : Reactor.Hosting.IElementHandler<TabsElement,
 
     public void Update(HandlerContext<TabsElement> context, TabsElement oldElement, TabsElement newElement, ReactorTabbedPage control)
     {
+        AutomationIds.WarnIfChanged(control, oldElement.AutomationId, newElement.AutomationId, "Tabs.AutomationId");
         Apply(control, oldElement, newElement);
         Select(control, newElement.SelectedIndex);
     }
@@ -825,6 +829,7 @@ internal sealed class FlyoutHandler : Reactor.Hosting.IElementHandler<FlyoutElem
     public ReactorFlyoutPage Mount(HandlerContext<FlyoutElement> context, FlyoutElement element)
     {
         var flyout = new ReactorFlyoutPage();
+        if (element.AutomationId is { } automationId) flyout.AutomationId = automationId;
         flyout.IsPresentedChanged += (_, _) =>
         {
             // MAUI's enforcement while split, and the platform's during a mode change, aren't input.
@@ -842,6 +847,7 @@ internal sealed class FlyoutHandler : Reactor.Hosting.IElementHandler<FlyoutElem
 
     public void Update(HandlerContext<FlyoutElement> context, FlyoutElement oldElement, FlyoutElement newElement, ReactorFlyoutPage control)
     {
+        AutomationIds.WarnIfChanged(control, oldElement.AutomationId, newElement.AutomationId, "Flyout.AutomationId");
         WriteBehavior(control, oldElement.LayoutBehavior, newElement.LayoutBehavior);
         control.WritePresented(newElement.IsPresented);
     }

@@ -494,7 +494,8 @@ public sealed class App : Component
   a refused back moves nothing; an app navigation made during the user's back waits until it
   finishes, and so does a page change while one of the tab's modals is shown. A tab keeps its stack
   while another is shown. The host's third argument sets its modals and `Animated` here; the tab's
-  title and icon come from `ShellTab`, the bar colors from the Shell. A route page can't have a modal
+  title and icon come from `ShellTab`, the bar colors from the Shell (an `AutomationId` there is ignored too: set it on
+  the `Shell`; each is logged once). A route page can't have a modal
   `PresentationMode`: show it through the host's `Modals`.
 - **Routes with results.** A deep link is the selected tab plus the routes for that tab's handle
   (`SetState`); Reactor never navigates Shell by URI. For a back with a result (`..?refresh=true`),
@@ -515,8 +516,8 @@ public sealed class App : Component
   it was created before; Reactor evens these out.)
 - **Page properties in a Shell.** `.NavBarIsVisible(…)`, `.TabBarIsVisible(…)`, `.TitleView(element)`,
   and `with { SearchHandler = …, PresentationMode = …, BackButtonBehavior = new ShellBackButton(…) }`.
-- **A page's or view's `AutomationId`** (`with { AutomationId = … }` on a page, `.AutomationId(…)` on
-  a view) is set once, when it mounts: MAUI doesn't allow changing it. A later change is ignored and
+- **A page's or view's `AutomationId`** (`with { AutomationId = … }` on a page or a page-like root, `Tabs`, `NavigationStack`, `Flyout` or `Shell`,
+  `.AutomationId(…)` on a view; as in plain MAUI, a `Shell`'s id reaches no native view on Windows and Android) is set once, when it mounts: MAUI doesn't allow changing it. A later change is ignored and
   logged once per page or view as a Reactor warning; to use a new id, give it a new key so it mounts
   again.
 - With `using static Microsoft.UI.Reactor.Maui.Factories;`, `Shell` names the factory; write
