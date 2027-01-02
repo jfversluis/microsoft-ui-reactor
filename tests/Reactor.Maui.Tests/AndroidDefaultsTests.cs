@@ -69,7 +69,7 @@ public sealed class AndroidDefaultsTests : IDisposable
 
         public PageWindow? WindowOf(object handler) => Windows.GetValueOrDefault((StubHandler)handler, new PageWindow(Stale: true, ThemeDefault: true, Covered: false));
 
-        public bool ShowOnPage(object handler, object? color)
+        public bool ShowOnPage(object handler, object? color, bool modal)
         {
             var stub = (StubHandler)handler;
             if (ShowFails(stub) is { } error) throw error;
@@ -519,12 +519,14 @@ public sealed class AndroidDefaultsTests : IDisposable
     [Fact]
     public void Pages_AreRepairedOncePerGeneration_AndEachPageIsItsOwnBoundary()
     {
-        // A fails with a handler on its root, C fails with none (it must not throw), B is repaired after both.
+        // A fails with a handler on its root that itself throws, C fails with none (neither must throw), and B, tracked
+        // last (the sweep visits pages in the order they were tracked), is repaired after both.
         var hostA = new TestHost(MauiHandlers.CreateRegistry()).Render(Page("a", Label("a")));
         var hostC = new TestHost(MauiHandlers.CreateRegistry()).Render(Page("c", Label("c")));
         var hostB = new TestHost(MauiHandlers.CreateRegistry()).Render(Page("b", Label("b")));
         var failures = new List<Exception>();
         hostA.Root.UnhandledException += failures.Add;
+        hostA.Root.UnhandledException += _ => throw new InvalidOperationException("a throwing subscriber");
         var pageA = (ContentPage)hostA.RootView!;
         var pageC = (ContentPage)hostC.RootView!;
         var current = new PageWindow(Stale: false, ThemeDefault: true, Covered: false);

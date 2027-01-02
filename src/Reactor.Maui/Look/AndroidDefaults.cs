@@ -82,9 +82,10 @@ internal interface IDefaultsPlatform
 
     /// <summary>
     /// Rule 8: shows <paramref name="color"/> (a reference) as the page's native background, or with null removes the one
-    /// Reactor showed. A background Reactor didn't write is never replaced or removed. Whether anything changed.
+    /// Reactor showed. A background Reactor didn't write is never replaced or removed, except, on a modal page
+    /// (<paramref name="modal"/>), a theme's window color MAUI gave it. Whether anything changed.
     /// </summary>
-    bool ShowOnPage(object handler, object? color);
+    bool ShowOnPage(object handler, object? color, bool modal);
 
     /// <summary>Rule 8: repairs <paramref name="page"/> each time its platform view is attached to a window (once per view).</summary>
     void RepairOnAttach(object handler, ContentPage page);
@@ -295,7 +296,7 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
         if (OwnedPage(page) && shows && !window.Covered && platform.ContextOf(handler) is { } context
             && Snapshot(DefaultKey.PageBackground, context) is var reference && reference != NotAColor)
             color = reference;
-        if (!platform.ShowOnPage(handler, color)) return false;
+        if (!platform.ShowOnPage(handler, color, window.Modal)) return false;
         Writes++;
         return true;
     }
@@ -553,7 +554,7 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
 
         private static readonly ConditionalWeakTable<global::Android.Views.View, Shown> s_shown = [];
 
-        public bool ShowOnPage(object handler, object? color)
+        public bool ShowOnPage(object handler, object? color, bool modal)
         {
             var viewHandler = (IViewHandler)handler;
             var view = (global::Android.Views.View)viewHandler.PlatformView!;
@@ -576,8 +577,9 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
             if (ours && own!.Argb == argb) return false;
             if (current is not null && !ours)
             {
-                // Only a theme's window background MAUI gave the page (a modal's) is replaced, and only when stale.
-                if (activity is null || !WindowDefault(activity, current, out var shownArgb) || shownArgb == argb) return false;
+                // Only a theme's window background MAUI gave a modal page is replaced, and only when stale: on any other
+                // page a drawable Reactor didn't write is an app's, whatever its color.
+                if (!modal || activity is null || !WindowDefault(activity, current, out var shownArgb) || shownArgb == argb) return false;
             }
             var drawable = new global::Android.Graphics.Drawables.ColorDrawable(new global::Android.Graphics.Color(argb));
             view.Background = drawable;

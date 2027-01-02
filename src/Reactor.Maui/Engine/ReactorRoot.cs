@@ -241,7 +241,15 @@ public sealed partial class ReactorRoot
     internal void ReportCosmetic(string operation, Exception error)
     {
         Core.Diagnostics.DiagnosticLog.Warning(Core.Diagnostics.LogCategory.Reactor, operation, error.ToString());
-        UnhandledException?.Invoke(error);
+        try
+        {
+            UnhandledException?.Invoke(error);
+        }
+        catch (Exception subscriber)
+        {
+            // A throwing subscriber doesn't stop the work that reported (the rest of a sweep): logged as well.
+            Core.Diagnostics.DiagnosticLog.Warning(Core.Diagnostics.LogCategory.Reactor, operation, $"An UnhandledException subscriber threw: {subscriber}");
+        }
     }
 
     /// <summary>

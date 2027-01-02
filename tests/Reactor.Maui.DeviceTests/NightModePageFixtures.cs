@@ -23,7 +23,8 @@ public static partial class Fixtures
     [
         .. Renderers.Select(r => new Fixture($"Theme_SystemNightMode_PageFollows [{r.Name}]", c => NightModePageFollows(c, r.Create()), 180)),
         .. Renderers.Select(r => new Fixture($"Theme_SystemNightMode_AppPageBackgroundKept [{r.Name}]", c => NightModeAppPageBackgroundKept(c, r.Create()), 120)),
-        new("Theme_SystemNightMode_AppNativePageBackgroundKept", NightModeAppNativePageKept, 120),
+        new("Theme_SystemNightMode_AppNativePageBackgroundKept [color]", c => NightModeAppNativePageKept(c, "#E0F0FF"), 120),
+        new("Theme_SystemNightMode_AppNativePageBackgroundKept [native white]", c => NightModeAppNativePageKept(c, "#FFFFFF"), 120),
         new("Theme_SystemNightMode_AppColorAfterRepair [color]", c => NightModeAppColorAfterRepair(c, "color"), 120),
         new("Theme_SystemNightMode_AppColorAfterRepair [brush]", c => NightModeAppColorAfterRepair(c, "brush"), 120),
         new("Theme_SystemNightMode_AppColorAfterRepair [same color]", c => NightModeAppColorAfterRepair(c, "same color"), 120),
@@ -200,9 +201,11 @@ public static partial class Fixtures
 
     /// <summary>
     /// H1: a page's native background Reactor didn't write (an app's own page mapping, here set on the platform view) is
-    /// never replaced, after a runtime switch either. Android: the only platform rule 8 writes on.
+    /// never replaced, after a runtime switch either. "native white" is exactly the light theme's window color: on a page
+    /// that isn't a modal, a theme color is still the app's (verification round 2). Android: the only platform rule 8
+    /// writes on.
     /// </summary>
-    private static async Task NightModeAppNativePageKept(FixtureContext c)
+    private static async Task NightModeAppNativePageKept(FixtureContext c, string color)
     {
 #if !ANDROID
         await Task.CompletedTask;
@@ -212,15 +215,16 @@ public static partial class Fixtures
         await NightStartLight(c);
         c.Show(Page("an", VStack(8, Label("label").AutomationId("an-label")).Padding(12)) with { AutomationId = "an-page" }, MauiHandlers.CreateRegistry());
         var page = await Loaded<IView>(c, "an-page");
-        ((Android.Views.View)page.Handler!.PlatformView!).Background = new Android.Graphics.Drawables.ColorDrawable(Android.Graphics.Color.ParseColor("#E0F0FF"));
+        // A drawable of the app's own (as its page mapping would set), not a write into one Reactor may have shown.
+        ((Android.Views.View)page.Handler!.PlatformView!).Background = new Android.Graphics.Drawables.ColorDrawable(Android.Graphics.Color.ParseColor(color));
         await c.Settle(600);
         try
         {
             await FirstSwitch(AppTheme.Dark);
             await c.Settle(1500);
             Console.WriteLine($"#   dark: page bg {NightPlatform.Background(page)}, behind {NightPlatform.Behind(page)}");
-            Check(NightPlatform.Background(page) == "#E0F0FF", $"the app's native page background stays (#E0F0FF), got {NightPlatform.Background(page)}");
-            Check(NightPlatform.Behind(page) == "#E0F0FF", $"the page shows it, got {NightPlatform.Behind(page)}");
+            Check(NightPlatform.Background(page) == color, $"the app's native page background stays ({color}), got {NightPlatform.Background(page)}");
+            Check(NightPlatform.Behind(page) == color, $"the page shows it, got {NightPlatform.Behind(page)}");
         }
         finally
         {
