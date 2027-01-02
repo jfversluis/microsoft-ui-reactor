@@ -131,7 +131,24 @@ public static class Settle
 
     /// <param name="Changed">For an unsettled source: the digest lines that differed between the last two reads (before →
     /// after), so the report names what kept changing instead of only that something did.</param>
-    public sealed record Result(bool Settled, string Phase, int SourceReads, int Screenshots, TimeSpan Took, string? Changed = null);
+    public sealed record Result(bool Settled, string Phase, int SourceReads, int Screenshots, TimeSpan Took, string? Changed = null)
+    {
+        /// <summary>For unsettled pixels: the last two frames compared, for the report's evidence.</summary>
+        public (RgbaImage A, RgbaImage B)? Frames { get; init; }
+    }
+
+    /// <summary>Where two frames differ: the count and the bounding box of the differing pixels.</summary>
+    public static string Region(bool[] differing, int width, int count)
+    {
+        int x0 = int.MaxValue, y0 = int.MaxValue, x1 = -1, y1 = -1;
+        for (var i = 0; i < differing.Length; i++)
+        {
+            if (!differing[i]) continue;
+            int x = i % width, y = i / width;
+            if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y;
+        }
+        return x1 < 0 ? "no differing pixels" : $"{count} px differ within {x1 - x0 + 1} x {y1 - y0 + 1} at {x0},{y0}";
+    }
 
     static string Changes(string before, string after)
     {
@@ -157,9 +174,10 @@ public static class Settle
             var a = p.Screenshot(); shots++;
             p.Sleep(Interval);
             var b = p.Screenshot(); shots++;
-            var d = PixelDiff.Diff(a, b, tol: 0, masks);
+            var d = PixelDiff.Diff(a, b, tol: 0, masks, out var differing);
             if (!d.SizeMismatch && d.DiffPixels == 0) return new(true, "settled", reads, shots, p.Elapsed() - start);
-            if (p.Elapsed() - start > bound) return new(false, "pixels", reads, shots, p.Elapsed() - start);
+            if (p.Elapsed() - start > bound)
+                return new(false, "pixels", reads, shots, p.Elapsed() - start, d.SizeMismatch ? "frame size changed" : Region(differing, a.Width, d.DiffPixels)) { Frames = (a, b) };
             last = p.Source(); reads++;
         }
     }

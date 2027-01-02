@@ -96,7 +96,8 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                             // PF5 (rev 3.1, H5): an unsettled capture fails its checkpoint, with what kept changing
                             unsettled.Add(c.Name);
                             notes.Add($"{c.Name}: unsettled ({settle.Phase}, {settle.Took.TotalSeconds:0.0} s, {settle.SourceReads} source reads)");
-                            if (settle.Changed is { } ch && Directory.CreateDirectory(dir) is not null) File.WriteAllText(Path.Combine(dir, $"{c.Name}.unsettled.txt"), ch.Replace(" ‖ ", "\n") + "\n");
+                            if (settle.Changed is { } ch && Directory.CreateDirectory(dir) is not null) File.WriteAllText(Path.Combine(dir, $"{c.Name}.unsettled.txt"), $"{settle.Phase}: " + ch.Replace(" ‖ ", "\n") + "\n");
+                            if (settle.Frames is { } fr) { fr.A.SavePng(Path.Combine(dir, $"{c.Name}.unsettled-a.png")); fr.B.SavePng(Path.Combine(dir, $"{c.Name}.unsettled-b.png")); }
                         }
                         captures.Add(Observer.Observe(d, p, c.Name, manifest, matrix, appPackage, dir));
                         break;

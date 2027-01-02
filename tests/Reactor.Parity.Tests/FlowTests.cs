@@ -46,6 +46,8 @@ public class FlowTests
         var r = Settle.Wait(f.Probe, [], TimeSpan.FromSeconds(10));
         Assert.False(r.Settled);
         Assert.Equal("pixels", r.Phase);
+        Assert.Matches(@"^2 px differ within \d x 1 at \d,2$", r.Changed); // where it kept changing: row 2
+        Assert.NotNull(r.Frames);
         // the same animation under a mask settles
         var masked = new Fake { Shot = f.Shot };
         Assert.True(Settle.Wait(masked.Probe, [new PixelRect(0, 2, 8, 1)], TimeSpan.FromSeconds(10)).Settled);
