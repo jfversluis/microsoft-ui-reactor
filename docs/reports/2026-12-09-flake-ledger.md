@@ -666,9 +666,9 @@ No touch driver premise failure in 24 runs (7 in the 27 before).
 | 400–500k | 48 | 804 ms | 1092 ms |
 | 500–700k | 104 | 642 ms | 973 ms |
 
-The longest collection's reason, over those fixtures: 416 `InducedNotForced`, 152 `Induced`, 22 `InducedCompacting`. The handle count jumps with each carousel block: at the run's end, every Reactor carousel fixture's context is still alive on Windows (`Gate_CarouselView_*`, `CarouselView_* [controls]/[direct]` 231–249, the `CarouselView_*_Windows` block 393–416), and none on iOS. On Windows, `CarouselView_WithoutUseReactor_Windows` (MAUI's carousel on the same path, without Reactor's handler and port) doesn't leak. A focused diagnostic run (`maui/diag-flakes-3-leak`, 53228959214, 12 fixtures): 66 ports created and 66 disposed, every carousel handler disconnected and every list unloaded, yet 62 ports, 64 views and 62 native lists still alive after three forced collections. A heap dump's `gcroot` finds **no managed root** for any of them (53227747326), so they are held from the native side: something in the XAML tree keeps the lists alive, and the XAML reference tracker keeps their managed handlers and everything those reach, the fixture's context included. The late carousel block (fixtures 393–416), where most of the "different fixture each run" failures land, runs at 400–580k handles and 600–850 ms pauses. **Not fixed in this round:** the native root still has to be found (4g-3's port and handler). Expected effect: handles stay near 130k through the carousel blocks and late pauses drop to about 350 ms, below most fixtures' stall sensitivity. Also open: CsWinRT's `AddMemoryPressure(1000)` per `IObjectReference` under JIT, which drives the `InducedNotForced` collections (not added under NativeAOT).
+The longest collection's reason, over those fixtures: 416 `InducedNotForced`, 152 `Induced`, 22 `InducedCompacting`. The handle count jumps with each carousel block: at the run's end, every Reactor carousel fixture's context is still alive on Windows (`Gate_CarouselView_*`, `CarouselView_* [controls]/[direct]` 231–249, the `CarouselView_*_Windows` block 393–416), and none on iOS. On Windows, `CarouselView_WithoutUseReactor_Windows` (MAUI's carousel on the same path, without Reactor's handler and port) doesn't leak. A focused diagnostic run (`maui/diag-flakes-3-leak`, 53228959214, 12 fixtures): 66 ports created and 66 disposed, every carousel handler disconnected and every list unloaded, yet 62 ports, 64 views and 62 native lists still alive after three forced collections. A heap dump's `gcroot` finds **no managed root** for any of them (53227747326), so they are held from the native side: something in the XAML tree keeps the lists alive, and the XAML reference tracker keeps their managed handlers and everything those reach, the fixture's context included. The late carousel block (fixtures 393–416), where most of the "different fixture each run" failures land, runs at 400–580k handles and 600–850 ms pauses. **Not fixed in this round; fixed by PR #45** (spec 908 AB38; below, "Fixed by PR #45"): the native root was a delegate the port left on the view. Expected effect: handles stay near 130k through the carousel blocks and late pauses drop to about 350 ms, below most fixtures' stall sensitivity. Also open: CsWinRT's `AddMemoryPressure(1000)` per `IObjectReference` under JIT, which drives the `InducedNotForced` collections (not added under NativeAOT).
 
-### `Interaction_Pan_Values [direct]` (Windows): a collection between the press and the first update, open
+### `Interaction_Pan_Values [direct]` (Windows): a collection between the press and the first update, fixed by PR #45 (below)
 
 **Count.** Two failures in the 24 full runs with the injector (53213906072, 53220782308), both in the deliberate-stall leg, both "… at move 1 → no stall", and both with a 329–413 ms gen2 `InducedNotForced` in the fixture. This is a different signature from round 2's (4.227 over the band, after a 571 ms late move 1).
 
@@ -800,8 +800,50 @@ Seven dimensions plus a cross-family check (`files/pr43-review.md`); every item 
   `7317596a7` (53235241310). The main thread didn't answer for 30 s, 2.1 s into the Locked case's push, with no
   collection. It had 0 failures in 67 earlier iOS executions and passed at the two heads before. It touches no removed
   Reactor view (its pages are MAUI's to disconnect). Recorded; open if it recurs.
-- *Also open:* the Windows carousel leak (with impl-4g3), `Interaction_Pan_Values`' first-update clock, and
-  `CarouselView_Reload_Windows`.
+- *Also open:* `CarouselView_Reload_Windows`. The Windows carousel leak and `Interaction_Pan_Values`' first-update
+  clock were open here; PR #45 fixed both (next section).
+
+### Fixed by PR #45 (integration-4): the Windows carousel leak and the pan's first-update clock
+
+PR #45 (`maui/windows-carousel-leak`, gated at `a09382810`) was built on integration-3 alongside this round, and its
+spec notes (908 W48b) leave these two entries to the integration that takes both. That is integration-4
+(`docs/reports/2027-01-02-integration-4.md`).
+
+**The Windows carousel leak: fixed (spec 908 AB38).**
+- *The native root.* The port set a `Func<bool>` on the carousel view's owners (`MauiWriteOwners.Neutralizing`) that
+  captured the port, and `Dispose` never reset it. The view, held from the native side through the XAML tree, kept its
+  port and through it the native list, the handler and the fixture's context, with no managed root (the heap dump's
+  `gcroot` above). A seam bisection (53236352699, 53238547559) collected only with the delegate never set or no port.
+- *The fix.* The view holds no reference to its port: the handler's `ScrolledOpen` asks the controller's current port
+  whether MAUI's answer is neutralized (PR #45's review L7; the first fix reset the delegate at `Dispose`).
+- *The fixture,* `CarouselView_Unmounted_IsCollected_Windows` (6 mounts and unmounts, a forced full collection, plain
+  MAUI's carousel as the positive control): 6 of 6 alive before (53236253207), 0 of 6 after (53239977921, 53239987466,
+  and after L7 53278417696). Mutants: "no reset" 6 of 6 alive (53240514074), "the port keeps a view back-reference" 6
+  of 6 (53278409097).
+- *The suite's census* (this round's leak census): 58 of 445 fixture contexts alive at the end, 45 of them carousel
+  fixtures, 490,625 GC handles and a 52 MB heap (53240024070), against 13, none a carousel, 191,080 handles and 22 MB
+  with the fix (53240032918). So the late carousel block no longer runs at 400–580k handles.
+- *Gate:* #45's Windows gate ×3, 430/41/0 each (53278427078, 53278437975, 53278448046), the carousel fixtures 48 of 48.
+
+**`Interaction_Pan_Values`' first-update clock: fixed (spec 908 W48b, W48c).**
+- *The product part* (the "proposed fix" above): an update made before the pan's pointer moved waits for the move that
+  caused it (at most 100 ms, `PanMoveWait`) and takes the tracker's velocity, timed by `PointerPoint.Timestamp`. After a
+  stall XAML raises that move before the manipulation's `Started`, so the pointer's latest move since its press, once
+  it reaches the update's translation, is that move. Only an update no move completes is timed by the handling clock,
+  from its own press to its own handling.
+- *Positive control,* `Interaction_PanVelocity_UIStall_Windows` (a background thread's `SendInput` at 0.3 DIP/ms, the
+  UI thread blocked 450 ms right after the press): 0.028–0.031 before (53238133468, 53238143940); 0.43–0.60 for the
+  input's timestamped 0.41–0.60, the steady stretch 0.3, after (53249697045, 53249706121). Device mutants "no
+  pre-session move" (0.038, 53249715583) and "the handling clock" (0.031, 53249725493) fail.
+- *Residual, accepted (W48c):* `SendInput` stamps the press 17–30 ms late of the moves, so the first update can read up
+  to about 2× the finger's speed for a 60 ms step. `Interaction_Pan_Values` counts the estimated deliveries: none for
+  its 60 and 75 ms steps, at most one for its 16 ms steps. A hardware mouse's, touch's and pen's press are phase 9's.
+- *The driver part* (the mouse driver paused mid-drag by a collection) is not #45's: `WinInput.Drag` still paces
+  `SendInput` in the app, with no gap check of its own. A failure whose pointer trace shows an unintended gap between
+  moves (615 ms in the run above) is still the driver's, not the product's; routing `WinInput.Drag` through the injector
+  process is the remaining step.
+
+integration-4's Windows measurement (10 default suites with both #43's injector and #45's fix) is in its report.
 
 ## Tooling
 
