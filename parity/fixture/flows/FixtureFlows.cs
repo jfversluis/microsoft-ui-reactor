@@ -80,8 +80,7 @@ public static class FixtureFlows
         .WaitFor("fx_flip_tab")
         .Tap("fx_flip_tab")
         .WaitFor("fx_list")
-        .WaitFor("fx_item_00")
-        .Checkpoint("list");
+        .Checkpoint("list"); // no WaitFor(fx_item_00): NC-item-missing leaves it out, and the text oracle must say so
 
     // V-11 (PR2's contamination test, in every session): the app's preference and file must read clean at launch —
     // PR1's reset ran before it — then the flow writes both; the next session (or the port's) starts clean again or

@@ -55,7 +55,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                 switch (step)
                 {
                     case LaunchStep: break; // the session launched the app (PF6)
-                    case TapStep t: _pagesBefore = Pages(); Find(t.Id).Click(); break;
+                    case TapStep t: _pagesBefore = Pages(); Find(t.Id).Click(); if (p == PlatformKind.Windows) WindowsInput.Park(); break;
                     case WaitForPageStep w: WaitForPage(w.PageId); break;
                     case TypeStep t: Find(t.Id).SendKeys(t.Text); break;
                     case ClearStep c: Find(c.Id).Clear(); break;
@@ -64,11 +64,11 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                     case EndFocusStep e when p == PlatformKind.Android:
                         // V-7's Android sub-premise selects the route (rev 3.1): a neutral tap, then the keyboard hidden
                         Find(e.NeutralId).Click(); try { d.ExecuteScript("mobile: hideKeyboard"); } catch (WebDriverException) { } Thread.Sleep(300); break;
-                    case EndFocusStep e: Find(e.NeutralId).Click(); break;
+                    case EndFocusStep e: Find(e.NeutralId).Click(); if (p == PlatformKind.Windows) WindowsInput.Park(); break;
                     case BackStep when p is PlatformKind.Android or PlatformKind.Ios: d.Navigate().Back(); break;
-                    case TabStep t: _pagesBefore = Pages(); TabItem(t.Title).Click(); break;
-                    case FlyoutStep fl: _pagesBefore = Pages(); FlyoutItem(fl).Click(); WaitForPage(fl.PageId); break;
-                    case BackStep when p is PlatformKind.Windows: Find("NavigationViewBackButton").Click(); break;
+                    case TabStep t: _pagesBefore = Pages(); TabItem(t.Title).Click(); if (p == PlatformKind.Windows) WindowsInput.Park(); break;
+                    case FlyoutStep fl: _pagesBefore = Pages(); FlyoutItem(fl).Click(); if (p == PlatformKind.Windows) WindowsInput.Park(); WaitForPage(fl.PageId); break;
+                    case BackStep when p is PlatformKind.Windows: Find("NavigationViewBackButton").Click(); WindowsInput.Park(); break;
                     // UIKit's navigation-bar back button has the identifier BackButton; Mac2 has no W3C back.
                     case BackStep when p is PlatformKind.MacCatalyst: Find("BackButton").Click(); break;
                     case SetThemeStep th when ThemeControl.Controlled(p):

@@ -25,6 +25,23 @@ public static partial class WindowsInput
         Thread.Sleep(50);
     }
 
+    /// <summary>PR4a (rev 3.6): after a click the pointer is parked in the screen's bottom-right corner, off the app, so no
+    /// hover state or pointer-revealed chrome depends on where the last click was. ParityFixture's list: the
+    /// ScrollViewer's indicator showed under the resting pointer in one session and not the other (442 px, run 53244691588).</summary>
+    public static void Park()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        SetCursorPos(GetSystemMetrics(0 /* SM_CXSCREEN */) - 1, GetSystemMetrics(1 /* SM_CYSCREEN */) - 1);
+        Thread.Sleep(50);
+    }
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetCursorPos(int x, int y);
+
+    [LibraryImport("user32.dll")]
+    private static partial int GetSystemMetrics(int nIndex);
+
     public static void ShiftTap()
     {
         if (!OperatingSystem.IsWindows()) return;
