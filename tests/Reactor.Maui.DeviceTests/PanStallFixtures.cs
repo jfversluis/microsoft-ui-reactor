@@ -56,6 +56,15 @@ public static partial class Fixtures
             });
         });
         hit.AddHandler(Microsoft.UI.Xaml.UIElement.PointerPressedEvent, onPress, true);
+        // What the tracker is fed: each event's input timestamp and position, and when it was handled.
+        var raw = new List<string>();
+        var onRaw = new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
+        {
+            var p = e.GetCurrentPoint(null);
+            raw.Add($"{(p.Properties.IsLeftButtonPressed ? "" : "~")}{p.Position.X:0.#}@{p.Timestamp / 1000.0:0.#}h{clock.ElapsedMilliseconds}");
+        });
+        hit.AddHandler(Microsoft.UI.Xaml.UIElement.PointerPressedEvent, onRaw, true);
+        hit.AddHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent, onRaw, true);
         var sends = new List<(int Step, long Ms)>();
         try
         {
@@ -93,12 +102,14 @@ public static partial class Fixtures
         finally
         {
             hit.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerPressedEvent, onPress);
+            hit.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerPressedEvent, onRaw);
+            hit.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent, onRaw);
         }
         List<(PanGesture G, long Ms)> updates;
         lock (changed) updates = [.. changed];
         var move1 = sends.FirstOrDefault(s => s.Step == 1).Ms;
         var move2 = sends.FirstOrDefault(s => s.Step == 2).Ms;
-        Note($"sends [{string.Join(" ", sends.Select(s => $"{s.Step}@{s.Ms}"))}]; stall {stallStart}–{stallEnd} ms; Changed [{string.Join(" ", updates.Select(u => $"{u.G.Translation.X:0.#}:{u.G.Velocity.X:0.###}@{u.Ms}"))}]; speed {Speed:0.###} DIP/ms");
+        Note($"sends [{string.Join(" ", sends.Select(s => $"{s.Step}@{s.Ms}"))}]; stall {stallStart}–{stallEnd} ms; Changed [{string.Join(" ", updates.Select(u => $"{u.G.Translation.X:0.#}:{u.G.Velocity.X:0.###}@{u.Ms}"))}]; speed {Speed:0.###} DIP/ms; events (x@timestamp, h handled) [{string.Join(" ", raw.Take(14))}]");
         Check(stallStart >= 0 && move1 > stallStart && move1 < stallEnd, $"move 1 was sent during the UI thread's block (positive control: {move1} in {stallStart}–{stallEnd})");
         Check(updates.Count >= 3, $"the pan reported its updates ({updates.Count})");
         bool Near(double v) => v >= Speed * 0.75 && v <= Speed * 1.25;
