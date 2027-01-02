@@ -389,6 +389,7 @@ public static class Runner
 #endif
         Emit($"# the run's GC events: {GcEvents.Describe(0)}");
         Emit($"# the run's GC events by kind: {GcEvents.Histogram()}");
+        Emit($"# the run's GC phases: {GcEvents.Phases()}");
         GC.KeepAlive(ballast);
         Emit(FormattableString.Invariant($"# the run's GC: pause {GC.GetTotalPauseDuration().TotalMilliseconds:0} ms, collections {GC.CollectionCount(0)}/{GC.CollectionCount(1)}/{GC.CollectionCount(2)}, heap {GC.GetTotalMemory(false) / 1048576.0:0} MB, committed {GC.GetGCMemoryInfo().TotalCommittedBytes / 1048576.0:0} MB, server {System.Runtime.GCSettings.IsServerGC}, latency {System.Runtime.GCSettings.LatencyMode}"));
         Emit($"# passed {fixtures.Count - (from - 1) - failures - skips}, skipped {skips}, failed {failures}");
