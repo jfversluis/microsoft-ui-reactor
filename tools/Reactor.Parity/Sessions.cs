@@ -116,13 +116,14 @@ public static class Sessions
             "end tell",
         };
         // the app's process or window can take a moment to appear after the session starts (run 53269337460: Calculator's
-        // operators session read "Can't get window 1"), so it is asked again for up to 10 s
+        // operators session read "Can't get window 1"), and a set can answer empty (run 53282773000), so it is asked again
+        // for up to 10 s until the frame is the target
         var result = "";
         for (var i = 0; i < 10; i++)
         {
             if (i > 0) Thread.Sleep(1000);
             result = Foreign.Run("osascript", script.SelectMany(l => new[] { "-e", l })).Trim();
-            if (!result.Contains("execution error", StringComparison.Ordinal)) break;
+            if (result.Contains($"-> {MacWindowWidth}x{MacWindowHeight} ", StringComparison.Ordinal)) break;
         }
         Console.Error.WriteLine($"PX1 (Mac window): {result}");
         // the frame must be exactly the target, else every capture of the session has another size (fail, not compare)

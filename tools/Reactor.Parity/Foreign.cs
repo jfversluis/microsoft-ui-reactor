@@ -210,6 +210,9 @@ public static partial class Foreign
             proc.BeginOutputReadLine();
             proc.BeginErrorReadLine();
             if (!proc.WaitForExit(15000)) { lock (sb) sb.AppendLine("(still running after 15 s; not waited for)"); }
+            // the timed wait doesn't wait for the redirected output to drain; this does (run 53282773000: Mac PX1 read an
+            // empty answer from an osascript that had answered)
+            else proc.WaitForExit();
             lock (sb) return sb.ToString();
         }
         catch (Exception ex) { return "error: " + ex.Message; }
