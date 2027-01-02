@@ -10,6 +10,12 @@ using Windows.UI.Input.Preview.Injection;
 //     step after the last frame. Replies "moved <id> <maxGapMs> <qpc per frame…>" after the last move, and "released <id>
 //     <maxGapMs> <qpc>" after the release (the largest interval between two injections, press to release).
 //   up <id>   releases a kept gesture (its last frame is repeated every 16 ms until then, for at most 10 s).
+//   mouse <id> <window> <op>;<op>;...   a mouse script through SendInput (the flake ledger, round 4): "m x y" an absolute
+//     move (physical px), "d"/"u" the left button down/up, each at the script's time; "w <ms>" moves that time on by ms;
+//     "f <slot> <ms>" waits (at most 3 s) for the app to set signal slot 0 or 1 in the shared memory, then moves the time
+//     to at least that signal's QPC plus ms. Replies "mousedone <id> <latest ms> <qpc per m/d/u op…>" (latest: the most
+//     any op was sent after its time). The window guard applies before every op; a script that stops with the button
+//     down releases it.
 //   A gesture that can't go on (a bad command, an injection that threw, no valid target window, the target gone, a window
 //   in front that isn't the target's or one it owns, no window in front for 3 checks, the hold's 10 s cap) is released (cancelled once pressed) and answered "error <id> <reason>" instead of its later replies.
 // Arguments: <app pid> <app window handle>. The injector ends, releasing any contact it holds, when its input ends (the
@@ -21,6 +27,8 @@ using Windows.UI.Input.Preview.Injection;
 [DllImport("user32.dll")] static extern nint GetForegroundWindow();
 [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint window, out uint processId);
 [DllImport("user32.dll")] static extern nint GetAncestor(nint window, uint flags);
+[DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, MouseInput[] inputs, int size);
+[DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
 SetProcessDpiAwarenessContext(-4); // per-monitor aware v2: the points are physical pixels, as the app computes them
 
 var parent = args.Length > 0 ? args[0] : "0";
@@ -103,6 +111,19 @@ try
     foreach (var line in commands.GetConsumingEnumerable(ending.Token))
     {
         var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts is ["mouse", ..])
+        {
+            var mouseId = parts.Length > 1 && long.TryParse(parts[1], System.Globalization.CultureInfo.InvariantCulture, out var parsedMouse) ? parsedMouse : 0;
+            try
+            {
+                Mouse(mouseId, line);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                Reply($"error {mouseId} {e.GetType().Name}: {e.Message.ReplaceLineEndings(" ")}");
+            }
+            continue;
+        }
         if (parts is not ["gesture", ..]) continue;
         if (parts.Length < 2 || !long.TryParse(parts[1], System.Globalization.CultureInfo.InvariantCulture, out var id))
         {
@@ -123,6 +144,84 @@ catch (OperationCanceledException)
 {
 }
 return;
+
+void Mouse(long id, string line)
+{
+    // "mouse <id> <window> " then the ops.
+    var head = line.Split(' ', 4);
+    var window = (nint)long.Parse(head[2], System.Globalization.CultureInfo.InvariantCulture);
+    var ops = head.Length > 3 ? head[3].Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) : [];
+    var missingFront = 0;
+    var down = false;
+    var sent = new List<long>();
+    var latest = 0.0;
+    var target = Stopwatch.GetTimestamp();
+    static int Int(string s) => int.Parse(s, System.Globalization.CultureInfo.InvariantCulture);
+    void Input(uint flags, int dx, int dy)
+    {
+        if (Stop(window, ref missingFront) is { } why) throw new InvalidOperationException(why);
+        // Spun for the last 20 ms: a Sleep(1) can take a timer tick (15.6 ms), which moved inputs up to 10 ms late and the
+        // pan's steady speed 26% off.
+        while (Stopwatch.GetTimestamp() < target)
+        {
+            if (Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), target).TotalMilliseconds > 20) Thread.Sleep(1);
+            else Thread.SpinWait(200);
+        }
+        var inputs = new[] { new MouseInput { type = 0, mi = new MouseData { dx = dx, dy = dy, dwFlags = flags } } };
+        var now = Stopwatch.GetTimestamp();
+        if (SendInput(1, inputs, Marshal.SizeOf<MouseInput>()) != 1) throw new InvalidOperationException($"SendInput inserted nothing (error {Marshal.GetLastWin32Error()})");
+        latest = Math.Max(latest, Stopwatch.GetElapsedTime(target, now).TotalMilliseconds);
+        sent.Add(now);
+    }
+    try
+    {
+        foreach (var op in ops)
+        {
+            var a = op.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            switch (a[0])
+            {
+                case "m":
+                    int left = GetSystemMetrics(76), top = GetSystemMetrics(77), width = GetSystemMetrics(78), height = GetSystemMetrics(79);
+                    Input(0x1 | 0x8000 | 0x4000, (int)Math.Round((Int(a[1]) - left) * 65535.0 / Math.Max(1, width - 1)), (int)Math.Round((Int(a[2]) - top) * 65535.0 / Math.Max(1, height - 1)));
+                    break;
+                case "d":
+                    Input(0x2, 0, 0);
+                    down = true;
+                    break;
+                case "u":
+                    Input(0x4, 0, 0);
+                    down = false;
+                    break;
+                case "w":
+                    target += (long)(double.Parse(a[1], System.Globalization.CultureInfo.InvariantCulture) * Stopwatch.Frequency / 1000);
+                    break;
+                case "f":
+                    var at = 24 + 8 * Int(a[1]);
+                    var waited = Stopwatch.GetTimestamp();
+                    long signal;
+                    while ((signal = state.ReadInt64(at)) == 0)
+                    {
+                        if (Stopwatch.GetElapsedTime(waited).TotalMilliseconds > 3000) throw new InvalidOperationException($"signal {a[1]} not set within 3 s");
+                        if (ending.IsCancellationRequested) throw new InvalidOperationException("the app is gone");
+                        Thread.Sleep(1);
+                    }
+                    target = Math.Max(target, signal + (long)(double.Parse(a[2], System.Globalization.CultureInfo.InvariantCulture) * Stopwatch.Frequency / 1000));
+                    break;
+                default:
+                    throw new InvalidOperationException($"unknown mouse op '{op}'");
+            }
+        }
+        Reply(FormattableString.Invariant($"mousedone {id} {latest:0.0} {string.Join(' ', sent)}"));
+    }
+    finally
+    {
+        if (down)
+        {
+            var up = new[] { new MouseInput { type = 0, mi = new MouseData { dwFlags = 0x4 } } };
+            SendInput(1, up, Marshal.SizeOf<MouseInput>());
+        }
+    }
+}
 
 void Run(long id, string[] parts)
 {
@@ -239,4 +338,24 @@ void Run(long id, string[] parts)
         }
         injector.UninitializeTouchInjection();
     }
+}
+
+// SendInput's INPUT with its mouse member: the member is 8-aligned (its pointer-sized field), so it starts at 8 and the
+// INPUT is 40 bytes on 64-bit, the union's largest member being this one.
+[StructLayout(LayoutKind.Sequential)]
+struct MouseInput
+{
+    public uint type;
+    public MouseData mi;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+struct MouseData
+{
+    public int dx;
+    public int dy;
+    public uint mouseData;
+    public uint dwFlags;
+    public uint time;
+    public nint dwExtraInfo;
 }

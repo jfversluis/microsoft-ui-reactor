@@ -23,6 +23,7 @@ public static partial class Fixtures
         const int StepMs = 60;
         const int StallMs = 450;
         const double Speed = StepDip / StepMs; // 0.3 DIP/ms
+        var clockStart = System.Diagnostics.Stopwatch.GetTimestamp();
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var changed = new List<(PanGesture G, long Ms)>();
         void Add(PanGesture g)
@@ -52,9 +53,11 @@ public static partial class Fixtures
             queue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.High, () =>
             {
                 stallStart = clock.ElapsedMilliseconds;
+                TouchInjector.Signal(0);
                 stallBegan.Set();
                 Thread.Sleep(StallMs);
                 stallEnd = clock.ElapsedMilliseconds;
+                TouchInjector.Signal(1);
                 stallOver.Set();
             });
         });
@@ -69,10 +72,33 @@ public static partial class Fixtures
         hit.AddHandler(Microsoft.UI.Xaml.UIElement.PointerPressedEvent, onRaw, true);
         hit.AddHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent, onRaw, true);
         var sends = new List<(int Step, long Ms)>();
+        // The mouse from the injector's process when it runs (the flake ledger, round 4: a 271 ms collection paused the
+        // in-process driver's thread in the steady stretch, and one update's velocity read 0.199 for 0.3); in process
+        // otherwise (REACTOR_TOUCH_INJECTOR=inprocess, the mutant).
+        var viaInjector = TouchInjector.Available(out var inProcessWhy);
+        var driverLateMs = 0.0;
         try
         {
-            // The finger, off the UI thread: paced by the clock (not the timer's resolution).
-            await Task.Run(() =>
+            if (viaInjector)
+            {
+                TouchInjector.ClearSignals();
+                var ops = new List<string> { $"m {points[0].X} {points[0].Y}", "w 40", "d", $"w {StepMs}", "f 0 5", $"m {points[1].X} {points[1].Y}", "f 1 0" };
+                for (var i = 2; i <= Steps; i++)
+                {
+                    ops.Add($"w {StepMs}");
+                    ops.Add($"m {points[i].X} {points[i].Y}");
+                }
+                ops.Add("w 40");
+                ops.Add("u");
+                var (late, times) = await TouchInjector.Mouse(string.Join(";", ops),
+                    WinInput.WindowOf(native), TimeSpan.FromSeconds(15));
+                driverLateMs = late;
+                // The inputs: move 0, the press, then moves 1 to Steps, then the release.
+                long Ms(long qpc) => (long)System.Diagnostics.Stopwatch.GetElapsedTime(clockStart, qpc).TotalMilliseconds;
+                sends.Add((0, Ms(times[1])));
+                for (var i = 1; i <= Steps; i++) sends.Add((i, Ms(times[i + 1])));
+            }
+            else await Task.Run(() =>
             {
                 void Until(long ms)
                 {
@@ -113,6 +139,10 @@ public static partial class Fixtures
         lock (changed) updates = [.. changed];
         var move1 = sends.FirstOrDefault(s => s.Step == 1).Ms;
         Note($"sends [{string.Join(" ", sends.Select(s => $"{s.Step}@{s.Ms}"))}]; stall {stallStart}–{stallEnd} ms; Changed [{string.Join(" ", updates.Select(u => $"{u.G.Translation.X:0.#}:{u.G.Velocity.X:0.###}@{u.Ms}"))}]; speed {Speed:0.###} DIP/ms; events (x@timestamp, h handled) [{string.Join(" ", raw.Take(14).Select(r => $"{(r.Pressed ? "" : "~")}{r.X:0.#}@{r.Stamp:0.#}h{r.Handled}"))}]");
+        Note($"mouse driver: {(viaInjector ? $"the injector's process, inputs at most {driverLateMs:0.0} ms after their times" : $"in process ({inProcessWhy})")}");
+        // The driver's own premise, as the touch drivers' gap check: its inputs at their times. A step 5 ms short of its 60
+        // already moves its speed 9% (10 ms late read 26% over the finger's: the steady check's whole band).
+        if (driverLateMs >= 5) throw new CheckFailedException($"the mouse driver's premise: an input went {driverLateMs:0.0} ms after its time (at most 5; the injector's process)");
         Check(stallStart >= 0 && move1 > stallStart && move1 < stallEnd, $"move 1 was sent during the UI thread's block (positive control: {move1} in {stallStart}–{stallEnd})");
         Check(updates.Count >= 3, $"the pan reported its updates ({updates.Count})");
         bool Near(double v) => v >= Speed * 0.75 && v <= Speed * 1.25;

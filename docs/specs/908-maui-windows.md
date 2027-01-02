@@ -319,11 +319,19 @@ diagnostic comment lines on every platform. None of them is a result line, so th
 A full collection pauses every managed thread in the app, an injecting thread too (300–900 ms on the runner), and
 Windows lifts a contact left without a frame for about half a second. So `WinTouch.Drag` and `CarouselPlatform.Drag`
 send their frames to this process, which paces and injects them (`InputInjector` touch).
+`Interaction_PanVelocity_UIStall_Windows` sends its mouse there too (`SendInput`; the flake ledger, round 4: a 271 ms
+collection paused its in-process driver mid-drag).
 
 *Protocol:* one line per command on stdin, one reply line per event on stdout.
 - `gesture <id> <stepMs> <contacts> <frames> <keep> <hwnd> x y …` starts a gesture. The injector replies
   `moved <id> <maxGapMs> <qpc…>` after the last move, then `released <id> <maxGapMs> <qpc>`.
 - `up <id>` releases a kept gesture. The injector repeats its last frame every 16 ms until then, for at most 10 s.
+- `mouse <id> <hwnd> <op>;<op>;…` runs a mouse script: `m x y` an absolute move (physical pixels), `d` and `u` the left
+  button, each at the script's time; `w <ms>` moves that time on; `f <slot> <ms>` waits, at most 3 s, for the app to
+  set signal 0 or 1 (`TouchInjector.Signal`, its QPC in the shared memory), then moves the time to at least that QPC
+  plus ms. Each input is spun to its time for the last 20 ms (a `Sleep(1)` can take a 15.6 ms tick). The injector
+  replies `mousedone <id> <latestMs> <qpc…>`: how late the latest input went, and each input's time. The window check
+  below applies before every input, and a script that stops with the button down releases it.
 - `error <id> <reason>` replaces a gesture's later replies. The injector sends it, releasing (cancelling) any contact,
   when a command is bad, an injection throws, or the hold reaches its 10 s cap. It also sends it when a window check
   fails. On every frame, the window in front must belong to the app and have the same root owner
@@ -333,7 +341,7 @@ send their frames to this process, which paces and injects them (`InputInjector`
   front cancels a held gesture, and the main window in front lets it be released.
 
 A shared memory-mapped file, `Local\ReactorTouchInjector-<app pid>`, holds the current gesture's id, press QPC and
-release QPC, written before each event. The app reads whether the contacts are down, the frames injected so far and
+release QPC, written before each event, and the two mouse-script signals. The app reads whether the contacts are down, the frames injected so far and
 the release time without a reply: `WinTouch.IsDown`, `FramesInjected`, and `CarouselPlatform.LastLiftAt` for the
 current gesture.
 
