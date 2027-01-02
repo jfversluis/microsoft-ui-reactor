@@ -562,6 +562,7 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
             s_shown.TryGetValue(view, out var own);
             var ours = own is not null && ReferenceEquals(current, own.Drawable) && own.Drawable.Color.ToArgb() == own.Argb;
             if (!ours && own is not null) s_shown.Remove(view);
+            if (modal && !ours) NoteModalDefault(view, current);
             if (color is null)
             {
                 if (!ours) return false;
@@ -579,7 +580,7 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
             {
                 // Only a theme's window background MAUI gave a modal page is replaced, and only when stale: on any other
                 // page a drawable Reactor didn't write is an app's, whatever its color.
-                if (!modal || activity is null || !WindowDefault(activity, current, out var shownArgb) || shownArgb == argb) return false;
+                if (!modal || activity is null || !WindowDefault(view, activity, current, out var shownArgb) || shownArgb == argb) return false;
             }
             var drawable = new global::Android.Graphics.Drawables.ColorDrawable(new global::Android.Graphics.Color(argb));
             view.Background = drawable;
@@ -587,13 +588,36 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
             return true;
         }
 
-        // A modal page MAUI gives its theme's window background (ModalNavigationManager's SetWindowBackground, resolved when
-        // it is pushed) shows a color the activity's theme has had for a night mode: the window's at inflation, or one seen
-        // since. That is a theme's default, not an app's, so it is replaceable.
-        private static bool WindowDefault(global::Android.App.Activity activity, global::Android.Graphics.Drawables.Drawable current, out int shownArgb)
+        // The drawable MAUI gave each modal page (ModalNavigationManager's SetWindowBackground, resolved when it is pushed),
+        // weakly, recorded when Reactor first sees the page's background, and only if it is the theme's then: its constant
+        // state is the theme's window background's, or failing that its color is the theme's window color. A modal page
+        // whose first background isn't the theme's gets a record of nothing, so no later drawable is taken for MAUI's.
+        private sealed record ModalDefault(global::Android.Graphics.Drawables.ColorDrawable? Drawable);
+
+        private static readonly ConditionalWeakTable<global::Android.Views.View, ModalDefault> s_modalDefaults = [];
+
+        private static void NoteModalDefault(global::Android.Views.View view, global::Android.Graphics.Drawables.Drawable? current)
+        {
+            if (current is null || s_modalDefaults.TryGetValue(view, out _)) return;
+            s_modalDefaults.AddOrUpdate(view, new ModalDefault(current is global::Android.Graphics.Drawables.ColorDrawable color && IsThemes(view, color) ? color : null));
+        }
+
+        private static bool IsThemes(global::Android.Views.View view, global::Android.Graphics.Drawables.ColorDrawable drawable)
+        {
+            var context = view.Context!;
+            using var attributes = context.Theme!.ObtainStyledAttributes([global::Android.Resource.Attribute.WindowBackground]);
+            using var theme = attributes.GetDrawable(0);
+            if (theme?.GetConstantState() is { } state && drawable.GetConstantState() is { } shown && state.Equals(shown)) return true;
+            return ActivityWindows.WindowColor(context) == drawable.Color.ToArgb();
+        }
+
+        // Replaceable on a modal page: only the very drawable MAUI gave it (recorded above), and only while it still shows a
+        // color the activity's theme has had for a night mode (at inflation, or seen since). Any other drawable is an app's.
+        private static bool WindowDefault(global::Android.Views.View view, global::Android.App.Activity activity, global::Android.Graphics.Drawables.Drawable current, out int shownArgb)
         {
             shownArgb = 0;
             if (current is not global::Android.Graphics.Drawables.ColorDrawable shown) return false;
+            if (!s_modalDefaults.TryGetValue(view, out var recorded) || !ReferenceEquals(recorded.Drawable, shown)) return false;
             shownArgb = shown.Color.ToArgb();
             return ActivityWindows.Note(activity).IsThemeColor(shownArgb);
         }

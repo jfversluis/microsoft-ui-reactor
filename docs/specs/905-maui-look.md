@@ -1253,10 +1253,13 @@ a hard-coded palette.
      one, and a page whose app clears its background (`BackgroundColor = null`) loses Reactor's color.
    - **Modal pages.** A modal is in a window of its own, and MAUI gives a modal page with no background the
      theme's window background of the moment it is pushed (`SetWindowBackground`). So a modal page is kept at
-     the current theme's color whatever the activity's window shows: MAUI's drawable is replaced when it shows
-     a theme window color the activity has had for a night mode (at inflation, or seen since) that differs
-     from the current one, and left when it is already current (a modal pushed without a switch is plain
-     MAUI's).
+     the current theme's color whatever the activity's window shows. Provenance is by identity: the drawable
+     MAUI installed is recorded weakly when Reactor first sees the page's background, and only if it is the
+     theme's then (its `ConstantState` is the theme window background's, or its color the theme's window
+     color). Only that instance is replaced, and only while it shows a theme window color the activity has had
+     for a night mode (at inflation, or seen since) that differs from the current one; it is left when already
+     current (a modal pushed without a switch is plain MAUI's). Any other drawable on a modal, even a new one of
+     exactly a theme color, is the app's.
    - **Failures are cosmetic.** A page whose repair throws is logged (`DiagnosticLog.Warning`) and raised
      through its root's `UnhandledException` only when that has a handler (a subscriber that throws is logged
      too); it is never rethrown (the caller may be Java's attach callback), its tree stays mounted, and the
