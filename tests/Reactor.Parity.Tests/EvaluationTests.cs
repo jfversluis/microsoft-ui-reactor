@@ -106,10 +106,22 @@ public class EvaluationTests
         Assert.Null(ThemeControl.Parse(PlatformKind.Windows, "ERROR: The system was unable to find the specified registry key or value."));
         Assert.Equal(Theme.Dark, ThemeControl.Parse(PlatformKind.MacCatalyst, "Dark\n"));
         Assert.Equal(Theme.Light, ThemeControl.Parse(PlatformKind.MacCatalyst, "light"));
-        // an absent AppleInterfaceStyle is light, in both messages defaults uses; any other failure stays one
-        Assert.Equal((0, "light"), ThemeControl.MacDefaultsAbsent((1, "Error: Could not find key 'AppleInterfaceStyle' in domain 'kCFPreferencesAnyApplication'.\nDefaults have not been changed."), "light"));
-        Assert.Equal((0, "light"), ThemeControl.MacDefaultsAbsent((1, "The domain/default pair of (kCFPreferencesAnyApplication, AppleInterfaceStyle) does not exist"), "light"));
-        Assert.Equal((1, "Permission denied"), ThemeControl.MacDefaultsAbsent((1, "Permission denied"), "light"));
+        // System Events' dark mode as a read-back; an error or an unexpected answer stays a failure
+        Assert.Equal((0, "dark"), ThemeControl.MacDarkMode((0, "true\n")));
+        Assert.Equal((0, "light"), ThemeControl.MacDarkMode((0, "false")));
+        Assert.Equal(1, ThemeControl.MacDarkMode((0, "missing value")).Exit);
+        Assert.Equal((1, "execution error: not allowed (-1743)"), ThemeControl.MacDarkMode((1, "execution error: not allowed (-1743)")));
+    }
+
+    [Fact] // rev 3.6: a switch must reach the pixels — a dark page reads dark, a light one light, a half-and-half neither
+    public void TheRenderedThemeComesFromThePixels()
+    {
+        Assert.Equal(Theme.Dark, ThemeControl.Rendered(RgbaImage.Solid(10, 10, 0x12, 0x12, 0x12)).Theme);
+        Assert.Equal(Theme.Light, ThemeControl.Rendered(RgbaImage.Solid(10, 10, 0xF3, 0xF3, 0xF3)).Theme);
+        var mixed = RgbaImage.Solid(10, 10, 0x12, 0x12, 0x12);
+        for (var y = 0; y < 10; y++) for (var x = 0; x < 6; x++) mixed.Set(x, y, 0xFF, 0xFF, 0xFF);
+        Assert.Equal(Theme.Light, ThemeControl.Rendered(mixed).Theme); // the majority decides
+        Assert.Null(ThemeControl.Rendered(RgbaImage.Solid(10, 10, 0x80, 0x80, 0x80)).Theme);
     }
 
     [Fact] // rev 3.5: Windows' and Mac's theme is the signed-in user's setting, so the harness touches it only on a CI runner

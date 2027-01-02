@@ -95,8 +95,10 @@ public static class Sessions
     }
 
     /// <summary>PX1 on Mac Catalyst: the window's frame varied between sessions (run 53224664399: one session's window
-    /// captured 1024 × 674, every other 1024 × 677), so both apps' windows get the same position and size at launch.</summary>
-    public const int MacWindowWidth = 1024, MacWindowHeight = 677;
+    /// captured 1024 × 674, every other 1024 × 677), so both apps' windows get the same position and size at launch. Rev 3.6:
+    /// 677 didn't hold — a window that launched at 674 could only be set to 676 (run 53247985791) — so the frame fits the
+    /// runner's visible area (menu bar and Dock) with room to spare, and is verified after it's set.</summary>
+    public const int MacWindowWidth = 1024, MacWindowHeight = 640;
 
     static void NormalizeMacWindow(string bundleId)
     {
@@ -109,10 +111,15 @@ public static class Sessions
             "  set position of w to {0, 25}",
             $"  set size of w to {{{MacWindowWidth}, {MacWindowHeight}}}",
             "  set {aw, ah} to size of w",
-            "  return (bw as text) & \"x\" & (bh as text) & \" -> \" & (aw as text) & \"x\" & (ah as text)",
+            "  set {ax, ay} to position of w",
+            "  return (bw as text) & \"x\" & (bh as text) & \" -> \" & (aw as text) & \"x\" & (ah as text) & \" at \" & (ax as text) & \",\" & (ay as text)",
             "end tell",
         };
-        Console.Error.WriteLine($"PX1 (Mac window): {Foreign.Run("osascript", script.SelectMany(l => new[] { "-e", l })).Trim()}");
+        var result = Foreign.Run("osascript", script.SelectMany(l => new[] { "-e", l })).Trim();
+        Console.Error.WriteLine($"PX1 (Mac window): {result}");
+        // the frame must be exactly the target, else every capture of the session has another size (fail, not compare)
+        if (!result.Contains($"-> {MacWindowWidth}x{MacWindowHeight} ", StringComparison.Ordinal))
+            throw new InvalidOperationException($"PX1: the Mac window couldn't be set to {MacWindowWidth}x{MacWindowHeight}: {result}");
         Thread.Sleep(500);
     }
 

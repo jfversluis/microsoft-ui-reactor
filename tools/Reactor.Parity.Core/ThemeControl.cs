@@ -47,11 +47,22 @@ public static class ThemeControl
     public static bool Controlled(PlatformKind platform, bool onCiRunner) =>
         platform is PlatformKind.Android or PlatformKind.Ios || (onCiRunner && platform is PlatformKind.Windows or PlatformKind.MacCatalyst);
 
-    /// <summary>`defaults` exits 1 when AppleInterfaceStyle is absent, which is light: "Could not find key …" (delete and
-    /// read on current macOS, run 53244691588) or "… does not exist" (older read). Anything else stays a failure.</summary>
-    public static (int Exit, string Output) MacDefaultsAbsent((int Exit, string Output) r, string asLight) =>
-        r.Exit != 0 && (r.Output.Contains("Could not find key", StringComparison.OrdinalIgnoreCase) || r.Output.Contains("does not exist", StringComparison.OrdinalIgnoreCase))
-            ? (0, asLight) : r;
+    /// <summary>System Events' <c>dark mode of appearance preferences</c> ("true"/"false") as a read-back (rev 3.6).</summary>
+    public static (int Exit, string Output) MacDarkMode((int Exit, string Output) r) =>
+        r.Exit != 0 ? r : r.Output.Trim() switch { "true" => (0, "dark"), "false" => (0, "light"), var o => (1, $"unexpected dark mode '{o}'") };
+
+    /// <summary>Rev 3.6: which theme a capture rendered in, by its median luminance (dark below 96, light above 160, else
+    /// undecided) — the check that a theme switch reached the pixels, not just the setting (Mac's `defaults` route read
+    /// back Dark while the app rendered light, run 53247985791).</summary>
+    public static (Theme? Theme, int Median) Rendered(RgbaImage img)
+    {
+        var hist = new int[256];
+        var p = img.Pixels;
+        for (var i = 0; i < p.Length; i += 4) hist[(p[i] * 299 + p[i + 1] * 587 + p[i + 2] * 114) / 1000]++;
+        int half = img.Width * img.Height / 2, acc = 0, median = 0;
+        for (; median < 256; median++) { acc += hist[median]; if (acc > half) break; }
+        return (median < 96 ? Theme.Dark : median > 160 ? Theme.Light : null, median);
+    }
 
     /// <summary>A CI runner: <c>CI=true</c> or <c>GITHUB_ACTIONS=true</c>.</summary>
     public static bool OnCiRunner =>

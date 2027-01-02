@@ -16,17 +16,16 @@ public static class DeviceTheme
         PlatformKind.Windows when ThemeControl.Controlled(platform) => new(
             t => Foreign.RunWithExit("reg", ["add", Personalize, "/v", "AppsUseLightTheme", "/t", "REG_DWORD", "/d", t == Theme.Dark ? "0" : "1", "/f"]),
             () => Foreign.RunWithExit("reg", ["query", Personalize, "/v", "AppsUseLightTheme"])),
+        // rev 3.6: `defaults write -g AppleInterfaceStyle Dark` read back Dark but new processes still launched light (run
+        // 53247985791), so the system appearance itself, through System Events (the runner already lets osascript drive it)
         PlatformKind.MacCatalyst when ThemeControl.Controlled(platform) => new(
-            t => t == Theme.Dark
-                ? Foreign.RunWithExit("defaults", ["write", "-g", "AppleInterfaceStyle", "Dark"])
-                : Absent(Foreign.RunWithExit("defaults", ["delete", "-g", "AppleInterfaceStyle"]), "deleted"),
-            () => Absent(Foreign.RunWithExit("defaults", ["read", "-g", "AppleInterfaceStyle"]), "light")),
+            t => Foreign.RunWithExit("osascript", ["-e", $"tell application \"System Events\" to tell appearance preferences to set dark mode to {(t == Theme.Dark ? "true" : "false")}"]),
+            () => ThemeControl.MacDarkMode(Foreign.RunWithExit("osascript", ["-e", "tell application \"System Events\" to tell appearance preferences to get dark mode"]))),
         _ => null,
     };
 
     const string Personalize = @"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 
-    static (int, string) Absent((int Exit, string Output) r, string asLight) => ThemeControl.MacDefaultsAbsent(r, asLight);
 
     static string[] Adb(string? udid) => udid is null ? [] : ["-s", udid];
 

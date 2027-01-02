@@ -75,6 +75,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                     {
                         // PF3 (rev 3.2, J4): the switch must succeed and read back, else the step fails
                         ThemeControl.Apply(p, th.Theme, DeviceTheme.Ops(p, Foreign.DeviceUdid)!);
+                        _theme = th.Theme;
                         // relaunched on both platforms (rev 3.5), so the app starts in that theme: the harness never
                         // exercises a runtime switch (named coverage loss loss:runtime-theme-switch)
                         if (p == PlatformKind.Windows)
@@ -105,7 +106,12 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                             if (settle.Changed is { } ch && Directory.CreateDirectory(dir) is not null) File.WriteAllText(Path.Combine(dir, $"{c.Name}.unsettled.txt"), $"{settle.Phase}: " + ch.Replace(" ‖ ", "\n") + "\n");
                             if (settle.Frames is { } fr) { fr.A.SavePng(Path.Combine(dir, $"{c.Name}.unsettled-a.png")); fr.B.SavePng(Path.Combine(dir, $"{c.Name}.unsettled-b.png")); }
                         }
-                        captures.Add(Observer.Observe(d, p, c.Name, manifest, matrix, appPackage, dir));
+                        var cap = Observer.Observe(d, p, c.Name, manifest, matrix, appPackage, dir);
+                        captures.Add(cap);
+                        // rev 3.6: after a SetTheme the capture must have rendered in that theme, else the switch never
+                        // reached the app (a failed expectation: a flow defect on the original)
+                        if (_theme is { } want && ThemeControl.Rendered(RgbaImage.Load(cap.Screenshot)) is var (got, median) && got != want)
+                            failed.Add($"{c.Name}: SetTheme({want}) but the capture rendered {(got?.ToString() ?? "neither")} (median luminance {median})");
                         break;
                     }
                     default:
@@ -157,6 +163,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
     TimeSpan Elapsed() => _clock.Elapsed;
 
     string? _pagesBefore;
+    Theme? _theme;
 
     // the validated current page, as the observer computes it (rev 3.1 minor): on iOS with the JSON source's identifier set
     string Pages()
