@@ -67,6 +67,9 @@ public static class RunMode
         var checkpoints = new List<CheckpointReport>();
         var coverage = new List<CoverageEntry>();
         var notes = new List<string>();
+        // what the run measured (sentinel readings, their regions, the launch checks): evidence, never a sign of trouble —
+        // a control's verdict reads "notes" as an unclean run (rev 3.10)
+        var evidence = new List<string>();
         var failures = new List<FlowFailure>();
         var retries = new List<RetryRecord>();
         void Fail(string flow, string side, string kind, string detail) => failures.Add(new(appName, platform.ToString(), flow, side, kind, detail));
@@ -87,9 +90,9 @@ public static class RunMode
         {
             var v = ThemeSentinels.Judge(r.ThemeReadings, r.SentinelMisses, r.PostSwitch, Obligations);
             // the readings themselves, for the report (the sentinels' evidence)
-            foreach (var x in r.ThemeReadings) notes.Add($"{x.Checkpoint} ({side}): sentinel {x.Sentinel} {x.Before.Median:0}→{x.After.Median:0} (uniform {x.Before.Uniform:P0}/{x.After.Uniform:P0})");
+            foreach (var x in r.ThemeReadings) evidence.Add($"{x.Checkpoint} ({side}): sentinel {x.Sentinel} {x.Before.Median:0}→{x.After.Median:0} (uniform {x.Before.Uniform:P0}/{x.After.Uniform:P0})");
             foreach (var m in r.SentinelMisses) notes.Add($"{m.Checkpoint} ({side}): sentinel {m.Sentinel} not read: {m.Reason}");
-            foreach (var g in r.SentinelRegions.Distinct()) notes.Add($"{flow} ({side}) {(g.StartsWith(LaunchConfig.Id, StringComparison.Ordinal) ? "launch check" : "sentinel region")}: {g}");
+            foreach (var g in r.SentinelRegions.Distinct()) evidence.Add($"{flow} ({side}) {(g.StartsWith(LaunchConfig.Id, StringComparison.Ordinal) ? "launch check" : "sentinel region")}: {g}");
             foreach (var cp in v.Invariant)
                 coverage.Add(new(platform.ToString(), $"{cp} ({side})", CoverageKind.Uncovered, "theme-invariant: no theme sentinel validated at this checkpoint (rev 3.7, 3.8)"));
             if (side == "original" && r.PostSwitch.Count > 0 && pixels.Entry is null) notes.Add($"{flow}: theme sentinels judged at the floor ({ThemeSentinels.Floor}) at every post-switch checkpoint: no calibrated profile");
@@ -234,13 +237,14 @@ public static class RunMode
                     ["tolAbsorbs"] = pixels.Entry is { } te ? (te.Absorbed.Count == 0 ? "nothing" : string.Join("; ", te.Absorbed.Select(x => $"{x.Checkpoint} {x.Pixels} px at Δ{x.MaxDelta}"))) : "",
                     ["controlMargins"] = pixels.Entry is { } tm ? string.Join("; ", tm.Controls.Select(c => $"{c.App}/{c.Name} {(c.Caught ? "" : "NOT ")}caught {c.Detail}")) : "",
                     ["thresholdsSource"] = a.Optional("thresholds-book") ?? a.Optional("thresholds") ?? (pixels.Mode == PixelMode.Measure ? "measure" : ""),
-                    ["profileFields"] = pixels.Profile is null ? "" : string.Join("; ", pixels.Profile.Hard.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => $"{k.Key}={k.Value}")), ["portMutant"] = a.Optional("port-mutant") ?? "", ["portApp"] = portApp, ["winInput"] = platform == PlatformKind.Windows ? Environment.GetEnvironmentVariable("PARITY_WIN_INPUT") ?? "mouse" : "n/a", ["notes"] = string.Join(" | ", notes), ["statusBar"] = statusBar ? string.Join(" | ", notesPrefix) : "not normalized (--no-status-bar)" }),
+                    ["profileFields"] = pixels.Profile is null ? "" : string.Join("; ", pixels.Profile.Hard.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => $"{k.Key}={k.Value}")), ["portMutant"] = a.Optional("port-mutant") ?? "", ["portApp"] = portApp, ["winInput"] = platform == PlatformKind.Windows ? Environment.GetEnvironmentVariable("PARITY_WIN_INPUT") ?? "mouse" : "n/a", ["notes"] = string.Join(" | ", notes), ["evidence"] = string.Join(" | ", evidence), ["statusBar"] = statusBar ? string.Join(" | ", notesPrefix) : "not normalized (--no-status-bar)" }),
             [new(appName, platform.ToString(), failed ? CellStatus.Failed : CellStatus.Passed)],
             coverage.GroupBy(c => (c.Platform, c.Subject, c.Kind))
                 .Select(g => new CoverageEntry(g.Key.Platform, g.Key.Subject, g.Key.Kind, $"{g.Count()} checkpoint(s), e.g. {g.First().Detail}"))
                 .OrderBy(c => c.Subject, StringComparer.Ordinal).ToList(), checkpoints, [], retries) { FlowFailures = failures };
         ReportWriter.Write(report, outRoot);
         foreach (var n in notes) Console.Error.WriteLine(n);
+        foreach (var n in evidence) Console.Error.WriteLine(n);
         // every structured failure in the log too (run 53224664399: Calculator iOS exited 1 with 8/8 checkpoints passed and
         // its artifact lost, so nothing said why)
         foreach (var f in failures) Console.Error.WriteLine($"flow failure: {f.Flow}/{f.Side}: {f.Kind}: {f.Detail}");

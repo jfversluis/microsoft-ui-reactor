@@ -261,7 +261,7 @@ public static class Chrome
                         || e.Name.LocalName is "TitleBar" or "TabItem" or "AppBar")
                     .Select(R).Where(r => r.W > 0 && r.H > 0)
                     .Select(r => r with { X = content.X, W = content.W }) // rows of the window
-                    .ToList();
+                    .Distinct().ToList();
                 return (new(content, bars), null);
             }
         }
