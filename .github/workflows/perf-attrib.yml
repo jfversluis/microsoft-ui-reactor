@@ -1,7 +1,6 @@
-# Temporary attribution run (not for merge): the fork stack's cost on the new upstream main (sync 2), and
-# upstream's own drift since sync 1. Mirrors perf-compare.yml's shards (trusted scripts from this branch = upstream
-# main 3cc7e955 + this file; base and head each in their own worktree; interleaved on one runner per job).
-name: Perf attribution (sync 2)
+# Temporary attribution run (not for merge): integration-4's cost on upstream main 3cc7e955 (the sync 2 base).
+# Mirrors perf-compare.yml's shards (trusted scripts from this branch = upstream main 3cc7e955 + this file; base and head each in their own worktree; interleaved on one runner per job).
+name: Perf attribution (integration-4)
 on:
   push:
     branches: ['perf/attrib-*']
@@ -16,10 +15,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: 'jit-stocks-e upstream 3cc7e955 vs sync2', legs: 'Headline,SkipFloor,RowMemo', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '71338b4bec54f4904ec1d845078146184970898b' }
-          - { name: 'jit-stocks-f upstream 3cc7e955 vs sync2', legs: 'Headline,SkipFloor,RowMemo', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '71338b4bec54f4904ec1d845078146184970898b' }
-          - { name: 'aot-stocks-c upstream 3cc7e955 vs sync2', legs: 'Headline,SkipFloor', mode: aot, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '71338b4bec54f4904ec1d845078146184970898b' }
-          - { name: 'jit-micro upstream 3cc7e955 vs sync2', legs: 'Micro', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '71338b4bec54f4904ec1d845078146184970898b' }
+          - { name: 'jit-stocks-a upstream 3cc7e955 vs int4', legs: 'Headline,SkipFloor,RowMemo', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7bd2f74ee070cc1fec0eb9ef91ba6de4a47d9d8e' }
+          - { name: 'jit-stocks-b upstream 3cc7e955 vs int4', legs: 'Headline,SkipFloor,RowMemo', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7bd2f74ee070cc1fec0eb9ef91ba6de4a47d9d8e' }
+          - { name: 'aot-stocks-a upstream 3cc7e955 vs int4', legs: 'Headline,SkipFloor', mode: aot, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7bd2f74ee070cc1fec0eb9ef91ba6de4a47d9d8e' }
+          - { name: 'aot-stocks-b upstream 3cc7e955 vs int4', legs: 'Headline,SkipFloor', mode: aot, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7bd2f74ee070cc1fec0eb9ef91ba6de4a47d9d8e' }
+          - { name: 'jit-workloads upstream 3cc7e955 vs int4', legs: 'KeyedList,Flex,DataGrid', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7bd2f74ee070cc1fec0eb9ef91ba6de4a47d9d8e' }
+          - { name: 'aot-keyed upstream 3cc7e955 vs int4', legs: 'KeyedList', mode: aot, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7bd2f74ee070cc1fec0eb9ef91ba6de4a47d9d8e' }
+          - { name: 'aot-flex upstream 3cc7e955 vs int4', legs: 'Flex', mode: aot, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7bd2f74ee070cc1fec0eb9ef91ba6de4a47d9d8e' }
+          - { name: 'aot-datagrid upstream 3cc7e955 vs int4', legs: 'DataGrid', mode: aot, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7bd2f74ee070cc1fec0eb9ef91ba6de4a47d9d8e' }
+          - { name: 'jit-micro upstream 3cc7e955 vs int4', legs: 'Micro', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7bd2f74ee070cc1fec0eb9ef91ba6de4a47d9d8e' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
