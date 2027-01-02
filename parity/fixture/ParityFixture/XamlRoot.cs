@@ -20,9 +20,8 @@ public static class XamlRoot
     {
         var root = new ContentPage { Title = "Nav", AutomationId = "fx_page_nav" };
         var nav = new NavigationPage(root) { Title = "Nav" };
-        var push = new Button { Text = "Push", AutomationId = "fx_push" };
+        var push = new Button { Text = "Push", AutomationId = FieldsPage.PushId };
         var modal = new Button { Text = "Modal", AutomationId = "fx_modal" };
-        FieldsPage.InjectActionFailure(push);
         push.Clicked += async (_, _) =>
         {
             if (Mutant.Is("nc-nav-modal")) await root.Navigation.PushModalAsync(Level1(root));

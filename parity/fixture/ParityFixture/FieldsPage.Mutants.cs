@@ -27,10 +27,9 @@ public partial class FieldsPage
     /// <summary>H2's control (rev 3.1), NC-noop-action: navigation is unchanged, but the flow's action fails — the push
     /// button is renamed, so <c>WaitFor("fx_push")</c> fails before any capture; the control must stay Inconclusive, never
     /// Caught (a failed action is not a navigation difference).</summary>
-    internal static void InjectActionFailure(Button push)
-    {
-        if (Mutant.Is("nc-noop-action")) push.AutomationId = "fx_push_renamed";
-    }
+    /// <remarks>An id, not a later rename: MAUI lets an AutomationId be set only once (run 53225882982: the rename threw
+    /// at launch on Windows, 0xC000027B).</remarks>
+    internal static string PushId => Mutant.Is("nc-noop-action") ? "fx_push_renamed" : "fx_push";
 
     static void Replace(View old, View replacement)
     {
