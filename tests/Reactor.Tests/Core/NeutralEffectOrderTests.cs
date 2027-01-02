@@ -4,10 +4,12 @@ using Xunit;
 namespace Microsoft.UI.Reactor.Tests.Core;
 
 /// <summary>
-/// Spec 901 §13.8 (upstream #1918/#1959): the order component effects run in, which both renderers take from
-/// the core. Each component renders through the shared kernel with a host that queues it the way WinUI's and
-/// MAUI's do (the attempt begins before the render, the component is queued right after it, before its output
-/// is reconciled), then the queue runs after the "commit".
+/// Spec 901 §13.8 (upstream #1918/#1959): the core's part of the effect order both renderers share. The
+/// kernel begins a component's attempt before it renders and hands it to the host's <c>FlushEffects</c>
+/// before <c>TryRender</c> returns, so the component is queued before the renderer reconciles its output
+/// and its children render; <see cref="EffectQueue{TEntry}"/> supersedes an entry when its node renders
+/// again and refuses one from a superseded render. The renderer-level order (the same tree on MAUI's engine)
+/// is pinned by the MAUI engine tests; WinUI's by the lifecycle selftests.
 /// </summary>
 public class NeutralEffectOrderTests
 {
@@ -74,6 +76,17 @@ public class NeutralEffectOrderTests
     }
 
     [Fact]
+    public void TheKernelQueuesAComponentBeforeTryRenderReturns()
+    {
+        // Before the renderer gets the output back, and so before any child can render and queue.
+        Render("root", 1);
+
+        Assert.Equal(1, _queue.Count);
+        Assert.Same(_nodes["root"], _queue[0].Node);
+        Assert.True(_queue.IsCurrent(0));
+    }
+
+    [Fact]
     public void Effects_RunInRenderOrder_AParentBeforeItsChildren_SiblingsInOrder()
     {
         Render("root", 1,
@@ -95,7 +108,26 @@ public class NeutralEffectOrderTests
         Render("b", 2);
         Render("a", 3);
 
+        Assert.Equal(3, _queue.Count);
+        Assert.False(_queue.IsCurrent(0));
         Assert.Equal("b,a", Commit());
+    }
+
+    [Fact]
+    public void AnEntryFromASupersededRender_IsRefused()
+    {
+        // A render effect can render the component again before its first render's entry is queued: the
+        // effects then belong to the later render, so the earlier one's entry is refused.
+        var node = new ComponentNode { Context = new RenderContext() };
+        int first = EffectQueue<Entry>.BeginRender(node);
+        node.Context.BeginRender(static () => { });
+        node.Context.UseEffect(static () => { }, 1);
+        int second = EffectQueue<Entry>.BeginRender(node);
+
+        Assert.False(_queue.TryAdd(new(node, first)));
+        Assert.Equal(0, _queue.Count);
+        Assert.True(_queue.TryAdd(new(node, second)));
+        Assert.Equal(0, node.QueuedEffect);
     }
 
     [Fact]

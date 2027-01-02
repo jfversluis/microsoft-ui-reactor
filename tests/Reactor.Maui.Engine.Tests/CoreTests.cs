@@ -269,6 +269,35 @@ public sealed class OrderNode : Component<OrderProps>
     }
 }
 
+/// <summary>Renders <see cref="RerenderingChild"/>, which sets this component's state while it renders.</summary>
+public sealed class RerenderedParent : Component<Probe>
+{
+    public override Element Render()
+    {
+        var (value, set) = UseState(0);
+        Props.Setters["parent"] = set;
+        UseEffect(() => Props.Log.Add($"parent {value}"), value);
+        return new BoxElement(new TextElement($"parent {value}"), Component<RerenderingChild, Probe>(Props));
+    }
+}
+
+public sealed class RerenderingChild : Component<Probe>
+{
+    public override Element Render()
+    {
+        var (value, set) = UseState(0);
+        Props.Setters["child"] = set;
+        UseEffect(() => Props.Log.Add($"child {value}"), value);
+        var asked = UseRef(false);
+        if (value == 1 && !asked.Current)
+        {
+            asked.Current = true;
+            Props.Setters["parent"](2);
+        }
+        return new TextElement($"child {value}");
+    }
+}
+
 public sealed record HookOrderProps(bool ExtraHook);
 
 public sealed class ConditionalHook : Component<HookOrderProps>
@@ -314,9 +343,14 @@ public sealed class ChangingChild : Component<ObservedProps>
 {
     public override Element Render()
     {
-        // Its effect runs after the commit: a change the parent's subscription, in place since the
-        // parent's render, must see.
-        UseEffect(() => Props.Source.Value = 1, Array.Empty<object>());
+        // Changes the source while it renders, before anything commits or any component effect runs: only a
+        // subscription made right after the parent's render (UseRenderEffect) can see it.
+        var changed = UseRef(false);
+        if (!changed.Current)
+        {
+            changed.Current = true;
+            Props.Source.Value = 1;
+        }
         return new TextElement("child");
     }
 }
@@ -327,9 +361,8 @@ public class EffectTests
     public void ABuiltInSubscription_IsInPlaceBeforeTheChildrenMount_AndSeesTheirChanges()
     {
         // Upstream sync 2 (issue #1918, WinUI's rule): UseObservable subscribes right after the render
-        // (UseRenderEffect), not after the commit, so a child's effect reaches it whatever order the
-        // component effects run in. Subscribing with the component effects, the parent could subscribe too
-        // late and show "value 0".
+        // (UseRenderEffect), not after the commit, so a change its child makes while rendering reaches it.
+        // Subscribing with the component effects, after the commit, the parent misses it and shows "value 0".
         var probe = new Probe();
         var source = new ObservedValue();
         var host = new TestHost().Render(Component<ObservingParent, ObservedProps>(new(source, probe)));
@@ -385,6 +418,24 @@ public class EffectTests
         probe.Log.Clear();
         host.Render(Tree(2));
         Assert.Equal(["a1 2 attached=True"], probe.Log);
+    }
+
+    [Fact]
+    public void AComponentThatRendersTwiceBeforeTheFlush_RunsItsEffectOnce_AtItsLatestPlace()
+    {
+        // Spec 901 §13.8: the parent renders (queued), its child renders under it and sets the parent's state,
+        // so the parent renders again in the same commit, after the child. Its effect runs once, for its latest
+        // render, after the child's: the earlier entry is skipped, not run early.
+        var probe = new Probe();
+        var host = new TestHost().Render(Component<RerenderedParent, Probe>(probe));
+        probe.Log.Clear();
+
+        probe.Setters["parent"](1);
+        probe.Setters["child"](1);
+        host.Scheduler.Drain();
+
+        Assert.Equal(["child 1", "parent 2"], probe.Log);
+        Assert.Equal("parent 2", host.RootView!.Children[0].Text);
     }
 
     [Fact]
