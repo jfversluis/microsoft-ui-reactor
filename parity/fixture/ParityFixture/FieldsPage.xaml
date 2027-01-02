@@ -7,7 +7,7 @@
         <VerticalStackLayout Padding="12" Spacing="6">
             <Label x:Name="Heading" AutomationId="fx_heading" Text="Fields" FontAttributes="Bold" SemanticProperties.HeadingLevel="Level1" />
             <!-- rev 3.8, 3.9: the theme sentinel, an ink-free surface at the top of the page (visible on every platform) -->
-            <Label AutomationId="parity_surface" HeightRequest="32" SemanticProperties.Description="theme sentinel" />
+            <Label AutomationId="parity_surface" HeightRequest="48" SemanticProperties.Description="theme sentinel" />
             <!-- rev 3.7, 3.9: the launch configuration for the harness to verify (no text, nothing drawn; not compared), at
                  the top so it is on screen wherever a driver lists only visible nodes; rev 3.10: 2 high, since XCUITest
                  leaves a zero-height element out of the tree (run 53282773000) -->

@@ -31,7 +31,7 @@ public sealed class FixtureRoot : Component
 
         var fields = Page("Fields", ScrollView(VStack(6,
             Label("Fields").Bold().HeadingLevel(FixtureData.Heading(f)).AutomationId("fx_heading"),
-            Label("").Height(32).Semantics(description: "theme sentinel").AutomationId("parity_surface"),
+            Label("").Height(48).Semantics(description: "theme sentinel").AutomationId("parity_surface"),
             Label("").Height(2).Semantics(description: FixtureData.LaunchDescription()).AutomationId("parity_launch"),
             Label(FixtureData.Status(f)).AutomationId("fx_status"),
             HStack(6,
