@@ -43,8 +43,8 @@ on:
       trap:
         description: "Diagnostics: REACTOR_MARSHALED_EXCEPTION_TRAP (1: keep AppKit's trap)"
         default: ""
-      viewhold:
-        description: "Diagnostics: REACTOR_RELEASED_VIEW_HOLD (0: the mutant)"
+      hold:
+        description: "Diagnostics: REACTOR_RELEASED_HOLD (natives or none: the mutants)"
         default: ""
 
 concurrency:
@@ -275,8 +275,8 @@ jobs:
           REACTOR_DEVICE_TEST_REPEAT: ${{ inputs.repeat }}
           REACTOR_GC_STRESS_MS: ${{ inputs.gcms }}
           REACTOR_MARSHALED_EXCEPTION_TRAP: ${{ inputs.trap }}
-          REACTOR_MARSHAL_DIAG: '1'
-          REACTOR_RELEASED_VIEW_HOLD: ${{ inputs.viewhold }}
+          REACTOR_MARSHAL_DIAG: ''
+          REACTOR_RELEASED_HOLD: ${{ inputs.hold }}
 
       - name: Interop acceptance (spec 907 §3.5, §4.5, §5.4, a ReactorInterop=true build)
         # The third-party libraries (BlazorWebView, Syncfusion, SkiaSharp, Maps, CommunityToolkit; spec 907 §5's generated
