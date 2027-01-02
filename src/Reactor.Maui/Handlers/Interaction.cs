@@ -88,7 +88,10 @@ internal static class Interaction
         public PendingPan? PendingPan;
         public Point LastPointerPosition;
         public Point? PressPosition;
-        /// <summary>When the pan's pointer went down (<see cref="InteractionPort.Now"/>), for WI3's first-update velocity.</summary>
+        /// <summary>
+        /// When the pan's pointer went down (<see cref="InteractionPort.Now"/>): WI3's first-update velocity, only where an update
+        /// can't wait for the pointer move that caused it (its backstop, below).
+        /// </summary>
         public TimeSpan PressTime;
 
         // MAUI's shape of the pan (§3.3.3 PN6): its open sequence's owner, captured at Started (boxed: a view without a
@@ -836,6 +839,8 @@ internal static class Interaction
             session.Position = position;
             session.Velocity = velocity;
             session.PointerMoved = true;
+            // An update waiting for this move (WI3) completes with its timestamped velocity.
+            if (state.PendingPan is { } pending && pending.Session == session) Deliver(view, state, pending, flushed: false);
         });
     }
 
@@ -883,9 +888,21 @@ internal static class Interaction
         else if (port.TracksPanPointer && !session.PointerMoved && kind is GesturePhase.Began or GesturePhase.Changed)
         {
             // WI3 (W48): WinUI raises the manipulation that starts a pan before the pointer move that caused it, so the
-            // first updates have only the press sample: the velocity is the translation over the time since the press.
-            var ms = (port.Now - state.PressTime).TotalMilliseconds;
-            session.Velocity = ms > 0 ? new Point(t.X / ms, t.Y / ms) : default;
+            // first updates have only the press sample. They wait for that move, dispatched right after, which the tracker
+            // times by the event's own timestamp (OnPanPointer, the follower): the handling clock isn't the finger's, and a
+            // UI-thread stall between the press and the update (a collection) made it far too low (the flake ledger's
+            // Interaction_Pan_Values, round 3). Only if no move completes it before the dispatch unwinds is it timed by the
+            // handling clock since the press, as before.
+            state.PendingPan = update;
+            state.Node.Root.Post(() =>
+            {
+                // Still waiting: no move of the pan's pointer was tracked (one would have delivered it).
+                if (state.PendingPan != update) return;
+                var ms = (port.Now - state.PressTime).TotalMilliseconds;
+                session.Velocity = ms > 0 ? new Point(t.X / ms, t.Y / ms) : default;
+                Deliver(view, state, update, flushed: true);
+            });
+            return;
         }
         Deliver(view, state, update, flushed: false);
     }
