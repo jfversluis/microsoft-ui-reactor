@@ -170,7 +170,11 @@ the failures, as WinUI does (spec 901 §13.7). WinUI's loop (upstream's, with th
 it records per entry) can't move into the core without changing WinUI's bytes, so MAUI mirrors the policy in
 `RunEffects`. Engine test
 `AParentEffectThrowsUnderABoundary_TheChildsEffectStillRuns_ThenTheFallbackCleansItUp`: parent effect, child effect,
-child cleanup, then the fallback; it fails with the delivery inside the loop. Also from the review:
+child cleanup, then the fallback; it fails with the delivery inside the loop. Verification round 2: each entry keeps its
+render number through the batch and the failure list, and a failure whose component has rendered again since (a later
+sibling's effect rendered the root synchronously) isn't delivered, as WinUI's `node.Renders != queued.Render` check
+declines it. Engine test `AFailureWhoseComponentRenderedAgainSince_IsNotDelivered` (the good output stays, no
+fallback); it fails on `c4c6d6d06` and with only the delivery check removed. Also from the review:
 `AComponentThatRendersTwiceBeforeTheFlush_RunsItsEffectOnce_AtItsLatestPlace` (a parent queued, its child renders
 and sets the parent's state, the parent renders again after it: effects "child 1, parent 2"; fails with
 `IsCurrent` always true), and `NeutralEffectOrderTests` now pins the core's own part: the kernel queues a component
