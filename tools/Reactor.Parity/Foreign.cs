@@ -34,7 +34,16 @@ public static partial class Foreign
                 }
                 case PlatformKind.MacCatalyst:
                 {
-                    var front = Run("osascript", "-e \"tell application \\\"System Events\\\" to get bundle identifier of first application process whose frontmost is true\"").Trim();
+                    // System Events sometimes names no frontmost process for a moment (run 53224664399: "frontmost " at
+                    // 4 observations in ~40 sessions); an empty answer is asked again, and if it stays empty it is a
+                    // detector error (fail closed), never a foreign window
+                    var front = "";
+                    for (var i = 0; i < 5 && front.Length == 0; i++)
+                    {
+                        if (i > 0) Thread.Sleep(400);
+                        front = Run("osascript", "-e \"tell application \\\"System Events\\\" to get bundle identifier of first application process whose frontmost is true\"").Trim();
+                    }
+                    if (front.Length == 0) return "detector error: System Events named no frontmost process (fail closed)";
                     if (front != appId) return $"frontmost {front}";
                     // rev 3.1 (H3): the dialog's owner and its text, so only the runner agent's prompt ("hosted-compute-")
                     // can match PK1's allowlist; an app-named prompt is an assertion

@@ -85,6 +85,28 @@ public static class Sessions
         }
     }
 
+    /// <summary>PX1 on Mac Catalyst: the window's frame varied between sessions (run 53224664399: one session's window
+    /// captured 1024 × 674, every other 1024 × 677), so both apps' windows get the same position and size at launch.</summary>
+    public const int MacWindowWidth = 1024, MacWindowHeight = 677;
+
+    static void NormalizeMacWindow(string bundleId)
+    {
+        var script = new[]
+        {
+            "tell application \"System Events\"",
+            $"  set p to first application process whose bundle identifier is \"{bundleId}\"",
+            "  set w to window 1 of p",
+            "  set {bw, bh} to size of w",
+            "  set position of w to {0, 25}",
+            $"  set size of w to {{{MacWindowWidth}, {MacWindowHeight}}}",
+            "  set {aw, ah} to size of w",
+            "  return (bw as text) & \"x\" & (bh as text) & \" -> \" & (aw as text) & \"x\" & (ah as text)",
+            "end tell",
+        };
+        Console.Error.WriteLine($"PX1 (Mac window): {Foreign.Run("osascript", script.SelectMany(l => new[] { "-e", l })).Trim()}");
+        Thread.Sleep(500);
+    }
+
     /// <summary>PR1's reset before every launch (on by default; premises runs that measure a launch itself may turn it off).</summary>
     public static bool ResetBeforeLaunch { get; set; } = true;
 
@@ -133,7 +155,9 @@ public static class Sessions
                 o.AddAdditionalAppiumOption("systemPort", t.SystemPort);
                 o.AddAdditionalAppiumOption("serverStartupTimeout", 900000);
                 o.AddAdditionalAppiumOption("environment", env.ToDictionary(k => k.Key, k => (object)k.Value));
-                return new MacDriver(t.Server, o, TimeSpan.FromMinutes(15));
+                var mac = new MacDriver(t.Server, o, TimeSpan.FromMinutes(15));
+                NormalizeMacWindow(t.BundleId);
+                return mac;
             default:
                 o.PlatformName = "Windows"; o.AutomationName = "Wincore";
                 var arguments = string.Join(" ", new[] { ("PARITY_VARIANT", "--variant"), ("PARITY_MUTANT", "--mutant") }
