@@ -111,9 +111,13 @@ public static partial class Fixtures
         var root = native.XamlRoot?.Content ?? throw new CheckFailedException("the view's XAML root has no content");
         var center = DesktopPlatform.Frame(view).Center;
         // A ballast that makes one full collection last 400 ms or more (more small objects until it does, at most 40 M).
+        // Calibrated to 600 ms: the collection inside the gesture compacts a heap the calibration just compacted and
+        // takes 70-87% as long. Once PR #45 let the suite's leaked carousels go (a 20 MB heap, not 52 MB), calibrating to
+        // 450 ms (450-525 measured) left it at 349-398 ms, under the control's 400, in 20 of 22 executions
+        // (integration-4's Windows runs).
         var ballast = new List<object[]>();
         var collectMs = 0.0;
-        while (collectMs < 450 && ballast.Count < 20)
+        while (collectMs < 600 && ballast.Count < 20)
         {
             var chunk = new object[2_000_000];
             for (var i = 0; i < chunk.Length; i++) chunk[i] = new object();
