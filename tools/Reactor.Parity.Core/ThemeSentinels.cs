@@ -293,6 +293,19 @@ public static class ChromeMetadata
         return (bars, null);
     }
 
+    /// <summary>Rev 3.11: Android's content area is the display (<c>mobile: deviceInfo</c>'s <c>realDisplaySize</c>, e.g.
+    /// <c>1080x2400</c>), the same at a launch and a relaunch — the source's root is the app's window, whose height varied
+    /// (2400 at launch, 2201 after a relaunch, run 53300938602). Missing or malformed is an error (a miss).</summary>
+    public static (Rect Display, string? Error) AndroidDisplay(object? deviceInfo)
+    {
+        if (deviceInfo is not IDictionary<string, object> m || !m.TryGetValue("realDisplaySize", out var o) || o is null)
+            return (default, "deviceInfo has no realDisplaySize");
+        var parts = Convert.ToString(o, System.Globalization.CultureInfo.InvariantCulture)!.Split('x');
+        return parts.Length == 2 && int.TryParse(parts[0], out var w) && int.TryParse(parts[1], out var h) && w > 0 && h > 0
+            ? (new Rect(0, 0, w, h), null)
+            : (default, $"deviceInfo's realDisplaySize '{o}' is malformed");
+    }
+
     /// <summary>iOS's <c>mobile: deviceScreenInfo</c>: the status bar's size and the screen's scale, both required.</summary>
     public static (Rect StatusBar, double Scale, string? Error) IosScreen(object? result)
     {

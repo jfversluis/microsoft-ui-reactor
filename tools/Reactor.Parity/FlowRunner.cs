@@ -58,10 +58,13 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
         var misses = new List<SentinelMiss>();
         var postSwitch = new List<string>();
         var at = 0;
+        string? before = null; // what failed before the first step (the launch check), as a step label (rev 3.11)
         try
         {
+            before = $"0:VerifyLaunch({LaunchConfig.Id})";
             VerifyLaunch("launch");
             CheckClock?.Invoke();
+            before = null;
             for (; at < steps.Count; at++)
             {
                 var step = steps[at];
@@ -176,7 +179,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
             return new(flow, captures, notes, failed, error)
             {
                 Unsettled = unsettled, Skipped = skipped, Diverged = diverged, AppAlive = Sessions.AppAlive(d, p, appPackage),
-                FailedStep = at < steps.Count ? Steps.Label(at, steps[at]) : null,
+                FailedStep = before ?? (at < steps.Count ? Steps.Label(at, steps[at]) : null),
                 // rev 3.7: a fixture that failed (theme, clock, launch configuration) is its own kind, never a port error
                 SetupFailure = ex switch { ThemeException => "theme", ClockException => "clock", LaunchConfigException => "launch", _ => null },
                 ThemeReadings = readings, SentinelMisses = misses, PostSwitch = postSwitch, SentinelRegions = _region,
@@ -197,9 +200,6 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
     /// <summary>Rev 3.8: checks the wall clock against the clock fixture's bucket (throws <see cref="ClockException"/>),
     /// at the start of the run and at every capture.</summary>
     public Action? CheckClock { get; init; }
-
-    /// <summary>Rev 3.10's control: an expectation that can't match, so the launch check must fail as <c>launch</c>.</summary>
-    public string? LaunchExpectation { get; init; }
 
     /// <summary>Rev 3.9: the flows are ParityFixture's (its flows assembly's marker), so the launch is verified.</summary>
     public bool FixtureFlows { get; init; }
@@ -266,6 +266,10 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                     var (system, e) = ChromeMetadata.AndroidSystemBars(d.ExecuteScript("mobile: getSystemBars"));
                     if (e is not null) return (null, e);
                     bars.AddRange(system);
+                    // rev 3.11: the content area is the display, the same at a launch and a relaunch
+                    var (display, de) = ChromeMetadata.AndroidDisplay(d.ExecuteScript("mobile: deviceInfo"));
+                    if (de is not null) return (null, de);
+                    layout = layout with { Content = display };
                     scale = 1; // UiAutomator2's bounds and screenshots are both physical pixels
                     break;
                 }
@@ -296,7 +300,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
     void VerifyLaunch(string when)
     {
         if (!LaunchConfig.MustVerify(FixtureFlows, appPackage)) return;
-        var expected = LaunchExpectation ?? LaunchConfig.Expected(LaunchEnv);
+        var expected = LaunchConfig.Expected(LaunchEnv);
         var el = Find(LaunchConfig.Id, 30);
         var attribute = p switch { PlatformKind.Android => "content-desc", PlatformKind.Windows => "Name", _ => "label" };
         var actual = el.GetAttribute(attribute);

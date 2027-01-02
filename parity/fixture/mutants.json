@@ -140,6 +140,19 @@
     }
   },
   {
+    "name": "NC-launch-config",
+    "mutant": "nc-launch-config",
+    "oracle": "text",
+    "flow": "fields",
+    "expect": "Inconclusive",
+    "change": "parity_launch reports the fixture unmutated: the launch check (rev 3.7-3.9) must fail the port as `launch` before any comparison, so a check that always passed would show up here (rev 3.11)",
+    "expectFailure": {
+      "kind": "launch",
+      "step": "VerifyLaunch(parity_launch)",
+      "cause": "launch"
+    }
+  },
+  {
     "name": "NC-theme-dark",
     "mutant": "nc-theme-dark",
     "oracle": "pixels",

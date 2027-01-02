@@ -104,10 +104,6 @@ jobs:
             dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll run --platform windows --harness-launch --original $exe --original-variant xaml --port-variant $port --flows $flows --manifest parity/fixture/manifest.json --observability parity/observability.json @known @px --maui-version $mv --out out/run-xaml-vs-$port
             "xaml vs ${port}: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
           }
-          # rev 3.10: the launch check's control — the port expected as a variant that doesn't exist must fail as `launch`
-          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll run --platform windows --harness-launch --original $exe --original-variant xaml --port-variant xaml --flows $flows --manifest parity/fixture/manifest.json --observability parity/observability.json --flow fields --control-launch-mismatch --maui-version $mv --out out/launch-mismatch
-          $lm = $LASTEXITCODE; $kind = (Select-String -Path out/launch-mismatch/* -Pattern '"kind": *"launch"' -List -ErrorAction SilentlyContinue | Select-Object -First 1).Line
-          "launch-mismatch: exit $lm ($kind)" | Tee-Object -Append out/summary.txt
           dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll controls --platform windows --harness-launch --original $exe --original-variant xaml --port-variant xaml --flows $flows --manifest parity/fixture/manifest.json --observability parity/observability.json --mutants parity/fixture/mutants.json --default-thresholds parity/thresholds/floors.json @cpx --maui-version $mv --out out/controls
           "controls: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
           if ($env:CALIBRATE -eq '1') {

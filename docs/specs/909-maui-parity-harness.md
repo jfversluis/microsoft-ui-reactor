@@ -5,7 +5,7 @@ iOS, Android, Mac Catalyst and Windows. Phase 5 builds the machine that produces
 drives the original and the port with **one script**, compares what each shows (text, control states, navigation,
 semantics, pixels) and writes a report a reviewer can read. It stacks on 4g-3's head (`d00b3b5f5`).
 
-**Status: revision 2.6 (approved at 2.3; 2.4 is a docs update from PR #39's review, §0.6; 2.5 records the orchestrator's decisions on 5-1's first premise results, §0.7; 2.6 records the page-id rule, §0.8; 2.7 records 5-1 implementation choices, §0.9; 2.8 records 5-1's first results after the pause, §0.10; 2.9 adds Windows input normalization and the Android theme finding, §0.11; 3.0 answers the rev 2.5 → 2.9 diff review, §0.12; 3.1 closes the harness-enforcement gaps of its diff check, §0.13; 3.2 closes four more, §0.14; 3.3 closes K1–K2, §0.15; 3.4 recorded V-15 on Android with a standing intentional difference, §0.16, withdrawn by 3.5, which verifies launch-in-theme parity instead and closes G4, §0.17; 3.6 records the orchestrator's decisions on 3.5's results, §0.18; 3.7 answers its diff check, §0.19; 3.8 answers 3.7's, §0.20; 3.9 answers 3.8's, §0.21; 3.10 answers 3.9's, §0.22). 5-1 (the harness skeleton and the premises) is in progress.** Revision 0 (`407cbbeef`) was reviewed in
+**Status: revision 2.6 (approved at 2.3; 2.4 is a docs update from PR #39's review, §0.6; 2.5 records the orchestrator's decisions on 5-1's first premise results, §0.7; 2.6 records the page-id rule, §0.8; 2.7 records 5-1 implementation choices, §0.9; 2.8 records 5-1's first results after the pause, §0.10; 2.9 adds Windows input normalization and the Android theme finding, §0.11; 3.0 answers the rev 2.5 → 2.9 diff review, §0.12; 3.1 closes the harness-enforcement gaps of its diff check, §0.13; 3.2 closes four more, §0.14; 3.3 closes K1–K2, §0.15; 3.4 recorded V-15 on Android with a standing intentional difference, §0.16, withdrawn by 3.5, which verifies launch-in-theme parity instead and closes G4, §0.17; 3.6 records the orchestrator's decisions on 3.5's results, §0.18; 3.7 answers its diff check, §0.19; 3.8 answers 3.7's, §0.20; 3.9 answers 3.8's, §0.21; 3.10 answers 3.9's, §0.22; 3.11 answers 3.10's, §0.23). 5-1 (the harness skeleton and the premises) is in progress.** Revision 0 (`407cbbeef`) was reviewed in
 round 1 (R1–R18, m1–m11; §0.1); revision 1 (`fbb984aab`) in round 2, where both families confirmed R4–R7, R9, R10,
 R12, R13 and R18 resolved and asked for a small revision 2 (T1–T13 and minors; §0.2). §2 is the characterization
 (step 1 of the gate); §2.7 is the field × platform × role observability matrix, read from the probe's recorded page
@@ -338,13 +338,24 @@ minors. The orchestrator's decisions:
 | 4 | Characterization (run 53282773000): iOS and Mac Catalyst never found `parity_launch` — XCUITest leaves a zero-height element out of the tree (probe on the iPhone 18 Pro simulator: found at height 2, label = the configuration) | `parity_launch` is 2 high in every variant (nothing drawn) | PF3, fixture |
 | 5 | Characterization: the launch checks' lines in the report's notes made NC-range-stepper-interior Inconclusive instead of its required Uncovered (a control reads notes as an unclean run) | what a run measured — sentinel readings, their regions, the launch checks — goes to the header's `evidence`, never `notes` | §6 |
 | 6 | Characterization: Mac PX1 read an empty answer from an `osascript` that had answered (a timed `WaitForExit` doesn't drain redirected output) | the output is drained; the window frame is asked again for up to 10 s until it is the target | PX1 |
+| 7 | The launch check's positive control (superseded by rev 3.11's registered NC-launch-config, §0.23) | every fixture leg runs `fields` with the port expected as a variant that doesn't exist (`--control-launch-mismatch`); it must fail as `launch` (Windows and Android: it does, run 53282773000) | §5.3 |
 | 8 | Characterization (run 53300938602): Mac Catalyst's hosted runner is 1× and Catalyst scales the page, so the 32-pt sentinel sampled **26 px** high — 2 px above the 24-px minimum | `parity_surface` is 48 high in every variant | PF3, fixture |
 | 9 | Characterization (run 53282773000): WeatherTwentyOne's iOS home took 46–92 s per XCUITest source (the app never goes idle), so PF5's 10-s settle could never see two reads | iOS sessions set `waitForIdleTimeout` 0 — the harness's settle, not XCUITest's idle wait, decides stability; an original's flow defect keeps the runner's notes | PF5 |
-| 7 | The launch check's positive control | every fixture leg runs `fields` with the port expected as a variant that doesn't exist (`--control-launch-mismatch`); it must fail as `launch` (Windows and Android: it does, run 53282773000) | §5.3 |
 
 The device evidence (every platform × variant × theme: bounds, sample, scale, content area, chrome, gap, system bars,
 uniformity, medians, minimum move, book checkpoints, `parity_launch` incl. after relaunch and a mismatch control)
 follows from the characterization run.
+
+### 0.23 Revision 3.11 (the rev 3.10 diff check)
+
+Both families confirmed R39-1–R39-3 and the chrome gaps resolved, scale 1 on Android correct, and iOS's idle timeout 0
+no fail path; each requested one narrow change. The orchestrator's decisions:
+
+| # | Finding | Change | Where |
+|---|---|---|---|
+| 1 | The cell's verdict was computed before the clock zone's restore, so a failed restore left the matrix Passed and the exit 0 (gpt R310-1) | `RunVerdict.Finish`: every teardown step first (the launch theme, the status bar, the clock zone; each that throws is a `<teardown>` failure of its kind, and every step runs), then the verdict and the exit code. Tests: every checkpoint passed and the restore fails → Failed, exit ≠ 0; a clean teardown passes; every step runs after one throws (the old order mutation-checked) | §6 |
+| 2 | The launch check's control (rev 3.10) was only logged, so a `VerifyLaunch` that always passed went unnoticed; and its report merged as a fixture leg (a `launch` failure, duplicate `fields` checkpoints, its exit in `worst`), so `[gate]` could never pass (Claude G1) | A **registered fixture control**, **NC-launch-config**: a launch-selected mutant whose `parity_launch` reports the fixture unmutated; `expect: Inconclusive`, `expectFailure: { kind: launch, step: VerifyLaunch(parity_launch), cause: launch }` — the start-of-run check is now a step label of its own. It runs under `controls/`, so H4 requires it once per platform and K2 its fresh `launch` cause. The ad-hoc runs and their logging are removed from `parity.yml`, `android-fixture-run.sh` and `apple-app-run.sh`. Tests over the real registry: registered on all four platforms; a run whose check passed (Survived) or failed for another cause (InconclusiveOtherCause) isn't as required; the merged gate fails when it is missing or any outcome but Inconclusive | §5.3 |
+| 3 | Android's content area was the source's root: 2400 at a launch, 2201 after a relaunch (the app's window) — safe, but wrong (Claude) | The display, from `mobile: deviceInfo`'s `realDisplaySize`, at a launch and a relaunch alike; missing or malformed is a miss (tested) | PF3 |
 
 ## 1. The phase
 
@@ -629,7 +640,7 @@ a field whose cell says **read**.
   on-screen bounds at the **device's scale, established independently of the sample** (iOS `deviceScreenInfo`'s scale,
   Mac's backing scale factor, Windows' system DPI / 96; Android's bounds are physical pixels, so 1), within ±1 px per
   dimension — an unknown scale is a miss; the bounds lie inside the visible content area and overlap none of its
-  chrome, both **extracted from the page source** (Android: the screen and the app bar and tabs; iOS: the outermost
+  chrome, both **extracted from the page source** (Android: the display, `mobile: deviceInfo`'s `realDisplaySize` (rev 3.11), and the app bar and tabs; iOS: the outermost
   window, tab, navigation and tool bars — never the full-window "Toolbar" wrapper; Mac Catalyst: the same plus the
   window's title bar, as rows of the window; Windows: the content site and the title row (`AppTitle`, caption
   controls, back button), the NavigationView tabs (`TabItem`, `Microsoft.UI.Xaml.Controls.NavigationViewItem`) and the
@@ -1120,6 +1131,7 @@ control shape (T1), so a failure names one cause; **its full gate run must exit 
 | NC-nav-back | ParityFixture: the pushed page with `NavigationPage.HasBackButton = false` | navigation (back) |
 | NC-nav-pop | ParityFixture: the second level's back goes to the root (`PopToRootAsync`) | navigation (pages after `Back`) |
 | NC-noop-action | ParityFixture: navigation unchanged; the nav flow's action fails (the push button's id renamed) (rev 3.1, H2) | **Inconclusive, because of a port error at `WaitFor(fx_push)` with `NoSuchElementException`**, shown by a fresh report of this mutant (`expectFailure`, rev 3.2, 3.3; no capture after a failed action; a catch would mean a failed action counted as evidence) |
+| NC-launch-config | ParityFixture: `parity_launch` reports the fixture unmutated (rev 3.11) | **Inconclusive, because of a `launch` failure at `VerifyLaunch(parity_launch)`**, from a fresh report of this mutant (`expectFailure`): the launch check's positive control, required once per platform; a check that always passed would leave it Survived |
 | NC-nav-modal | ParityFixture: the stack's page pushed modally instead | navigation (modal where observed; on Windows and Android, where modal depth has no trace, title, back and tab, rev 2.8) |
 | NC-pixels L1–L4 | §4's ladder | pixels, each branch |
 | NC-input-style | ParityFixture: the entry's border colour changed (Δ 32), checkpoint with the entry focused and the caret strip masked | pixels (PX4.3 keeps the border compared); **on Android** (rev 3.0, S3; no kept focus there) on the unfocused checkpoint |

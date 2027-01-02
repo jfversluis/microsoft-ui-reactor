@@ -16,11 +16,6 @@ for port in xaml direct controls; do
     --observability parity/observability.json $([ $port = xaml ] || echo --known-missing parity/fixture/known-missing.json) $PIXEL_ARGS --maui-version "$mv" --out out/run-xaml-vs-$port
   echo "xaml vs $port: exit $?" | tee -a out/summary.txt
 done
-# rev 3.10: the launch check's control — the port expected as a variant that doesn't exist must fail as `launch`
-dotnet "$GITHUB_WORKSPACE/tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll" run --platform android --original "$apk" \
-  --original-variant xaml --port-variant xaml --udid emulator-5554 --flows "$flows" --manifest parity/fixture/manifest.json \
-  --observability parity/observability.json --flow fields --control-launch-mismatch --maui-version "$mv" --out out/launch-mismatch < /dev/null
-echo "launch-mismatch: exit $? ($(grep -rho '"kind": *"launch"' out/launch-mismatch | head -1 || true))" | tee -a out/summary.txt
 # §5.3: ParityFixture's negative controls, selected at launch (rev 2.7), each against the XAML variant.
 dotnet "$GITHUB_WORKSPACE/tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll" controls --platform android --original "$apk" \
   --original-variant xaml --port-variant xaml --udid emulator-5554 --flows "$flows" --manifest parity/fixture/manifest.json \

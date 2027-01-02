@@ -117,8 +117,6 @@ public static class RunMode
                 var runner = new FlowRunner(d, platform, manifest, matrix, bundle, dir)
                 {
                     LaunchEnv = env, ThemeSentinelIds = sentinels, CheckClock = clock.Check, FixtureFlows = fixtureFlows,
-                    // the launch check's control (rev 3.10): the port expected as a variant that doesn't exist
-                    LaunchExpectation = side == "port" && a.Optional("control-launch-mismatch") is not null ? "variant=mismatch-control;mutant=none" : null,
                     PrepareLaunch = () => clock.Before(launchEnv),
                     NewSession = old => Sessions.Recreate(old, platform, T(app), clock.Before(launchEnv)),
                 };
@@ -218,18 +216,19 @@ public static class RunMode
                 });
             }
         }
-        // PR1 (J4): the launch theme restored at teardown
-        try { DeviceTheme.EnsureLaunchTheme(platform, a.Optional("udid")); }
-        catch (ThemeException ex) { failures.Add(new(appName, platform.ToString(), "<teardown>", "device", "theme", ex.Message)); }
+        // rev 3.11 (R310-1): every teardown step first — PR1's launch theme (J4), the status bar, the clock zone — then
+        // the verdict, so a teardown that fails fails the cell and the exit code
+        var (cellStatus, exit) = RunVerdict.Finish(failures, appName, platform.ToString(), checkpoints.Select(c => c.Passed), skipInventory,
+        [
+            new("theme", () => DeviceTheme.EnsureLaunchTheme(platform, a.Optional("udid"))),
+            new("status-bar", () => { if (statusBar) StatusBar.Release(platform, a.Optional("udid")); }),
+            new("clock", clock.Restore),
+        ]);
+        var failed = cellStatus == CellStatus.Failed;
         // an inventoried, approved skip is coverage, not a failure (rev 3.2): it doesn't fail the cell
         foreach (var f in failures)
             if (GateChecks.Inventoried(f, skipInventory) is { } inv)
                 coverage.Add(new(platform.ToString(), $"{f.Flow}: {inv.Step}", CoverageKind.SkippedStep, $"{inv.Reason} (approved by {inv.ApprovedBy})"));
-        var failed = failures.Any(f => GateChecks.Inventoried(f, skipInventory) is null) || checkpoints.Any(c => !c.Passed);
-
-        if (statusBar) StatusBar.Release(platform, a.Optional("udid"));
-        try { clock.Restore(); }
-        catch (ClockException ex) { failures.Add(new(appName, platform.ToString(), "<teardown>", "device", "clock", ex.Message)); }
         notesPrefix.AddRange(clock.Notes);
         var report = new Report(
             new(Environment.GetEnvironmentVariable("GITHUB_SHA") ?? "local", Environment.GetEnvironmentVariable("GITHUB_RUN_ID"), DateTimeOffset.UtcNow,
@@ -240,7 +239,7 @@ public static class RunMode
                     ["controlMargins"] = pixels.Entry is { } tm ? string.Join("; ", tm.Controls.Select(c => $"{c.App}/{c.Name} {(c.Caught ? "" : "NOT ")}caught {c.Detail}")) : "",
                     ["thresholdsSource"] = a.Optional("thresholds-book") ?? a.Optional("thresholds") ?? (pixels.Mode == PixelMode.Measure ? "measure" : ""),
                     ["profileFields"] = pixels.Profile is null ? "" : string.Join("; ", pixels.Profile.Hard.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => $"{k.Key}={k.Value}")), ["portMutant"] = a.Optional("port-mutant") ?? "", ["portApp"] = portApp, ["winInput"] = platform == PlatformKind.Windows ? Environment.GetEnvironmentVariable("PARITY_WIN_INPUT") ?? "mouse" : "n/a", ["notes"] = string.Join(" | ", notes), ["evidence"] = string.Join(" | ", evidence), ["statusBar"] = statusBar ? string.Join(" | ", notesPrefix) : "not normalized (--no-status-bar)" }),
-            [new(appName, platform.ToString(), failed ? CellStatus.Failed : CellStatus.Passed)],
+            [new(appName, platform.ToString(), cellStatus)],
             coverage.GroupBy(c => (c.Platform, c.Subject, c.Kind))
                 .Select(g => new CoverageEntry(g.Key.Platform, g.Key.Subject, g.Key.Kind, $"{g.Count()} checkpoint(s), e.g. {g.First().Detail}"))
                 .OrderBy(c => c.Subject, StringComparer.Ordinal).ToList(), checkpoints, [], retries) { FlowFailures = failures };
@@ -251,7 +250,7 @@ public static class RunMode
         // its artifact lost, so nothing said why)
         foreach (var f in failures) Console.Error.WriteLine($"flow failure: {f.Flow}/{f.Side}: {f.Kind}: {f.Detail}");
         Console.WriteLine($"{(failed ? "FAILED" : "passed")}: {checkpoints.Count(c => c.Passed)}/{checkpoints.Count} checkpoints; report in {outRoot}");
-        return failed ? 1 : 0;
+        return exit;
     }
 
     public static ManifestFile LoadManifest(string path) => ManifestFile.Parse(File.ReadAllText(path));
