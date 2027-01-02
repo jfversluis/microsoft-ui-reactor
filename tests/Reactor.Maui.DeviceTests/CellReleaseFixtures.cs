@@ -54,8 +54,26 @@ public static partial class Fixtures
         Check(empties > 0, $"inner lists show their empty views (positive control): {empties}");
         Check(BlankRows(outer) == 0, $"every outer row has content before (positive control): {BlankRows(outer)} blank");
 
-        // The inner lists unmount while the outer rows stay.
+        // The inner lists unmount while the outer rows stay. The collections run in the render's turn, before Core Animation's
+        // commit lays out the removed natives: what Reactor released is unreachable then unless its hold keeps it (the hold's
+        // mutants, REACTOR_RELEASED_HOLD=natives or none, fail here on every run: flake ledger, round 3).
         c.Render(Tree(false));
+        CollectNow();
+        // A second removal between the first batch's two dispatches: the inner lists mounted and removed again in one turn,
+        // then a collection once the first batch's second dispatch has run. A hold that joined the expiring first batch
+        // would be gone by then (PR #43 review, H1).
+        var interleaved = new TaskCompletionSource();
+        CoreFoundation.DispatchQueue.MainQueue.DispatchAsync(() =>
+        {
+            c.Render(Tree(true));
+            c.Render(Tree(false));
+            CoreFoundation.DispatchQueue.MainQueue.DispatchAsync(() =>
+            {
+                CollectNow();
+                interleaved.SetResult();
+            });
+        });
+        await interleaved.Task;
         await c.Drain();
         await c.Settle(400);
         var blankAfterRemoval = BlankRows(outer);
@@ -63,6 +81,7 @@ public static partial class Fixtures
 
         // Outer cells recycled: an item's tree, with its inner list, unmounts before the cell's next item mounts.
         c.Render(Tree(true));
+        CollectNow();
         await c.Drain();
         await c.Settle(400);
         var view = c.Find<MauiCollectionView>();
@@ -80,6 +99,15 @@ public static partial class Fixtures
         throw new SkipException("only iOS and Mac Catalyst's cells are native objects with managed peers");
 #endif
     }
+
+#if IOS || MACCATALYST
+    private static void CollectNow()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+    }
+#endif
 
     private static async Task ReleasedContent(FixtureContext c, ElementHandlerRegistry registry)
     {
@@ -242,7 +270,11 @@ public static partial class Fixtures
             if (!inner.IsLoaded && inner.Handler is not null) inner.DisconnectHandlers();
         }
         await c.Settle(1500);
-        Note($"plain MAUI: {inners.Count} inner lists removed and disconnected; no managed exception reached Objective-C (it would have ended the app)");
+        // What this shows is bounded: `inners` keeps every removed list reachable, so MAUI's controller never loses its view
+        // here. It characterizes removal and disconnect in plain MAUI, not a collection before the commit: that case is
+        // Reactor's (nothing keeps a released view), and the nested fixture's forced collections cover it (PR #43 review, L5).
+        Note($"plain MAUI: {inners.Count} inner lists removed and disconnected, each still referenced; no managed exception reached Objective-C (it would have ended the app)");
+        GC.KeepAlive(inners);
 #else
         await Task.CompletedTask;
         throw new SkipException("the items handlers' second generation is iOS and Mac Catalyst's");
