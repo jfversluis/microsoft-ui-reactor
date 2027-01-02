@@ -19,7 +19,10 @@ public static class ThemeControl
         {
             PlatformKind.Android => o.Contains("night mode: yes", StringComparison.Ordinal) ? Theme.Dark
                 : o.Contains("night mode: no", StringComparison.Ordinal) ? Theme.Light : null,
-            PlatformKind.Ios => o == "dark" ? Theme.Dark : o == "light" ? Theme.Light : null,
+            PlatformKind.Ios or PlatformKind.MacCatalyst => o == "dark" ? Theme.Dark : o == "light" ? Theme.Light : null,
+            // reg query …\Personalize /v AppsUseLightTheme: "AppsUseLightTheme    REG_DWORD    0x0"
+            PlatformKind.Windows => System.Text.RegularExpressions.Regex.Match(o, @"appsuselighttheme\s+reg_dword\s+0x([0-9a-f]+)") is { Success: true } m
+                ? (m.Groups[1].Value.TrimStart('0') == "" ? Theme.Dark : Theme.Light) : null,
             _ => null,
         };
     }
@@ -36,7 +39,16 @@ public static class ThemeControl
     /// <summary>PR1: the launch theme, light, applied and verified before every launch and at teardown.</summary>
     public static void EnsureLaunchTheme(PlatformKind platform, Ops ops) => Apply(platform, Theme.Light, ops);
 
-    /// <summary>Whether the harness controls the theme on a platform (Android, iOS); elsewhere `SetTheme` is a skipped step
-    /// and the launch theme is the system's, recorded as not controlled.</summary>
-    public static bool Controlled(PlatformKind platform) => platform is PlatformKind.Android or PlatformKind.Ios;
+    /// <summary>Whether the harness controls the theme on a platform: always on Android and iOS (a device); on Windows and
+    /// Mac Catalyst (rev 3.5) only on an ephemeral CI runner, since the switch is the signed-in user's own setting —
+    /// never a developer machine's. Elsewhere `SetTheme` is a skipped step and the launch theme is the system's.</summary>
+    public static bool Controlled(PlatformKind platform) => Controlled(platform, OnCiRunner);
+
+    public static bool Controlled(PlatformKind platform, bool onCiRunner) =>
+        platform is PlatformKind.Android or PlatformKind.Ios || (onCiRunner && platform is PlatformKind.Windows or PlatformKind.MacCatalyst);
+
+    /// <summary>A CI runner: <c>CI=true</c> or <c>GITHUB_ACTIONS=true</c>.</summary>
+    public static bool OnCiRunner =>
+        string.Equals(Environment.GetEnvironmentVariable("CI"), "true", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Environment.GetEnvironmentVariable("GITHUB_ACTIONS"), "true", StringComparison.OrdinalIgnoreCase);
 }

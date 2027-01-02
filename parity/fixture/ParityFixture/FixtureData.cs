@@ -28,8 +28,12 @@ public static class FixtureData
         return rows;
     }
 
-    public static readonly IReadOnlyList<Item> Items =
-        Enumerable.Range(0, 40).Select(i => new Item($"item_{i:00}", $"Item {i:00}")).ToList();
+    /// <summary>The keyed list; NC-item-missing (rev 3.5) leaves the first item out — a keyed item's missing id (PI5), the
+    /// control every platform must catch (WeatherTwentyOne's own list is empty on Apple: loss:w21-favourites-apple).</summary>
+    /// <remarks>Computed on access, not a static initializer: Android's mutant arrives with the launch intent, which may be
+    /// read after this class is first touched.</remarks>
+    public static IReadOnlyList<Item> Items =>
+        Enumerable.Range(0, 40).Where(i => i > 0 || !Mutant.Is("nc-item-missing")).Select(i => new Item($"item_{i:00}", $"Item {i:00}")).ToList();
 
     // V-11 (PR2's contamination test): a preference and a file written through the app. After PR1's app-scoped reset,
     // the next launch must read "none/nofile"; a reset that misses either shows the stale half.

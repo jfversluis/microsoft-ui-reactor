@@ -100,7 +100,23 @@ public class EvaluationTests
         Assert.Null(ThemeControl.Parse(PlatformKind.Android, "Night mode: auto"));
         Assert.Equal(Theme.Dark, ThemeControl.Parse(PlatformKind.Ios, "dark\n"));
         Assert.Null(ThemeControl.Parse(PlatformKind.Ios, "unsupported"));
-        Assert.False(ThemeControl.Controlled(PlatformKind.Windows));
+        // rev 3.5: Windows' reg query and Mac's defaults read (absent reads "light")
+        Assert.Equal(Theme.Dark, ThemeControl.Parse(PlatformKind.Windows, "\r\nHKEY_CURRENT_USER\\...\\Personalize\r\n    AppsUseLightTheme    REG_DWORD    0x0\r\n"));
+        Assert.Equal(Theme.Light, ThemeControl.Parse(PlatformKind.Windows, "    AppsUseLightTheme    REG_DWORD    0x1"));
+        Assert.Null(ThemeControl.Parse(PlatformKind.Windows, "ERROR: The system was unable to find the specified registry key or value."));
+        Assert.Equal(Theme.Dark, ThemeControl.Parse(PlatformKind.MacCatalyst, "Dark\n"));
+        Assert.Equal(Theme.Light, ThemeControl.Parse(PlatformKind.MacCatalyst, "light"));
+    }
+
+    [Fact] // rev 3.5: Windows' and Mac's theme is the signed-in user's setting, so the harness touches it only on a CI runner
+    public void DesktopThemesAreControlledOnlyOnCiRunners()
+    {
+        Assert.False(ThemeControl.Controlled(PlatformKind.Windows, onCiRunner: false));
+        Assert.False(ThemeControl.Controlled(PlatformKind.MacCatalyst, onCiRunner: false));
+        Assert.True(ThemeControl.Controlled(PlatformKind.Windows, onCiRunner: true));
+        Assert.True(ThemeControl.Controlled(PlatformKind.MacCatalyst, onCiRunner: true));
+        Assert.True(ThemeControl.Controlled(PlatformKind.Android, onCiRunner: false));
+        Assert.True(ThemeControl.Controlled(PlatformKind.Ios, onCiRunner: false));
     }
 
     [Fact] // rev 3.2: an inventoried skip counts only with an approver, and then isn't a failure

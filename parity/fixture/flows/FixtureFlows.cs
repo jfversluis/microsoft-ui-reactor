@@ -60,9 +60,9 @@ public static class FixtureFlows
         .WaitFor("fx_slots")
         .Checkpoint("slots");
 
-    // V-15 (rev 3.4): light → dark → light where the harness controls the theme. On Android the dark checkpoint is where
-    // PO10a's standing record (spec 905 §2.9: label and button text colours) applies, and only there.
-    [Flow("theme", Platforms = "Android,Ios")]
+    // V-15 (rev 3.5): light → dark → light, each switch a relaunch in that theme (launch-in-theme parity); on Windows and
+    // Mac Catalyst only on a CI runner, where the harness may set the user's appearance.
+    [Flow("theme")]
     public static void Theme(FlowBuilder f) => f
         .Launch()
         .WaitFor("fx_flip")
@@ -72,6 +72,16 @@ public static class FixtureFlows
         .SetTheme(Microsoft.UI.Reactor.Parity.Theme.Light)
         .WaitFor("fx_flip")
         .Checkpoint("light-again");
+
+    // PI5 (rev 3.5): the keyed list's viewport — NC-item-missing's checkpoint on every platform.
+    [Flow("list")]
+    public static void List(FlowBuilder f) => f
+        .Launch()
+        .WaitFor("fx_flip_tab")
+        .Tap("fx_flip_tab")
+        .WaitFor("fx_list")
+        .WaitFor("fx_item_00")
+        .Checkpoint("list");
 
     // V-11 (PR2's contamination test, in every session): the app's preference and file must read clean at launch —
     // PR1's reset ran before it — then the flow writes both; the next session (or the port's) starts clean again or

@@ -144,7 +144,13 @@
     "mutant": "nc-theme-dark",
     "oracle": "pixels",
     "flow": "theme",
-    "platforms": ["android", "ios"],
     "change": "fx_status red, only when the app launched in dark: V-15's theme mutant, and the control that SetTheme's relaunch keeps the launch configuration (rev 3.5)"
+  },
+  {
+    "name": "NC-item-missing",
+    "mutant": "nc-item-missing",
+    "oracle": "text",
+    "flow": "list",
+    "change": "the keyed list's first item (fx_item_00) left out: a keyed item's missing id (PI5); required Caught on all four platforms, because WeatherTwentyOne's own NC-item-missing is Uncovered on Apple (loss:w21-favourites-apple, rev 3.5)"
   }
 ]

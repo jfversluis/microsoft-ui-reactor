@@ -77,7 +77,13 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                         ThemeControl.Apply(p, th.Theme, DeviceTheme.Ops(p, Foreign.DeviceUdid)!);
                         // relaunched on both platforms (rev 3.5), so the app starts in that theme: the harness never
                         // exercises a runtime switch (named coverage loss loss:runtime-theme-switch)
-                        Sessions.Relaunch(d, p, appPackage, LaunchEnv);
+                        if (p == PlatformKind.Windows)
+                        {
+                            // WinCore's session is attached to the old process's window: a new session, same configuration
+                            d = (NewSession ?? throw new InvalidOperationException("no session factory for a Windows relaunch"))(d);
+                            d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
+                        }
+                        else Sessions.Relaunch(d, p, appPackage, LaunchEnv);
                         Thread.Sleep(1500);
                         break;
                     }
@@ -136,6 +142,13 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
             };
         }
     }
+
+    /// <summary>Rev 3.5: closes a session and starts the app again in a new one with the same target and configuration,
+    /// without PR1's reset (a relaunch is mid-flow); Windows' SetTheme relaunch uses it.</summary>
+    public Func<AppiumDriver, AppiumDriver>? NewSession { get; init; }
+
+    /// <summary>The session in use now (a Windows relaunch replaces it); the caller closes this one.</summary>
+    public AppiumDriver Driver => d;
 
     /// <summary>The launch configuration (variant, mutant) the session started the app with; a relaunch keeps it.</summary>
     public IReadOnlyDictionary<string, string> LaunchEnv { get; init; } = new Dictionary<string, string>();

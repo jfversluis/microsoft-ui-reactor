@@ -44,15 +44,19 @@ public static class CalibrateMode
                     catch (ThemeException ex) { Fail($"{name} #{i}: theme: {ex.Message}"); continue; }
                     try { d = Sessions.Create(platform, target, env, maximize: true); }
                     catch (Exception ex) { Fail($"{name} #{i}: session: {ex.Message.Split('\n')[0]}"); continue; }
+                    var runner = new FlowRunner(d, platform, manifest, matrix, bundle, Path.Combine(capturesRoot, name, $"{i:00}"))
+                    {
+                        LaunchEnv = env, NewSession = old => Sessions.Recreate(old, platform, target, env),
+                    };
                     try
                     {
                         d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
-                        var r = new FlowRunner(d, platform, manifest, matrix, bundle, Path.Combine(capturesRoot, name, $"{i:00}")) { LaunchEnv = env }.Run(name, build(new FlowBuilder(idiom)));
+                        var r = runner.Run(name, build(new FlowBuilder(idiom)));
                         if (r.Error is not null) Fail($"{name} #{i}: {r.Error}");
                         foreach (var u in r.Unsettled) Fail($"{name} #{i}: {u} unsettled (PF5)");
                         foreach (var sk in r.Skipped) Fail($"{name} #{i}: step {sk} skipped (PF3)");
                     }
-                    finally { Sessions.Close(d); }
+                    finally { Sessions.Close(runner.Driver); }
                 }
             restoreClock();
             try { DeviceTheme.EnsureLaunchTheme(platform, a.Optional("udid")); }

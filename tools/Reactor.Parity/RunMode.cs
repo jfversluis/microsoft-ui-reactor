@@ -88,12 +88,13 @@ public static class RunMode
                 OpenQA.Selenium.Appium.AppiumDriver d;
                 try { d = Sessions.Create(platform, T(app), env, maximize: true); }
                 catch (Exception ex) { return new(name, [], [], [], $"{ex.GetType().Name}: session: {ex.Message.Split('\n')[0]}") { SetupFailure = "session" }; }
+                var runner = new FlowRunner(d, platform, manifest, matrix, bundle, dir) { LaunchEnv = env, NewSession = old => Sessions.Recreate(old, platform, T(app), env) };
                 try
                 {
                     d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
-                    return new FlowRunner(d, platform, manifest, matrix, bundle, dir) { LaunchEnv = env }.Run(name, steps);
+                    return runner.Run(name, steps);
                 }
-                finally { Sessions.Close(d); }
+                finally { Sessions.Close(runner.Driver); }
             }
             // PK4 (rev 3.1 H3, rev 3.2 J2): only an allowlisted foreign window at an observation is retried, at most twice,
             // with the app still alive, and only when no assertion was observed in the attempt: no failed expectation, no
@@ -193,6 +194,9 @@ public static class RunMode
                 .OrderBy(c => c.Subject, StringComparer.Ordinal).ToList(), checkpoints, [], retries) { FlowFailures = failures };
         ReportWriter.Write(report, outRoot);
         foreach (var n in notes) Console.Error.WriteLine(n);
+        // every structured failure in the log too (run 53224664399: Calculator iOS exited 1 with 8/8 checkpoints passed and
+        // its artifact lost, so nothing said why)
+        foreach (var f in failures) Console.Error.WriteLine($"flow failure: {f.Flow}/{f.Side}: {f.Kind}: {f.Detail}");
         Console.WriteLine($"{(failed ? "FAILED" : "passed")}: {checkpoints.Count(c => c.Passed)}/{checkpoints.Count} checkpoints; report in {outRoot}");
         return failed ? 1 : 0;
     }

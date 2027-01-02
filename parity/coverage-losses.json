@@ -54,5 +54,13 @@
     "why": "Mac2's source and reads expose no heading trait (a static text's attributes are elementType, identifier, label, title, enabled, selected and its frame); pixels never stand in for accessibility metadata (spec 909 §2.7)",
     "evidence": "V-2: no heading cell on Mac Catalyst; NC-a11y-heading survived on Mac (run 53224664399; fx_heading's source node carries no trait)",
     "control": "NC-a11y-heading, required Uncovered on Mac Catalyst"
+  },
+  {
+    "id": "loss:w21-favourites-apple",
+    "platforms": ["ios", "macCatalyst"],
+    "what": "WeatherTwentyOne's Favourites list (its keyed items)",
+    "why": "the original shows no favourites on iOS or Mac Catalyst, not even the list's footer. Likely cause: its CollectionView sits in a VerticalStackLayout inside a ScrollView, where MAUI's Apple CollectionView gets no height and realizes no cell (not data or a permission prompt: the items come from a static list and the footer is missing too)",
+    "evidence": "run 53224664399: favorites.png on iOS and Mac, no w21_fav_* node in either source; NC-item-missing survived on both",
+    "control": "WeatherTwentyOne's NC-item-missing required Uncovered on iOS and Mac Catalyst; ParityFixture's NC-item-missing (the list flow) required Caught on all four platforms"
   }
 ]

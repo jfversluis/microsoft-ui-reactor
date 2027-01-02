@@ -25,7 +25,8 @@
     "patch": "nc-item-missing.patch",
     "oracle": "text",
     "flow": "favorites",
-    "change": "the first favourite shown left out of the list (a keyed item's missing id, PI5)"
+    "change": "the first favourite shown left out of the list (a keyed item's missing id, PI5); Uncovered on iOS and Mac Catalyst, where the original shows no favourites (loss:w21-favourites-apple) — ParityFixture's NC-item-missing carries the control there",
+    "uncovered": ["ios", "macCatalyst"]
   },
   {
     "name": "NC-chrome-win",

@@ -78,11 +78,20 @@ public static class Sessions
                 ["wait"] = true,
             });
         }
-        else
+        else if (p == PlatformKind.MacCatalyst)
+        {
+            // rev 3.5: Mac2's own terminate/launch; the new process reads AppleInterfaceStyle, and its window is normalized again
+            d.ExecuteScript("macos: terminateApp", new Dictionary<string, object> { ["bundleId"] = appId });
+            d.ExecuteScript("macos: launchApp", new Dictionary<string, object> { ["bundleId"] = appId, ["environment"] = env.ToDictionary(k => k.Key, k => (object)k.Value) });
+            Thread.Sleep(1000);
+            NormalizeMacWindow(appId);
+        }
+        else if (p == PlatformKind.Ios)
         {
             d.ExecuteScript("mobile: terminateApp", new Dictionary<string, object> { ["bundleId"] = appId });
             d.ExecuteScript("mobile: launchApp", new Dictionary<string, object> { ["bundleId"] = appId, ["environment"] = env.ToDictionary(k => k.Key, k => (object)k.Value) });
         }
+        else throw new InvalidOperationException("a Windows relaunch needs a new session (FlowRunner.NewSession)");
     }
 
     /// <summary>PX1 on Mac Catalyst: the window's frame varied between sessions (run 53224664399: one session's window
@@ -105,6 +114,17 @@ public static class Sessions
         };
         Console.Error.WriteLine($"PX1 (Mac window): {Foreign.Run("osascript", script.SelectMany(l => new[] { "-e", l })).Trim()}");
         Thread.Sleep(500);
+    }
+
+    /// <summary>Rev 3.5: a new session for the same target and configuration, the old one closed first, without PR1's
+    /// reset — a relaunch in the middle of a flow keeps the app's data.</summary>
+    public static AppiumDriver Recreate(AppiumDriver old, PlatformKind platform, Target t, IReadOnlyDictionary<string, string> env)
+    {
+        Close(old);
+        var reset = ResetBeforeLaunch;
+        ResetBeforeLaunch = false;
+        try { return Create(platform, t, env, maximize: true); }
+        finally { ResetBeforeLaunch = reset; }
     }
 
     /// <summary>PR1's reset before every launch (on by default; premises runs that measure a launch itself may turn it off).</summary>
