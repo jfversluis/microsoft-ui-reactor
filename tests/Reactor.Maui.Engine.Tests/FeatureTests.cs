@@ -137,6 +137,33 @@ public sealed class LoggingChild : Component<Probe>
     }
 }
 
+public sealed record FailOnceProps(bool Throw, Probe Probe);
+
+/// <summary>Its effect throws when its props say so.</summary>
+public sealed class FailOnce : Component<FailOnceProps>
+{
+    public override Element Render()
+    {
+        var fail = Props.Throw;
+        UseEffect(() =>
+        {
+            Props.Probe.Log.Add($"effect throw={fail}");
+            if (fail) throw new InvalidOperationException("effect failed");
+        }, fail);
+        return new TextElement(fail ? "bad" : "good");
+    }
+}
+
+/// <summary>Runs its action from its mount effect.</summary>
+public sealed class EffectAction : Component<Action>
+{
+    public override Element Render()
+    {
+        UseEffect(() => Props(), Array.Empty<object>());
+        return new TextElement("action");
+    }
+}
+
 public sealed class Sibling : Component<Probe>
 {
     public override Element Render()
@@ -205,6 +232,27 @@ public class ErrorBoundaryTests
 
         Assert.Equal(["parent effect", "child effect", "child cleanup"], probe.Log);
         Assert.Equal("fallback: parent effect failed", host.RootView!.Children[0].Text);
+    }
+
+    [Fact]
+    public void AFailureWhoseComponentRenderedAgainSince_IsNotDelivered()
+    {
+        // Spec 901 §13.7, as on WinUI (Reconciler.Effects.cs: node.Renders != queued.Render): the first child's
+        // effect throws; a later sibling's effect renders the root synchronously with props under which it
+        // doesn't. That render supersedes the failed one, so its failure isn't shown: the good output stays.
+        var probe = new Probe();
+        var host = new TestHost();
+        Action rerender = () => { };
+        Element Tree(bool fail) => new BoxElement(
+            ErrorBoundary(Component<FailOnce, FailOnceProps>(new(fail, probe)), Fallback),
+            Component<EffectAction, Action>(rerender));
+        rerender = () => host.Root.Render(Tree(false));
+
+        host.Render(Tree(true));
+        host.Scheduler.Drain();
+
+        Assert.Equal(["effect throw=True", "effect throw=False"], probe.Log);
+        Assert.Equal("good", host.RootView!.Children[0].Text);
     }
 
     [Fact]

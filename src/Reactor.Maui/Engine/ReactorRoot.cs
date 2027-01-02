@@ -1975,32 +1975,37 @@ public sealed partial class ReactorRoot
 
             // In the order the components rendered, a parent before its children, as on WinUI (spec 901
             // §13.8). A component that rendered again since it was queued runs at its latest render's place.
-            var batch = new Node[_effectQueue.Count];
+            var batch = new QueuedEffect[_effectQueue.Count];
             var count = 0;
             for (var i = 0; i < _effectQueue.Count; i++)
-                if (_effectQueue.IsCurrent(i)) batch[count++] = _effectQueue[i].Node;
+                if (_effectQueue.IsCurrent(i)) batch[count++] = _effectQueue[i];
             _effectQueue.Clear();
             // Every effect of the batch runs before any failure is delivered, as on WinUI (Reconciler.Effects.cs,
             // spec 901 §13.7): a parent's effect that throws doesn't keep its descendants' effects from running.
             // Delivering it then shows the boundary's fallback, which unmounts them and runs their cleanups.
-            List<(Node Node, Exception Error)>? failures = null;
-            foreach (var node in batch.AsSpan(0, count))
+            List<(QueuedEffect Effect, Exception Error)>? failures = null;
+            foreach (var effect in batch.AsSpan(0, count))
             {
-                if (node.Unmounted) continue;
+                var node = effect.Node;
+                // Rendered again since it was queued (an earlier effect rendered the root synchronously): its
+                // effects belong to that render, which queued it again.
+                if (node.Unmounted || node.Renders != effect.Render) continue;
                 try
                 {
                     node.HookContext!.FlushEffects();
                 }
                 catch (Exception ex)
                 {
-                    (failures ??= []).Add((node, ex));
+                    (failures ??= []).Add((effect, ex));
                 }
             }
             if (failures is null) continue;
-            foreach (var (node, error) in failures)
+            foreach (var ((node, render), error) in failures)
             {
-                // A failure below a boundary an earlier one already replaced: its subtree is gone with it.
-                if (node.Unmounted) continue;
+                // A failure below a boundary an earlier one already replaced is gone with its subtree; one whose
+                // component has rendered again since (a later effect rendered the root) is superseded by that
+                // render, as on WinUI: neither is shown.
+                if (node.Unmounted || node.Renders != render) continue;
                 try
                 {
                     var boundary = RouteToBoundary(node, error);
