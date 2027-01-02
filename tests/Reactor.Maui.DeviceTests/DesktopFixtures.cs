@@ -25,6 +25,7 @@ public static partial class Fixtures
             new($"Interaction_Pointer_Events [{r}]", c => IxPointer(c, r), 150),
             new($"Interaction_Pinch_Values [{r}]", c => IxPinch(c, r), 200),
             new($"Interaction_Pan_Values [{r}]", c => IxPan(c, r), 240),
+            new($"Interaction_PanVelocity_UIStall_Windows [{r}]", c => IxPanStall(c, r), 90),
             new($"Interaction_DragDrop_Reactor [{r}]", c => IxDrag(c, r), 240),
             new($"Interaction_Gestures_Census [{r}]", c => IxCensus(c, r), 90),
         }),
