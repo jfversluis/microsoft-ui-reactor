@@ -39,6 +39,9 @@ if [ "$APP" = fixture ]; then
     dotnet "$H" run "${common[@]}" --port-variant $port ${known[@]+"${known[@]}"} ${px[@]+"${px[@]}"} --out out/run-xaml-vs-$port < /dev/null
     log "xaml vs $port" $? $(( $(date +%s)-s ))
   done
+  # rev 3.10: the launch check's control — the port expected as a variant that doesn't exist must fail as `launch`
+  dotnet "$H" run "${common[@]}" --port-variant xaml --flow fields --control-launch-mismatch --out out/launch-mismatch < /dev/null
+  log "launch-mismatch ($(grep -rho '"kind": *"launch"' out/launch-mismatch | head -1 || true))" $? 0
   s=$(date +%s)
   dotnet "$H" controls "${common[@]}" ${cpx[@]+"${cpx[@]}"} --port-variant xaml --mutants parity/fixture/mutants.json --default-thresholds parity/thresholds/floors.json --out out/controls < /dev/null
   log controls $? $(( $(date +%s)-s ))

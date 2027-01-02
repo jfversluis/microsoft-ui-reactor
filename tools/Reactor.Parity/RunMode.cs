@@ -89,7 +89,7 @@ public static class RunMode
             // the readings themselves, for the report (the sentinels' evidence)
             foreach (var x in r.ThemeReadings) notes.Add($"{x.Checkpoint} ({side}): sentinel {x.Sentinel} {x.Before.Median:0}→{x.After.Median:0} (uniform {x.Before.Uniform:P0}/{x.After.Uniform:P0})");
             foreach (var m in r.SentinelMisses) notes.Add($"{m.Checkpoint} ({side}): sentinel {m.Sentinel} not read: {m.Reason}");
-            foreach (var g in r.SentinelRegions.Distinct()) notes.Add($"{flow} ({side}) sentinel region: {g}");
+            foreach (var g in r.SentinelRegions.Distinct()) notes.Add($"{flow} ({side}) {(g.StartsWith(LaunchConfig.Id, StringComparison.Ordinal) ? "launch check" : "sentinel region")}: {g}");
             foreach (var cp in v.Invariant)
                 coverage.Add(new(platform.ToString(), $"{cp} ({side})", CoverageKind.Uncovered, "theme-invariant: no theme sentinel validated at this checkpoint (rev 3.7, 3.8)"));
             if (side == "original" && r.PostSwitch.Count > 0 && pixels.Entry is null) notes.Add($"{flow}: theme sentinels judged at the floor ({ThemeSentinels.Floor}) at every post-switch checkpoint: no calibrated profile");
@@ -114,6 +114,8 @@ public static class RunMode
                 var runner = new FlowRunner(d, platform, manifest, matrix, bundle, dir)
                 {
                     LaunchEnv = env, ThemeSentinelIds = sentinels, CheckClock = clock.Check, FixtureFlows = fixtureFlows,
+                    // the launch check's control (rev 3.10): the port expected as a variant that doesn't exist
+                    LaunchExpectation = side == "port" && a.Optional("control-launch-mismatch") is not null ? "variant=mismatch-control;mutant=none" : null,
                     PrepareLaunch = () => clock.Before(launchEnv),
                     NewSession = old => Sessions.Recreate(old, platform, T(app), clock.Before(launchEnv)),
                 };

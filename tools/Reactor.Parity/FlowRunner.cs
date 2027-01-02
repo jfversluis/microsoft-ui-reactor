@@ -60,7 +60,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
         var at = 0;
         try
         {
-            VerifyLaunch();
+            VerifyLaunch("launch");
             CheckClock?.Invoke();
             for (; at < steps.Count; at++)
             {
@@ -103,7 +103,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                         // rev 3.7: the clock fixture recomputed for the relaunch too (PrepareLaunch)
                         else Sessions.Relaunch(d, p, appPackage, PrepareLaunch?.Invoke() ?? LaunchEnv);
                         Thread.Sleep(1500);
-                        VerifyLaunch();
+                        VerifyLaunch("relaunch");
                         CheckClock?.Invoke();
                         break;
                     }
@@ -198,6 +198,9 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
     /// at the start of the run and at every capture.</summary>
     public Action? CheckClock { get; init; }
 
+    /// <summary>Rev 3.10's control: an expectation that can't match, so the launch check must fail as <c>launch</c>.</summary>
+    public string? LaunchExpectation { get; init; }
+
     /// <summary>Rev 3.9: the flows are ParityFixture's (its flows assembly's marker), so the launch is verified.</summary>
     public bool FixtureFlows { get; init; }
 
@@ -290,15 +293,16 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
     /// (<c>parity_launch</c>). Whenever the app is ParityFixture (by its bundle id, whatever the run's flags; defaults xaml and
     /// none) it is verified at the start of <see cref="Run"/> and after every relaunch — a relaunch that dropped the
     /// configuration (run 53220181446) fails, never compares. Not applicable to an original app.</summary>
-    void VerifyLaunch()
+    void VerifyLaunch(string when)
     {
         if (!LaunchConfig.MustVerify(FixtureFlows, appPackage)) return;
-        var expected = LaunchConfig.Expected(LaunchEnv);
+        var expected = LaunchExpectation ?? LaunchConfig.Expected(LaunchEnv);
         var el = Find(LaunchConfig.Id, 30);
         var attribute = p switch { PlatformKind.Android => "content-desc", PlatformKind.Windows => "Name", _ => "label" };
         var actual = el.GetAttribute(attribute);
         if (!string.Equals(actual, expected, StringComparison.Ordinal))
             throw new LaunchConfigException($"the app launched as '{actual ?? "∅"}', the configuration is '{expected}'");
+        _region.Add($"{LaunchConfig.Id} after the {when}: '{actual}' as configured");
     }
 
     /// <summary>The launch configuration (variant, mutant) the session started the app with; a relaunch keeps it.</summary>
