@@ -15,13 +15,6 @@ partial record FancyElement : global::Microsoft.UI.Reactor.Core.Element
     public global::System.Action<global::App.Fancy>[] Setters { get; init; }
         = global::System.Array.Empty<global::System.Action<global::App.Fancy>>();
 
-    private sealed class __ChildSlot
-    {
-        internal static readonly global::Microsoft.UI.Xaml.DependencyProperty Owned =
-            global::Microsoft.UI.Xaml.DependencyProperty.RegisterAttached(
-                "ReactorOwnedChild", typeof(object), typeof(__ChildSlot), new global::Microsoft.UI.Xaml.PropertyMetadata(null));
-    }
-
     /// <summary>The descriptor the engine interprets for every <see cref="FancyElement"/>.</summary>
     public static readonly global::Microsoft.UI.Reactor.Core.V1Protocol.Descriptor.ControlDescriptor<FancyElement, global::App.Fancy> Descriptor =
         new global::Microsoft.UI.Reactor.Core.V1Protocol.Descriptor.ControlDescriptor<FancyElement, global::App.Fancy>
@@ -30,49 +23,12 @@ partial record FancyElement : global::Microsoft.UI.Reactor.Core.Element
         }
         .OneWayConditional<global::Microsoft.UI.Xaml.Media.Brush>(static e => e.Fill!, static (c, v) => c.Fill = v, static e => e.Fill is not null)
         .OneWayConditional<global::Microsoft.UI.Xaml.Thickness>(static e => e.Pad!.Value, static (c, v) => c.Pad = v, static e => e.Pad.HasValue)
-        .ImperativeBridged(
-            mount: static (ctx, c, e) =>
-            {
-                c.ClearValue(__ChildSlot.Owned);
-                if (e.Child is not null)
-                {
-                    var __child = ctx.MountChild(e.Child);
-                    c.SetValue(__ChildSlot.Owned, __child);
-                    c.Child = __child!;
-                }
-            },
-            update: static (ctx, c, __o, __n) =>
-            {
-                if (__o.Child is null && __n.Child is null) return;
-                var __owned = c.GetValue(__ChildSlot.Owned) as global::Microsoft.UI.Xaml.UIElement;
-                if (__n.Child is not null)
-                {
-                    var __next = ctx.ReconcileChild(__owned is null ? null : __o.Child, __n.Child, __owned);
-                    if (!ReferenceEquals(__owned, __next)) c.SetValue(__ChildSlot.Owned, __next);
-                    if (!ReferenceEquals(c.Child, __next)) c.Child = __next!;
-                    return;
-                }
-                if (__owned is not null)
-                {
-                    ctx.ReconcileChild(__o.Child, null, __owned);
-                    c.ClearValue(__ChildSlot.Owned);
-                    if (ReferenceEquals(c.Child, __owned)) c.Child = null!;
-                    return;
-                }
-                if (__o.Child is not null && c.Child is null) c.Child = null!;
-            },
-            unmount: static (ctx, c) =>
-            {
-                if (c.GetValue(__ChildSlot.Owned) is global::Microsoft.UI.Xaml.UIElement __owned)
-                {
-                    c.ClearValue(__ChildSlot.Owned);
-                    ctx.Reconciler.UnmountChild(__owned);
-                    if (ReferenceEquals(c.Child, __owned)) c.Child = null!;
-                    return;
-                }
-                if (global::Microsoft.UI.Reactor.Core.Reconciler.GetElementTag(c) is not FancyElement __e) return;
-                if (__e.Child is not null && c.Child is null) c.Child = null!;
-            });
+        .ElementSlot(new global::Microsoft.UI.Reactor.Core.V1Protocol.Descriptor.ElementSlotOptions<FancyElement, global::App.Fancy>
+        {
+            GetChild = static e => e.Child,
+            Read = static c => c.Child,
+            Write = static (c, v) => c.Child = (global::Microsoft.UI.Xaml.UIElement)v!,
+        });
 
     static FancyElement()
     {

@@ -34,6 +34,15 @@ internal sealed class Harness
     public int Failures => _failures;
     public void RecordFailure() => _failures++;
 
+    // Some fixtures deliberately exercise a *second* projection over the same
+    // native control. Remove only the performance cache before forcing GC; leave
+    // the native state, event subscriptions and the fresh-wrapper oracle intact.
+    internal static void ReleaseWrapperForCollection(FrameworkElement control)
+    {
+        if (Core.Reconciler.TryGetReactorState(control, out var state))
+            state.Wrapper = null;
+    }
+
     /// <summary>
     /// Assertions attempted, passing or failing. Snapshotted around each fixture by
     /// <see cref="SelfTestRunner"/> so a fixture that emitted <i>only</i> skips can be told apart
@@ -98,7 +107,11 @@ internal sealed class Harness
         Grid.SetRow(titleBarArea, 0);
         rootGrid.Children.Add(titleBarArea);
 
-        _contentArea = new Border();
+        // Keeps the machine's real mouse out of the fixtures: WinUI raises PointerEntered on
+        // whatever mounts under a resting cursor, which changes hover state a fixture drives through
+        // its Simulate* hooks (issue #1991). Fixtures never send real input; that is the E2E tier's
+        // job. This covers only this subtree, not other windows, popups or flyouts.
+        _contentArea = new Border { IsHitTestVisible = false };
         Grid.SetRow(_contentArea, 1);
         rootGrid.Children.Add(_contentArea);
 

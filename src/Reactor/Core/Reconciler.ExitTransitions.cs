@@ -120,19 +120,7 @@ public sealed partial class Reconciler
             // Defer removal: play exit animation, then remove + pool on completion.
             var exit = new object();
             BeginExit(control, exit);
-            ApplyExitTransition(control, transition, () =>
-            {
-                // Find current index — it may have shifted if earlier items were removed.
-                for (int i = 0; i < children.Count; i++)
-                {
-                    if (ReferenceEquals(children.Get(i), control))
-                    {
-                        children.RemoveAt(i);
-                        break;
-                    }
-                }
-                UnmountAndPool(control);
-            }, exit);
+            ApplyExitTransition(control, transition, OnExitCompleted(children, control), exit);
             return;
         }
 
@@ -144,18 +132,7 @@ public sealed partial class Reconciler
         var ambient = Microsoft.UI.Reactor.Core.Internal.AnimationAmbient.Current;
         object? ambientExit = null;
         if (ambient is { HasEffect: true }
-            && TryApplyAmbientExit(control, ambient.Kind, ambientExit = new object(), onComplete: () =>
-            {
-                for (int i = 0; i < children.Count; i++)
-                {
-                    if (ReferenceEquals(children.Get(i), control))
-                    {
-                        children.RemoveAt(i);
-                        break;
-                    }
-                }
-                UnmountAndPool(control);
-            }))
+            && TryApplyAmbientExit(control, ambient.Kind, ambientExit = new object(), OnExitCompleted(children, control)))
         {
             BeginExit(control, ambientExit);
             return;
@@ -164,6 +141,21 @@ public sealed partial class Reconciler
         children.RemoveAt(index);
         UnmountAndPool(control);
     }
+
+    // Keep the capture off immediate removals and replacements. The index may have
+    // shifted by the time the exit finishes.
+    private Action OnExitCompleted(IChildList<UIElement> children, UIElement control) => () =>
+    {
+        for (int i = 0; i < children.Count; i++)
+        {
+            if (ReferenceEquals(children.Get(i), control))
+            {
+                children.RemoveAt(i);
+                break;
+            }
+        }
+        UnmountAndPool(control);
+    };
 
     /// <summary>
     /// Spec 042 §6 — fade-out a child whose exit was triggered under an
@@ -211,7 +203,7 @@ public sealed partial class Reconciler
     /// Replaces a child at an index with exit transition support on the old child.
     /// If the old child has an exit transition, the new child is inserted immediately
     /// and the old child animates out then gets removed. Otherwise, immediate replace.
-    /// Returns true when the old child was re-inserted after the new one to play its exit.
+    /// Returns true when the old child stays in the collection, right after the new one, to play its exit.
     /// </summary>
     internal bool ReplaceChildWithExitTransition(IChildList<UIElement> children, int index, UIElement newControl)
     {
@@ -233,26 +225,13 @@ public sealed partial class Reconciler
             // against a control the exit transition still owns. Until then, put the
             // connected-animation key and the exit transition on different elements.
             //
-            // Replace immediately with the new control so the UI updates.
-            children.Replace(index, newControl);
-            // Re-insert the old control after the new one for exit animation.
-            // It will be positioned by layout but the animation (fade/slide) makes
-            // it visually leave. We insert it right after the replacement.
-            children.Insert(index + 1, oldControl);
+            // Insert the new control in front so the UI updates. That shifts the old one to
+            // index + 1 without detaching it: it is positioned by layout there while the
+            // animation (fade/slide) makes it visually leave.
+            children.Insert(index, newControl);
             var exit = new object();
             BeginExit(oldControl, exit);
-            ApplyExitTransition(oldControl, transition, () =>
-            {
-                for (int i = 0; i < children.Count; i++)
-                {
-                    if (ReferenceEquals(children.Get(i), oldControl))
-                    {
-                        children.RemoveAt(i);
-                        break;
-                    }
-                }
-                UnmountAndPool(oldControl);
-            }, exit);
+            ApplyExitTransition(oldControl, transition, OnExitCompleted(children, oldControl), exit);
             return true;
         }
 

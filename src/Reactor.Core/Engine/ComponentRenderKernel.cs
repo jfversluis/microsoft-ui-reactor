@@ -10,6 +10,12 @@ namespace Microsoft.UI.Reactor.Core;
 internal interface IComponentRenderHost
 {
     /// <summary>
+    /// A render attempt starts, before an update installs the props: the hot-reload retry is a second
+    /// attempt, and a failure installing the props still ends the one before (WinUI's effect queue, #1918).
+    /// </summary>
+    void BeginAttempt();
+
+    /// <summary>
     /// Renders and applies the renderer's output transformation. Exactly one of <paramref name="component"/>
     /// (a class component) and <paramref name="function"/> (a function or memo element) is non-null.
     /// </summary>
@@ -88,6 +94,7 @@ internal static class ComponentRenderKernel
         bool hotReloadRetried = false;
         while (true)
         {
+            host.BeginAttempt();
             bool inEffects = false;
             try
             {

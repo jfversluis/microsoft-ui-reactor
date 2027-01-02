@@ -58,7 +58,7 @@ public sealed class ReactorHost : IDisposable, Core.Diagnostics.IReactorDiagnost
     private Microsoft.UI.Reactor.Core.Diagnostics.ReactorPerfTrace.ComponentSpan BeginRootPerfSpan(bool hotReloadRender)
         => (_renderingRootDiagnostics ?? _rootDiagnostics).BeginPerfSpan(
             _rootComponent, _funcContext, _rootComponent is null ? _rootRenderFunc : null, DiagnosticMountSite,
-            hotReloadRender, _reconciler.ForceFullRenderPending);
+            hotReloadRender, _reconciler.ForceFullRenderPending, _reconciler.RootEscalated);
 
     private Microsoft.UI.Reactor.Core.Diagnostics.ReactorPerfTrace.EffectsSpan BeginRootEffectsPerfSpan(Component? effectsRoot)
         // The live root's: the effects flushed are the live root's (_rootComponent or _funcContext),
@@ -95,6 +95,18 @@ public sealed class ReactorHost : IDisposable, Core.Diagnostics.IReactorDiagnost
     // Set at the start of Dispose(), before component cleanups run.
     internal bool IsDisposed => _disposed;
 
+    /// <summary>Whether a render pass, its effects included, is running. UI-thread only.</summary>
+    internal bool IsRendering => _isRendering;
+
+    private Action? _renderExited;
+
+    /// <summary>
+    /// Queues <paramref name="callback"/> on the dispatcher once the running render pass has exited,
+    /// normally or not. Queuing it earlier is not enough: a nested message loop in an effect would
+    /// run it inside the pass. UI-thread only, while <see cref="IsRendering"/>.
+    /// </summary>
+    internal void EnqueueAfterRender(Action callback) => _renderExited += callback;
+
     // Set when the owning window has raised Closed — i.e. the native window is
     // being torn down. Drives BackdropApplier.Reset so it does NOT write
     // Window.SystemBackdrop on an already-destroyed window, which AVs
@@ -114,6 +126,8 @@ public sealed class ReactorHost : IDisposable, Core.Diagnostics.IReactorDiagnost
     /// </summary>
     internal BackdropApplier BackdropApplier => _backdropApplier;
     private readonly global::Windows.Foundation.TypedEventHandler<object, WindowEventArgs> _closedHandler;
+    // Null when the window has no activation event to hook (windowless / headless host).
+    private global::Windows.Foundation.TypedEventHandler<object, WindowActivatedEventArgs>? _activatedHandler;
 
     // Accessibility: forced-colors and reduced-motion auto-propagation.
     // Allocation is deferred until the first chart element is created (see
@@ -401,22 +415,19 @@ public sealed class ReactorHost : IDisposable, Core.Diagnostics.IReactorDiagnost
                 action(); // dispatcher shut down — fall back to inline
         };
 
-        // Hook the window's Activated event into the focus-revalidation service.
-        // The service itself lives in <see cref="AppContexts.FocusRevalidation"/> and is
-        // always live; enrollment is a no-op when nothing has opted in. Only fire the
-        // sweep when the feature flag is on — apps that don't want window-focus
-        // revalidation pay zero cost.
+        // Hook the window's Activated event into the focus-revalidation service in
+        // <see cref="AppContexts.FocusRevalidation"/>. The sweep only touches resources
+        // that opted in with ResourceOptions.RefetchOnWindowFocus, so an app with none
+        // pays one throttle check per activation.
         var focusService = AppContexts.FocusRevalidation.DefaultValue;
         if (focusService is not null)
         {
+            global::Windows.Foundation.TypedEventHandler<object, WindowActivatedEventArgs> activated =
+                (_, args) => focusService.OnWindowActivated(args.WindowActivationState);
             try
             {
-                _window.Activated += (_, args) =>
-                {
-                    if (!ReactorFeatureFlags.FocusRevalidation) return;
-                    if (args.WindowActivationState != WindowActivationState.Deactivated)
-                        focusService.RevalidateNow();
-                };
+                _window.Activated += activated;
+                _activatedHandler = activated;
             }
             catch { /* windowless / headless host — no activation hook */ }
         }
@@ -627,9 +638,8 @@ public sealed class ReactorHost : IDisposable, Core.Diagnostics.IReactorDiagnost
     /// <summary>ComponentRendered for the root; must run before Reconcile consumes ForceFullRenderPending.</summary>
     private void TraceRootRendered(bool hotReloadRender, double elapsedMilliseconds)
         => (_renderingRootDiagnostics ?? _rootDiagnostics).TraceRendered(
-            _renderingRoot is null ? nameof(FuncElement) : Microsoft.UI.Reactor.Core.Diagnostics.ComponentNames.For(_renderingRoot, element: null),
-            hotReloadRender, _reconciler.ForceFullRenderPending, Math.Max(0, elapsedMilliseconds - _rootRenderOffsetMs),
-            RootDiagnosticContext);
+            _renderingRoot, hotReloadRender, _reconciler.ForceFullRenderPending, Math.Max(0, elapsedMilliseconds - _rootRenderOffsetMs),
+            RootDiagnosticContext, _reconciler.RootEscalated);
 
     // True when a re-entrant Mount replaced the root this pass is rendering (RetireRoot
     // swaps the diagnostics instance the pass snapshotted).
@@ -900,6 +910,7 @@ public sealed class ReactorHost : IDisposable, Core.Diagnostics.IReactorDiagnost
     {
         if (_disposed) return;
 
+        _reconciler.NoteRenderRequest();
         // Before the flag is set below: Note reads it to see whether a pass was already pending.
         _perfRequests.Note();
 
@@ -992,6 +1003,11 @@ public sealed class ReactorHost : IDisposable, Core.Diagnostics.IReactorDiagnost
                 // Reset the gate so future setState calls can enqueue — also when a render
                 // error the app chose to propagate (RenderError.Propagate) escapes Render().
                 Interlocked.Exchange(ref _renderPending, 0);
+                if (_renderExited is { } exited)
+                {
+                    _renderExited = null;
+                    _dispatcherQueue.TryEnqueue(() => exited());
+                }
             }
         }
 
@@ -1129,6 +1145,8 @@ public sealed class ReactorHost : IDisposable, Core.Diagnostics.IReactorDiagnost
             // being built stays pending for the render it queues instead of being taken by this
             // pass, whose render may already have read the old resources.
             _reconciler.BeginRootPass();
+            bool reuseRoot = _reconciler.BeginRootPassRequests(!hotReloadRender && !_showingErrorContent && !_releaseReplacedTreeOnNullRender
+                && _currentTree is not null && _currentControl is not null, _currentControl);
 
             _phaseSw.Restart();
 
@@ -1153,13 +1171,15 @@ public sealed class ReactorHost : IDisposable, Core.Diagnostics.IReactorDiagnost
             // phase) also covers the charting-state push above.
             _rootRenderOffsetMs = _phaseSw.Elapsed.TotalMilliseconds;
 
-            if (Microsoft.UI.Reactor.Core.Diagnostics.ReactorPerfTrace.ComponentEnabled
+            if (!reuseRoot && Microsoft.UI.Reactor.Core.Diagnostics.ReactorPerfTrace.ComponentEnabled
                 && (_rootComponent is not null || (_rootRenderFunc is not null && _funcContext is not null)))
                 rootPerfSpan = BeginRootPerfSpan(hotReloadRender);
 
             // Captured before app code runs: the root's Render() can Mount() a replacement
             // root and then throw, and the failure belongs to the component that threw.
-            if (_rootComponent is { } renderingRoot)
+            if (reuseRoot)
+                newTree = _currentTree;
+            else if (_rootComponent is { } renderingRoot)
             {
                 renderingRoot.Context.BeginRender(RootRerenderAction(), this);
                 try
@@ -1181,8 +1201,7 @@ public sealed class ReactorHost : IDisposable, Core.Diagnostics.IReactorDiagnost
                     Debugger.BreakForUserUnhandledException(ex);
                     _logger?.LogError(ex, "Component Render() threw");
                     // Before the fallback: the app's handler may call Propagate(), which throws.
-                    Reconciler.EmitRenderError(
-                        Microsoft.UI.Reactor.Core.Diagnostics.ComponentNames.For(renderingRoot, element: null), ex);
+                    Reconciler.EmitRootRenderError(renderingRoot, ex);
                     ShowRootRenderError(ex, hotReloadRender, renderingRoot.GetType().Name, renderMs);
                     return;
                 }
@@ -1216,7 +1235,7 @@ public sealed class ReactorHost : IDisposable, Core.Diagnostics.IReactorDiagnost
                     double renderMs = _phaseSw.Elapsed.TotalMilliseconds;
                     _logger?.LogError(ex, "Function component threw");
                     // Before the fallback: the app's handler may call Propagate(), which throws.
-                    Reconciler.EmitRenderError(nameof(FuncElement), ex);
+                    Reconciler.EmitRootRenderError(root: null, ex);
                     ShowRootRenderError(ex, hotReloadRender, componentName: null, renderMs);
                     return;
                 }
@@ -1268,7 +1287,7 @@ public sealed class ReactorHost : IDisposable, Core.Diagnostics.IReactorDiagnost
                 failurePhase = RenderErrorSource.Reconcile;
                 return;
             }
-            TraceRootRendered(hotReloadRender, treeBuildMs);
+            if (!reuseRoot) TraceRootRendered(hotReloadRender, treeBuildMs);
 
             _phaseSw.Restart();
 
@@ -1293,6 +1312,8 @@ public sealed class ReactorHost : IDisposable, Core.Diagnostics.IReactorDiagnost
                 && Microsoft.UI.Reactor.Core.Diagnostics.ReactorSourcePublisher.IsEnabled)
                 _reconciler.DiagnosticRootOwner = DiagnosticRootName();
             UIElement? newControl;
+            // Component effects wait until the new tree is attached (issue #1918).
+            _reconciler.HoldEffects();
             try
             {
                 newControl = _reconciler.Reconcile(
@@ -1301,6 +1322,8 @@ public sealed class ReactorHost : IDisposable, Core.Diagnostics.IReactorDiagnost
                     _currentControl,
                     rerender
                 );
+                // A component the pass missed gets the full render its request used to make.
+                _reconciler.FinishRootPassRequests(rerender);
             }
             finally
             {
@@ -1424,10 +1447,20 @@ public sealed class ReactorHost : IDisposable, Core.Diagnostics.IReactorDiagnost
             // The root's span covers its render, the reconcile and the commit; effects are separate.
             rootPerfSpan.Dispose();
             rootPerfSpan = default;
-            failurePhase = RenderErrorSource.Effects;
-            effectsRoot = _rootComponent;
-            using (BeginRootEffectsPerfSpan(effectsRoot))
+            // State an effect sets animates like the change that led to it.
+            if (capturedCurve is not null)
+                AnimationScope.PushScope(capturedCurve);
+            try { _reconciler.RunHeldEffects(); }
+            finally
             {
+                if (capturedCurve is not null)
+                    AnimationScope.PopScope();
+            }
+            failurePhase = RenderErrorSource.Effects;
+            if (!reuseRoot)
+            {
+                effectsRoot = _rootComponent;
+                using var effectsSpan = BeginRootEffectsPerfSpan(effectsRoot);
                 if (effectsRoot is not null)
                     effectsRoot.Context.FlushEffects();
                 else if (_funcContext is not null)
@@ -1490,9 +1523,12 @@ public sealed class ReactorHost : IDisposable, Core.Diagnostics.IReactorDiagnost
                     LastModified = _reconciler.DebugUIElementsModified,
                 };
 
-                _logger?.LogDebug(
-                    "PERF [{RenderCount} renders]: tree={TreeMs:F2}ms  reconcile={ReconcileMs:F2}ms  effects={EffectsMs:F2}ms  total={TotalMs:F2}ms",
-                    _renderCount, avgTree, avgReconcile, avgEffects, avgTotal);
+                if (_logger is { } logger && logger.IsEnabled(LogLevel.Debug))
+                {
+                    logger.LogDebug(
+                        "PERF [{RenderCount} renders]: tree={TreeMs:F2}ms  reconcile={ReconcileMs:F2}ms  effects={EffectsMs:F2}ms  total={TotalMs:F2}ms",
+                        _renderCount, avgTree, avgReconcile, avgEffects, avgTotal);
+                }
                 _treeBuildSum = 0;
                 _reconcileSum = 0;
                 _effectsSum = 0;
@@ -1503,6 +1539,7 @@ public sealed class ReactorHost : IDisposable, Core.Diagnostics.IReactorDiagnost
         catch (Exception ex) when (!RenderErrorDispatch.IsPropagating(ex))
         {
             _logger?.LogError(ex, "Render FAILED");
+            _reconciler.DropHeldEffects();
             // A root effect failure belongs to the root component and is reported like a
             // child's effect-flush failure (issue #1321) — before the fallback, because the
             // app's handler may call Propagate(), which throws. A commit-phase failure has no
@@ -1510,11 +1547,7 @@ public sealed class ReactorHost : IDisposable, Core.Diagnostics.IReactorDiagnost
             // CommitError naming the phase and the host's root instead.
             if (failurePhase == RenderErrorSource.Effects)
             {
-                Reconciler.EmitRenderError(
-                    effectsRoot is not null
-                        ? Microsoft.UI.Reactor.Core.Diagnostics.ComponentNames.For(effectsRoot, element: null)
-                        : nameof(FuncElement),
-                    ex);
+                Reconciler.EmitRootRenderError(effectsRoot, ex);
             }
             else
             {
@@ -1526,6 +1559,7 @@ public sealed class ReactorHost : IDisposable, Core.Diagnostics.IReactorDiagnost
         finally
         {
             rootPerfSpan.Dispose();
+            _reconciler.DropHeldEffects();
             _reconciler.EndRootPass();
             _isRendering = false;
             if (hotReloadRetryPass) _reconciler.HotReloadRetryPending = false;
@@ -1681,6 +1715,11 @@ public sealed class ReactorHost : IDisposable, Core.Diagnostics.IReactorDiagnost
         Core.Diagnostics.ReactorHostRegistry.Unregister(this);
 
         _window.Closed -= _closedHandler;
+        if (_activatedHandler is not null)
+        {
+            _window.Activated -= _activatedHandler;
+            _activatedHandler = null;
+        }
 
         // Theme listener touches UI-affine objects — marshal to UI thread if needed.
         _dispatcherQueue.TryEnqueue(() =>
@@ -1749,6 +1788,7 @@ public sealed class ReactorHost : IDisposable, Core.Diagnostics.IReactorDiagnost
         _rootRenderFunc = null;
         _funcContext = null;
         _currentTree = null;
+        if (_currentControl is not null) Reconciler.ReleaseRetainedWrappers(_currentControl);
         _currentControl = null;
         _renderedRoot = default;
         ReleaseContentTarget();
@@ -1782,6 +1822,8 @@ public sealed class ReactorHost : IDisposable, Core.Diagnostics.IReactorDiagnost
             EffectiveRenderErrorHandler, error, _logger,
             install: element =>
             {
+                // The fallback's effects wait until it is attached below, like a render's.
+                _reconciler.HoldEffects();
                 using (_reconciler.IsolateUnmountCleanupFailures(teardownErrors.Add))
                     return _reconciler.Reconcile(_currentTree, element, _currentControl, rerender);
             },
@@ -1810,6 +1852,27 @@ public sealed class ReactorHost : IDisposable, Core.Diagnostics.IReactorDiagnost
         if (tree is null)
             _reconciler.ForgetComponentDiagnostics();
         _rootDiagnostics.TrackContent(_currentControl);
+        if (tree is null)
+        {
+            _reconciler.DropHeldEffects();
+        }
+        else
+        {
+            try
+            {
+                using (_reconciler.IsolateUnmountCleanupFailures(teardownErrors.Add))
+                    _reconciler.RunHeldEffects();
+            }
+            // Like a fallback that fails to mount: nothing catches what leaves here.
+            catch (Exception effectEx) when (effectEx is not OutOfMemoryException and not StackOverflowException
+                && !RenderErrorDispatch.IsPropagating(effectEx))
+            {
+                _logger?.LogError(effectEx, "RenderErrorHandler fallback failed in its effects; showing the neutral fallback");
+                SetErrorContent(ErrorFallback.BuildSafePanel(), null, replacesTree: true);
+                _reconciler.ForgetComponentDiagnostics();
+                _rootDiagnostics.TrackContent(_currentControl);
+            }
+        }
         teardownErrors.RethrowPropagated();
         if (releasedTreeFailures is not null)
             RenderErrorDispatch.ReportReleasedTreeCleanupFailures(

@@ -38,6 +38,13 @@ public sealed partial class Reconciler
         internal string? ComponentName;
         /// <summary>A failure arm already reported <c>ComponentRendered</c>.</summary>
         internal bool RenderReported;
+        /// <summary>What <see cref="BeginNodeRender"/> returned for the attempt under way.</summary>
+        private int _render;
+
+        // Each attempt (the hot-reload retry is a second one) is a render of its own: the effects an
+        // earlier one queued don't run any more (issue #1918). It begins before an update installs the
+        // props, as upstream's does, so a props failure also retires the earlier attempt's effects.
+        public void BeginAttempt() => _render = BeginNodeRender(Node);
 
         public ReactorElement? Render(ReactorComponent? component, IRenderFunctionElement? function, RenderContext context)
         {
@@ -49,12 +56,12 @@ public sealed partial class Reconciler
             }
         }
 
+        // Issue #1918: only the UseRenderEffect hooks run right after the render; the component's
+        // effects are queued and run once the pass is applied and attached (Reconciler.Effects.cs).
         public void FlushEffects(RenderContext context)
         {
-            if (Site == ComponentRenderSite.Update)
-                FlushEffectsTraced(context, ComponentName);
-            else
-                context.FlushEffects();
+            context.FlushRenderEffects();
+            Reconciler.QueueEffects(Node, _render);
         }
 
         public bool UnderBoundary => Reconciler._errorBoundaryDepth > 0;
@@ -66,7 +73,7 @@ public sealed partial class Reconciler
             // The render still happened: report it, as the trailing arm does for the rest.
             if (TraceRendered)
                 EmitComponentRendered(Node, null, Element, RenderedReason!, RenderedStart);
-            EmitRenderError(ComponentName ?? Diagnostics.ComponentNames.For(Node.Component, Element), error);
+            EmitRenderError(Node.Component, Element, error);
         }
 
         public ReactorElement OnFallback(Exception error, bool inEffects)
@@ -78,11 +85,10 @@ public sealed partial class Reconciler
                 EmitComponentRendered(Node, Control, Element, RenderedReason!, RenderedStart);
                 RenderReported = true;
             }
-            var failedName = ComponentName ?? Diagnostics.ComponentNames.For(Node.Component, Element);
             switch (Site)
             {
                 case ComponentRenderSite.MountClass:
-                    Reconciler._logger?.LogError(error, "Component Render() threw during mount: {ComponentName}", failedName);
+                    Reconciler._logger?.LogError(error, "Component Render() threw during mount: {ComponentName}", Diagnostics.ComponentNames.For(Node.Component, Element));
                     break;
                 case ComponentRenderSite.MountFunction:
                     Reconciler._logger?.LogError(error, "FuncComponent Render() threw during mount");
@@ -91,11 +97,11 @@ public sealed partial class Reconciler
                     Reconciler._logger?.LogError(error, "MemoComponent Render() threw during mount");
                     break;
                 default:
-                    Reconciler._logger?.LogError(error, "Component Render() threw: {ComponentName}", failedName);
+                    Reconciler._logger?.LogError(error, "Component Render() threw: {ComponentName}", Diagnostics.ComponentNames.For(Node.Component, Element));
                     break;
             }
             // Before the fallback: the app's handler may call Propagate(), which throws.
-            EmitRenderError(failedName, error);
+            EmitRenderError(Node.Component, Element, error);
             return Reconciler.BuildInTreeFallback(error, inEffects, Node.Component?.GetType().Name);
         }
 

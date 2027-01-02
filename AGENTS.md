@@ -82,6 +82,10 @@ Echo handling is a documented hybrid (spec-047 §8.3). Synchronous, exact-compar
 
 `ReactorAttached.StateProperty` stores `ReactorState` (Element pointer + `ModifierEventHandlerState` — the routed-input family, lazily allocated — + per-control `ControlEventStateBox` for control-intrinsic events) on native elements — not `FrameworkElement.Tag` or a CWT. Composition and animation bookkeeping (visual handoff, channel ownership, keyframe triggers, interaction-state trackers) lives in the lazily allocated `ReactorState.Composition` (`CompositionState`), never in a static table keyed by the control: hosts can run on separate UI threads.
 
+`ReactorState.Wrapper` keeps the control's managed projection alive so CsWinRT reuses it on `UIElementCollection` reads instead of building a new one each time. Unmount, detach and pool return clear it, and host disposal clears what its tree walk reaches. A subtree dropped without an unmount keeps a native → state → wrapper → native cycle that the runtime's reference-tracker walk collects at the next full GC, so it is not a leak. Native attached state, never wrapper identity, remains authoritative.
+
+`CommandBarFlyout` commands are created by `MenuCommandFactory`, outside the mounted-element path. The target's `ReactorState.CommandBarFlyoutCommands` retains their wrappers and the owning flyout while installed, including while closed (#1957). Rebuilding commands replaces the snapshot; matching flyout release, target teardown and host disposal clear it. GC-survival fixtures must not retain command controls in test locals across collection; see `CommandBarFlyoutCollectionFixtures` and `TESTING.md`.
+
 ## Key Conventions
 
 ### Elements are immutable records
@@ -188,6 +192,21 @@ Everything is C#. No `.xaml` files for UI (except `ReactorApplication.xaml` whic
 ### User guide docs are generated
 
 Docs under `docs/guide/` are compiled from `docs/_pipeline/templates/*.md.dt` via `dotnet run --project tools/Reactor.DocPipeline -- compile`. Edit the templates, not the compiled output.
+
+### Bug-fix PRs name what caused the bug
+
+The weekly engineering report (`tests/engineering_metrics/ci/README.md`) counts changes that broke something, and it
+only knows what PRs and issues say. When a PR fixes a bug, find out whether it used to work (`git log -S`,
+`git log -L`, `git blame`), then add one of these on its own line under **Linked issue / spec** in the PR body:
+
+- `Regressed by #1234`: a PR merged to `main` broke it. Use that PR's number, or the commit SHA if there is no PR.
+- `Regressed by: not a regression`: it never worked.
+- `Regressed by: unknown`: you looked and couldn't tell. Don't guess, because naming a PR marks it as a failed change.
+
+The line is what the report counts. For the first case, also add the `regression` label to the bug, which confirms the
+cause, and to the PR, which makes it easy to find:
+`gh issue edit <issue> --add-label regression` and `gh pr edit <pr> --add-label regression`. If you can't set labels,
+the line is enough. When you file a bug and know the cause, fill in **Regressed by** and add the label there too.
 
 ## Project Layout
 
@@ -318,8 +337,8 @@ point of return: stop and ship.
 - `src/Reactor.Analyzers` targets **`netstandard2.0`** — no `FrozenDictionary`/net8+ APIs,
   and you **cannot reference `src/Reactor.Cli`**; copy shared logic and add parity tests.
   Every new `REACTOR_*` id needs a row in `src/Reactor.Analyzers/AnalyzerReleases.Unshipped.md`
-  (else `RS2008`). `mur check` rules are reflection-discovered in `RuleRegistry.cs` — add or
-  remove a rule *file*, don't hand-edit a list.
+  (else `RS2008`). `mur check` rules are listed explicitly in `RuleRegistry.BuiltInRules()` (trim/AOT-clean) —
+  add or remove the rule file *and* its entry there; `RuleRegistryCompletenessTests` fails on a missed one.
 - Docs are generated (see above): compile only the topic you touched and revert unrelated
   snippet churn.
 - A new public API surface has **two byte-identical index copies** —
@@ -345,6 +364,10 @@ point of return: stop and ship.
   `src/Reactor.Analyzers/Modifiers/ModifierSchema.cs` drives everything generated, and a set of
   hand-written frozen oracles checks it, so a schema mistake can't certify itself.
   1. Add the `ElementModifiers` bucket property, its root shim, and the fluent extension.
+     If `ModifierEmitter.ColdGroup` groups the slot or `EmitInlineValues` packs its presence flag
+     (non-boolean inline `Layout` values),
+     declare the bucket property as `public partial T? Name { get; init; }` in `Element.cs`.
+     The generator supplies its storage, getter and `init` accessor.
   2. Declare the slot in `ModifierSchema.Slots` at its apply position: bucket, receivers, skip and
      write equality, analyzer gates. A receiver on a pooled type is reset on pool return with
      `ClearValue` by default; declare `.Pool(type, PoolReset.WriteDefault, reason, poolDefault)`

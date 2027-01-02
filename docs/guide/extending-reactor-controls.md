@@ -481,13 +481,17 @@ non-notifying list becomes an observable collection at mount. Generated
 wrappers provide this automatically. Element items reconcile incrementally
 and preserve keyed control identity; see
 [Dynamic flat items](control-reconciler-protocol.md#dynamic-flat-items).
-Secondary Element slots can own their teardown through
-`.ImperativeBridged(mount, update, unmount)`; `[WrapElementSlot]` generates
-that binding automatically. Unmount the owned child while it is still
-parented, then detach it. Property teardown runs before the descriptor's
-own `OnUnmount`; an undeclared generated slot leaves the control's
-constructor default untouched, and a slot on a dependency property puts
-back the local value it found (such as a constructor default) when it releases.
+A secondary Element slot, or a `Content` that takes either a string or an
+element, is an `.ElementSlot(options)` entry; `[WrapElementSlot]` and
+inferred slots generate it. Reactor owns the child's lifetime: it mounts and
+reconciles it, tears it down on removal or unmount, and releases only values
+the slot wrote. Setters run after it, so a `.Set(...)` that writes the same
+property wins. An undeclared slot leaves the control's constructor default
+untouched, and a slot on a dependency property puts back the local value it
+found (such as a constructor default) when it releases. For any other
+secondary binding that owns a child, use
+`.ImperativeBridged(mount, update, unmount)` and unmount the child while it
+is still parented, then detach it.
 
 The standard strategies cover everything in the built-in catalog. The
 `Imperative<TElement, TControl>` escape hatch exists for the case
@@ -503,6 +507,14 @@ where that walk finds them (a `ContentControl`'s `Content`, a panel's
 `Children`). That walk also tears down and pools anything else in those
 slots, so when a slot can hold UI the handler does not own, tag the
 control with `Reconciler.SetElementTag` to keep the callback in charge.
+The same holds for context: when a provider changes above a component
+that skips its render, Reactor looks for consumers through the standard
+strategies, `.ElementSlot` and that generic walk, so a consumer in an
+`Imperative` or `.ImperativeBridged` slot anywhere else keeps the old
+value until its control is updated for another reason. A `SingleContent`
+or `NamedSlot` without `GetCurrentChild` can't be read back either: only
+that walk finds its child, for context and for teardown, so set it unless
+the slot is one that walk reaches.
 
 ## Step 6 — Wrap the constructor in a factory holder, then use it
 
@@ -940,11 +952,12 @@ six body sections above are the recipe; [the protocol page](control-reconciler-p
 specification it implements. The two pages together are the complete
 contract — bookmark both.
 
-**Keep devtools-adjacent hooks in the optional package.** Control helpers
-that only serve the `--devtools` MCP/preview surface belong in
-`Microsoft.UI.Reactor.Devtools`, not core `Microsoft.UI.Reactor`. That
-keeps retail apps from resolving or shipping devtools implementation IL
-unless they add the optional package and enable `Reactor.DevtoolsSupport`.
+**Keep devtools-adjacent hooks out of core.** Control helpers that only
+serve the `--devtools run` preview surface belong in the (deprecated)
+`Microsoft.UI.Reactor.Devtools` package, not core `Microsoft.UI.Reactor`,
+so retail apps never resolve or ship that IL. New inspector hooks go
+through the public `ReactorDiagnostics` APIs that the WinUI DevTools read,
+gated by `Reactor.DevtoolsSupport`.
 
 ## Next Steps
 

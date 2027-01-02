@@ -219,7 +219,7 @@ return, so the handler body itself never has to walk children.
 | `ItemsHost` | Flat items collection — `IReadOnlyList<object>` projected into the control's `Items` sink | `ListBox`, `ComboBox`, `RadioButtons`, simple `FlipView` |
 | `TemplatedItems<TItem,…>` | Keyed templated list — routes through `BindKeyedItemsSource` for spec-042 keyed reconcile | `ListView<T>`, `GridView<T>` |
 | `TemplatedItemsErased` | Same shape, T erased via `IKeyedItemSource` for typed-list base types | `TemplatedListViewElement<T>` family |
-| `TreeChildren` | Hierarchical `TreeViewNode` tree, optional per-node `ContentElement` | `TreeView` |
+| `TreeChildren` | Hierarchical `TreeViewNode` tree of text nodes | `TreeView` |
 | `TabItemsHost` | Heterogeneous items (`TabViewItem` / `PivotItem`) with in-place positional reconcile | `TabView`, `Pivot` |
 | `PreMountedItems` | Pre-mounted items against a flat sink with no `ContainerContentChanging` | Templated `FlipView` |
 | `Imperative` | Escape hatch — handler reconciles children itself, with an optional `Unmount` for the children it owns | Custom containers that span multiple WinUI properties |
@@ -355,7 +355,11 @@ Handler authors get the tag wiring for free — the adapter writes it
 after `Mount` returns and after every `Update`. The write is
 allocation-gated by `SetElementTagIfNeeded`: an element with no
 callbacks, no `Key`, no `Extensions`, and no reference modifiers is
-never tagged, because nothing downstream would read it back.
+not tagged, because nothing downstream would read it back. The
+exception is a control that holds a child where the engine's generic
+child walk doesn't look, such as a `NavigationView` header: `NoteSlotChildren`
+tags it so unmount reaches the handler that tears the child down, and
+records the slots so a context change finds consumers in them.
 Hand-authored trampolines
 that need to read the tag (e.g. `ButtonElement`'s static
 `__ClickTrampoline`) call `GetElementTag` and pattern-match
@@ -426,18 +430,31 @@ hatches a hand-coded handler would otherwise need:
 | `.CollectionDiffControlled<…>` | Two-way prop whose value is an `IReadOnlyList<TItem>` round-tripped against a control-side `IList<TItem>` (`CalendarView.SelectedDates`). |
 | `.Reference<TTarget>(get, set)` | One-way reference prop whose value comes from an `ElementRef<TTarget>` cell; rewrites on target mount/unmount and clears when unresolved. |
 | `.ReferenceList<TTarget>(get, apply)` | One-way list of reference props; resolves currently-mounted cells in declaration order and rebuilds the control list. |
-| `.OneWayBridged(get, set, shouldWrite)` | One-way prop whose `set` lambda needs access to the reconciler (used by the button-family flyout port). |
+| `.OneWayBridged(get, set, shouldWrite)` | One-way prop whose `set` lambda needs access to the reconciler. |
 | `.Imperative(mount, update)` | Property-level escape hatch — the lambdas receive `(control, element)` and `(control, oldEl, newEl)` so an entry can express a diff the standard builders cannot. |
 | `.ImperativeBridged(mount, update)` | Same shape with `MountContext` / `UpdateContext` available, for bindings without owned child lifetime. |
 | `.ImperativeBridged(mount, update, unmount)` | Adds property-owned teardown with an `UnmountContext`; unmount a secondary Element slot while parented, then detach it. Runs before descriptor `OnUnmount` and roots per-control ReactorState. The two-callback overload remains available for bindings without owned child lifetime. |
+| `.ElementSlot(options)` | An owned element slot: a control property that shows a child element, optionally falling back to a string (`ElementSlotOptions`: `GetChild`, `GetIcon` for an icon slot, `GetText`, `GetProperty`, `Read`, `Write`). Reactor mounts, reconciles and tears the child down. `[WrapElementSlot]`, inferred slots and the button family's `Content` all use it. |
 
 Property-owned `unmount` callbacks run before the descriptor's `OnUnmount`,
 independently of that callback. Unmount an owned slot with
-`ctx.Reconciler.UnmountChild(child)` while it is still parented, then detach it. Generated
-`[WrapElementSlot]` bindings do this automatically on terminal unmount;
-they leave constructor-owned defaults alone when no Element slot was
-declared, and a slot on a dependency property restores the local value it
-found when it releases the property. Do not also unmount the same slot in the descriptor callback.
+`ctx.Reconciler.UnmountChild(child)` while it is still parented, then detach it.
+Do not also unmount the same slot in the descriptor callback.
+
+`.ElementSlot` does all of that for you, with the same rules everywhere:
+
+- A declared element wins over the text. The slot runs with the other
+  entries, before `.Set(...)` setters, so a setter that writes the same
+  property wins over both, and the slot's own child stays mounted.
+- The slot only releases values it wrote. A value someone else put in the
+  property is left alone, and the slot's own child is still torn down.
+- A slot on a dependency property gives back the local value it found
+  before its first write (a constructor default, a setter value, a binding)
+  when it lets go, or clears the property so a style value shows. An
+  undeclared slot leaves the control's own default untouched.
+
+The options only say where the slot's values are, so code generated against
+one Reactor version keeps working, and picks up fixes, on a newer one.
 
 The entries iterate as a flat list, in declaration order. The
 descriptor's children strategy runs first when it is an items binder

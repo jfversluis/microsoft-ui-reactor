@@ -13,14 +13,28 @@ internal static class ForegroundModifier
     // modifier applied (or stored for interaction-state restoration), even if WinRT projects a new wrapper.
     private static DependencyProperty? s_appliedForegroundProperty;
 
+    // Built-in DPs are process-wide singletons (agile, like the attached DPs Reactor registers and
+    // shares across UI threads), but each projected static getter is a WinRT call plus an RCW
+    // lookup. This runs for every foreground update, so read each one once.
+    private static DependencyProperty? s_controlForeground, s_textBlockForeground, s_richTextBlockForeground, s_iconForeground;
+
     internal static DependencyProperty? GetProperty(FrameworkElement fe) => fe switch
     {
-        WinUI.Control _ => WinUI.Control.ForegroundProperty,
-        WinUI.TextBlock _ => WinUI.TextBlock.ForegroundProperty,
-        WinUI.RichTextBlock _ => WinUI.RichTextBlock.ForegroundProperty,
-        WinUI.IconElement _ => WinUI.IconElement.ForegroundProperty,
+        WinUI.Control _ => s_controlForeground ??= WinUI.Control.ForegroundProperty,
+        WinUI.TextBlock _ => s_textBlockForeground ??= WinUI.TextBlock.ForegroundProperty,
+        WinUI.RichTextBlock _ => s_richTextBlockForeground ??= WinUI.RichTextBlock.ForegroundProperty,
+        WinUI.IconElement _ => s_iconForeground ??= WinUI.IconElement.ForegroundProperty,
         _ => null,
     };
+
+    /// <summary>
+    /// Whether a declared foreground is unchanged, so the apply arm skips its write (spec 067 §6.6).
+    /// Compares by colour and opacity like the shallow-skip gate, except on a control with an
+    /// interaction tracker: its override and restore bookkeeping keys on the declared instance.
+    /// </summary>
+    internal static bool Unchanged(UIElement control, Brush? previous, Brush? current)
+        => ReferenceEquals(previous, current)
+            || (BrushHelper.BrushesEqual(previous, current) && !InteractionStateApplier.HasInteractionTracker(control));
 
     internal static UpdateAction PrepareUpdate(IV1HandlerEntry entry, UIElement control, Element previous, Element current,
         Brush? oldModifier, Brush? modifier, bool preserveInteractionForeground)
@@ -36,7 +50,7 @@ internal static class ForegroundModifier
         if (modifier is not null)
         {
             // The generated property entry can overwrite an otherwise unchanged modifier.
-            return ReferenceEquals(oldModifier, modifier) && !Equals(oldRichText.Foreground, newRichText.Foreground)
+            return Unchanged(richText, oldModifier, modifier) && !Equals(oldRichText.Foreground, newRichText.Foreground)
                 ? UpdateAction.Reapply
                 : UpdateAction.None;
         }
@@ -84,7 +98,7 @@ internal static class ForegroundModifier
 
         if (foreground is not null)
         {
-            if (ReferenceEquals(oldForeground, foreground) && update != UpdateAction.Reapply) return;
+            if (Unchanged(fe, oldForeground, foreground) && update != UpdateAction.Reapply) return;
             if (!InteractionStateApplier.TryReplaceInteractionForegroundRestoreValue(fe, foreground, reconciler))
             {
                 // This normal write also replaces a retained tracker's old restore value,

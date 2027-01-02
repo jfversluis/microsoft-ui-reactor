@@ -36,6 +36,9 @@ public class NeutralComponentRenderKernelTests
         public Exception? Propagating;
         public bool Observes;
         public Action<RenderContext>? EffectBody;
+        public int Attempts;
+
+        public void BeginAttempt() => Attempts++;
 
         public ReactorElement? Render(ReactorComponent? component, IRenderFunctionElement? function, RenderContext context)
         {
@@ -91,6 +94,22 @@ public class NeutralComponentRenderKernelTests
 
         Render(ref host, node, new ComponentEl("p2"), ComponentRenderMode.Update, out var updated);
         Assert.Equal(new Leaf("p2"), updated);
+    }
+
+    [Fact]
+    public void AnAttemptBegins_BeforeAnUpdateInstallsItsProps()
+    {
+        // Upstream sync 2 (#1918): WinUI's effect queue retires an earlier render's effects when the
+        // next attempt begins, so an update whose props fail to install must have begun one.
+        var node = new ComponentNode { Component = new PropsComponent(c => new Leaf(c.Props ?? "none")) };
+        var host = NewHost();
+        Render(ref host, node, new ComponentEl(42), ComponentRenderMode.Update, out var rendered);
+
+        Assert.Equal(1, host.Attempts);
+        Assert.Equal(new Leaf("fallback"), rendered);
+        var entry = Assert.Single(host.Log);
+        Assert.StartsWith("fallback:", entry, StringComparison.Ordinal);
+        Assert.EndsWith(":render", entry, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -176,9 +195,11 @@ public class NeutralComponentRenderKernelTests
         try
         {
             host.Log.Clear();
+            host.Attempts = 0;
             Render(ref host, node, new FuncEl(Body), ComponentRenderMode.Update, out var retried);
             Assert.Equal(new Leaf("shape 1"), retried);
             Assert.Equal(["render:function", "retry", "reset", "render:function", "effects"], host.Log);
+            Assert.Equal(2, host.Attempts);
 
             // The same change on a mount (a fresh context with the old shape) is not retried.
             shape = 0;
