@@ -166,6 +166,8 @@ public static class RunMode
             if (originalFailures.Any(f => f.Kind != "skipped-step"))
             {
                 notes.Add($"{name}: flow defect on the original: {string.Join("; ", originalFailures.Select(f => f.Detail))}");
+                // what the runner saw (e.g. why a checkpoint didn't settle) is the defect's evidence
+                notes.AddRange(original.Notes.Select(n => $"{name}/original: {n}"));
                 continue;
             }
             ObservationComparer.Result Cmp(Observer.Capture oc, Observer.Capture pc) =>

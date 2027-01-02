@@ -182,6 +182,10 @@ public static class Sessions
                     o.AddAdditionalAppiumOption("derivedDataPath", derived);
                 }
                 o.AddAdditionalAppiumOption("wdaConnectionTimeout", 900000);
+                // XCUITest waits for the app to go idle before every source and screenshot (10 s by default); an app that
+                // animates continuously never does (run 53282773000: WeatherTwentyOne's home page, 46–92 s per source, so
+                // PF5's 10-s settle could never see two reads). The harness's own settle decides stability.
+                o.AddAdditionalAppiumOption("waitForIdleTimeout", 0);
                 o.AddAdditionalAppiumOption("noReset", true);
                 o.AddAdditionalAppiumOption("forceAppLaunch", true);
                 // PA4: the original and the port share a bundle id and version, so without this the driver skips the
