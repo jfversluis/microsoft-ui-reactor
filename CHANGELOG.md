@@ -748,6 +748,13 @@ Conventions for contributors:
   MAUI's own `Entry` and a Controls `Entry` read them from the new theme: MAUI maps an input view's text and placeholder
   colors again when the theme changes, and the direct entry now does the same while it has a handler.
 
+- **MAUI renderer, Android pages after a runtime night-mode switch (spec 905 §2.9 rule 8, spec 909 V-15).** A page
+  with no background showed the window's background, which Android inflates once with the activity and MAUI doesn't
+  recreate on a theme change. After a switch to dark without a relaunch, labels and buttons Reactor had re-themed turned
+  white on that stale white page. Pages Reactor creates now take the theme's window background after a runtime change,
+  in both registries, while nothing sets their background. An app-set page background is kept. Until a change, a page
+  has no background of its own, as plain MAUI's.
+
 - **MAUI renderer, Android direct entries.** Changing a focused direct `Entry`'s keyboard or
   read-only flag on Android could erase the text the user had typed. MAUI's core entry handler maps the text again with
   each of those changes and its core text mapping writes it even when unchanged, putting the caret at the end; under a

@@ -24,6 +24,9 @@ public static partial class Fixtures
     [
         new("Characterize_NightMode_Defaults [plain]", c => NightModeDefaults(c, null, "plain"), 120, OnDemand: true),
         .. Renderers.Select(r => new Fixture($"Characterize_NightMode_Defaults [{r.Name}]", c => NightModeDefaults(c, r.Create(), r.Name), 120, OnDemand: true)),
+        // As launched (the host sets the system appearance before the app starts): no switch, one reading.
+        new("Characterize_NightMode_AsLaunched [plain]", c => NightModeAsLaunched(c, null, "plain"), 60, OnDemand: true),
+        .. Renderers.Select(r => new Fixture($"Characterize_NightMode_AsLaunched [{r.Name}]", c => NightModeAsLaunched(c, r.Create(), r.Name), 60, OnDemand: true)),
         .. Renderers.Select(r => new Fixture($"Theme_SystemNightMode_EntryFollowsAsMauis [{r.Name}]", c => NightModeEntryFollows(c, r.Create(), r.Name), 180)),
     ];
 
@@ -78,13 +81,23 @@ public static partial class Fixtures
     }
 
     internal sealed record NightState(string Theme, string Behind, string PageBackground, string WindowBackground,
-        string Label, string Button, string ButtonBackground, string Entry);
+        string Label, string Button, string ButtonBackground, string Entry, string Layers, string ThemeNow);
 
-    private static async Task<List<NightState>> NightModeRun(FixtureContext c, ElementHandlerRegistry? registry, string variant)
+    private static async Task NightModeAsLaunched(FixtureContext c, ElementHandlerRegistry? registry, string variant)
+    {
+#if WINDOWS || MACCATALYST
+        await Task.CompletedTask;
+        throw new SkipException("Android and iOS");
+#else
+        await NightModeRun(c, registry, variant, asLaunched: true);
+#endif
+    }
+
+    private static async Task<List<NightState>> NightModeRun(FixtureContext c, ElementHandlerRegistry? registry, string variant, bool asLaunched = false)
     {
         var app = Application.Current!;
         app.UserAppTheme = AppTheme.Unspecified;
-        if (app.RequestedTheme != AppTheme.Light && !await SystemAppearance("light", () => app.RequestedTheme == AppTheme.Light))
+        if (!asLaunched && app.RequestedTheme != AppTheme.Light && !await SystemAppearance("light", () => app.RequestedTheme == AppTheme.Light))
             throw new SkipException("no host sets the system appearance (REACTOR_HOST_APPEARANCE=1)");
         await c.Settle(800);
 
@@ -125,9 +138,10 @@ public static partial class Fixtures
         NightState Read(string theme) => new(theme,
             NightPlatform.Behind(pageView), NightPlatform.Background(pageView), NightPlatform.WindowBackground(pageView),
             LookPlatform.Describe(LookPlatform.TextColor(label)), LookPlatform.Describe(LookPlatform.TextColor(button)),
-            NightPlatform.ButtonBackground(button), LookPlatform.Describe(LookPlatform.TextColor(entry)));
-        states.Add(Read("light"));
-        foreach (var to in new[] { AppTheme.Dark, AppTheme.Light })
+            NightPlatform.ButtonBackground(button), LookPlatform.Describe(LookPlatform.TextColor(entry)),
+            NightPlatform.Layers(pageView), NightPlatform.ThemeNow(pageView));
+        states.Add(Read(asLaunched ? $"launched {app.RequestedTheme}" : "light"));
+        foreach (var to in asLaunched ? [] : new[] { AppTheme.Dark, AppTheme.Light })
         {
             var name = to == AppTheme.Dark ? "dark" : "light";
             Check(await SystemAppearance(name, () => app.RequestedTheme == to), $"the system appearance became {name} (MAUI's RequestedTheme)");
@@ -136,7 +150,7 @@ public static partial class Fixtures
         }
         foreach (var s in states)
             Console.WriteLine($"#   {variant} {s.Theme,-5}: behind the page {s.Behind}; page bg {s.PageBackground}; window bg {s.WindowBackground}; " +
-                              $"label {s.Label}; button text {s.Button}, bg {s.ButtonBackground}; entry {s.Entry}");
+                              $"label {s.Label}; button text {s.Button}, bg {s.ButtonBackground}; entry {s.Entry}\n#     layers {s.Layers}\n#     theme now {s.ThemeNow}");
         c.Unmount();
         return states;
     }
@@ -187,6 +201,39 @@ internal static class NightPlatform
 #endif
     }
 
+    /// <summary>Android: each view from the page's platform view up to the decor view, with its background.</summary>
+    public static string Layers(IView page)
+    {
+#if ANDROID
+        var parts = new List<string>();
+        for (var view = (Android.Views.View?)page.Handler!.PlatformView; view is not null; view = view.Parent as Android.Views.View)
+            parts.Add($"{view.GetType().Name}={Drawable(view.Background)}");
+        return string.Join(" < ", parts);
+#else
+        return "-";
+#endif
+    }
+
+    /// <summary>Android: what the activity's theme resolves now for windowBackground and colorBackground.</summary>
+    public static string ThemeNow(IView page)
+    {
+#if ANDROID
+        var context = ((Android.Views.View)page.Handler!.PlatformView!).Context!;
+        var activity = Microsoft.Maui.ApplicationModel.Platform.CurrentActivity;
+        string Resolve(Android.Content.Context ctx, int attr)
+        {
+            using var a = ctx.Theme!.ObtainStyledAttributes([attr]);
+            var d = a.GetDrawable(0);
+            return Drawable(d);
+        }
+        var night = (context.Resources!.Configuration!.UiMode & Android.Content.Res.UiMode.NightMask) == Android.Content.Res.UiMode.NightYes;
+        return $"view context night {night}: windowBackground {Resolve(context, Android.Resource.Attribute.WindowBackground)}, colorBackground {Resolve(context, Android.Resource.Attribute.ColorBackground)}" +
+               (activity is null ? "" : $"; activity windowBackground {Resolve(activity, Android.Resource.Attribute.WindowBackground)}");
+#else
+        return "-";
+#endif
+    }
+
     /// <summary>The page's own native background.</summary>
     public static string Background(IView page)
     {
@@ -229,6 +276,35 @@ internal static class NightPlatform
         };
 #else
         return "-";
+#endif
+    }
+
+    /// <summary>Android: the theme's window background now (what a window inflated now shows), as <c>Drawable</c> names it.</summary>
+    public static string ThemeWindowBackground(IView page)
+    {
+#if ANDROID
+        var context = ((Android.Views.View)page.Handler!.PlatformView!).Context!;
+        using var a = context.Theme!.ObtainStyledAttributes([Android.Resource.Attribute.WindowBackground]);
+        using var d = a.GetDrawable(0);
+        return Drawable(d);
+#else
+        return "-";
+#endif
+    }
+
+    /// <summary>The button's own fill, if it has one (Android: its background tint; iOS: its background color).</summary>
+    public static Rgba? ButtonFill(IView button)
+    {
+#if ANDROID
+        if (button.Handler?.PlatformView is not Android.Views.View v || v.BackgroundTintList is not { } list) return null;
+        var color = new Android.Graphics.Color(list.GetColorForState(v.GetDrawableState(), new Android.Graphics.Color(list.DefaultColor)));
+        return new Rgba(color.R / 255.0, color.G / 255.0, color.B / 255.0, color.A / 255.0);
+#elif IOS
+        if (button.Handler?.PlatformView is not UIKit.UIButton b || b.BackgroundColor is not { } c) return null;
+        c.GetResolvedColor(b.TraitCollection).GetRGBA(out var r, out var g, out var bl, out var a);
+        return a < 0.01 ? null : new Rgba(r, g, bl, a);
+#else
+        return null;
 #endif
     }
 

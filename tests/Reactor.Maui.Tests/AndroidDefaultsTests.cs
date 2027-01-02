@@ -334,6 +334,72 @@ public sealed class AndroidDefaultsTests : IDisposable
         Assert.Equal(4, _platform.Built);
     }
 
+    // Rule 8: a page Reactor creates, with no background, is written in the theme pass and after MAUI maps its background
+    // (the platform decides whether the window behind it is stale); a background from any source, or a page Reactor
+    // didn't create, never is.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void APageReactorCreates_WithNoBackground_IsWrittenInThePassAndAtItsMapping(bool direct)
+    {
+        var host = new TestHost(direct ? DirectHandlers.CreateRegistry() : MauiHandlers.CreateRegistry()).Render(Page("p", Label("a")));
+        var page = (ContentPage)host.RootView!;
+        var handler = new StubHandler(page, ContextA);
+        _platform.Current[page] = handler;
+
+        _defaults.OnPageMapped(handler, page);
+        Assert.Equal([(handler, DefaultKey.PageBackground)], _platform.Written.Select(w => (w.Handler, w.Key)));
+
+        _platform.Written.Clear();
+        _source.Announce(AppTheme.Dark);
+        var written = Assert.Single(_platform.Written, w => w.Key == DefaultKey.PageBackground);
+        Assert.Same(handler, written.Handler);
+        Assert.Equal(1L, written.List.Generation);
+
+        // Another handler's late mapping, or a disconnected handler, writes nothing.
+        _platform.Written.Clear();
+        _defaults.OnPageMapped(new StubHandler(page, ContextA), page);
+        handler.Connected = false;
+        _defaults.OnPageMapped(handler, page);
+        _source.Announce(AppTheme.Light);
+        Assert.DoesNotContain(_platform.Written, w => w.Key == DefaultKey.PageBackground);
+    }
+
+    public static TheoryData<string> PageBackgroundSources => ["color", "brush", "image", "element"];
+
+    [Theory]
+    [MemberData(nameof(PageBackgroundSources))]
+    public void APageWithABackgroundFromAnySource_OrOneReactorDidntCreate_IsNeverWritten(string source)
+    {
+        var host = new TestHost(MauiHandlers.CreateRegistry()).Render(source == "element"
+            ? Page("p", Label("a")) with { BackgroundColor = Colors.Yellow }
+            : Page("p", Label("a")));
+        var page = (ContentPage)host.RootView!;
+        switch (source)
+        {
+            case "color": page.BackgroundColor = Colors.Yellow; break;
+            case "brush": page.Background = new SolidColorBrush(Colors.Yellow); break;
+            case "image": page.BackgroundImageSource = ImageSource.FromFile("bg.png"); break;
+        }
+        var plain = new ContentPage();
+        var handler = new StubHandler(page, ContextA);
+        var plainHandler = new StubHandler(plain, ContextA);
+        _platform.Current[page] = handler;
+        _platform.Current[plain] = plainHandler;
+
+        _defaults.OnPageMapped(handler, page);
+        _defaults.OnPageMapped(plainHandler, plain);
+        _source.Announce(AppTheme.Dark);
+        Assert.DoesNotContain(_platform.Written, w => w.Key == DefaultKey.PageBackground);
+
+        // Positive control: the same page, its background cleared, is written at its next mapping.
+        page.ClearValue(VisualElement.BackgroundColorProperty);
+        page.ClearValue(VisualElement.BackgroundProperty);
+        page.ClearValue(Microsoft.Maui.Controls.Page.BackgroundImageSourceProperty);
+        _defaults.OnPageMapped(handler, page);
+        Assert.Equal([handler], _platform.Written.Where(w => w.Key == DefaultKey.PageBackground).Select(w => w.Handler));
+    }
+
     [Fact]
     public void TheOptOut_IsReadOnce_AtTheFirstMount()
     {

@@ -209,6 +209,8 @@ public class ReactorPage : ContentPage
     public ReactorPage(Element root, ElementHandlerRegistry? registry = null, IServiceProvider? services = null)
     {
         ArgumentNullException.ThrowIfNull(root);
+        // Spec 905 §2.9 rule 8: on Android its background follows a theme change while nothing sets one.
+        AndroidDefaults.TrackPage(this);
         _root = new ReactorRoot(
             registry ?? MauiHandlers.CreateRegistry(),
             new MauiRenderScheduler(Dispatcher),

@@ -2744,6 +2744,7 @@ public sealed partial class ReactorRoot
         if (AndroidDefaults.Current is { } defaults)
         {
             var start = global::System.Diagnostics.Stopwatch.GetTimestamp();
+            defaults.RepairPages();
             var hosts = _defaultHosts;
             _defaultHosts = new List<Node>(hosts.Count);
             _releasedDefaultHosts = 0;

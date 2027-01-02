@@ -1211,6 +1211,24 @@ a hard-coded palette.
 7. **Rejected: a built-in default `ElementStyles` palette.** It would hard-code Material's colors (and get the
    app- vs system-started disabled tint wrong, §2.1.6), diverge from the app's own Android theme, and theme
    only the properties it knows.
+8. **The page behind the repaired views (spec 909 V-15).** What shows behind a page with no background is the
+   window's background, which Android inflates once with the activity; MAUI handles the night-mode change
+   without recreating the activity, so after a runtime switch the window keeps the launch theme's color while
+   the theme resolves the new one (characterized on API 35: the decor view stays `#FFFFFF` in dark, the theme's
+   `windowBackground` is `#121212`; a launch in dark is `#121212` everywhere, identical to plain MAUI's). Without
+   this rule the labels and buttons repaired above turned white on that white window, worse than plain MAUI's
+   stale black. So each page Reactor creates (a page element's, a `ReactorWindow`'s view host, a `ReactorPage`)
+   is tracked weakly, and **while no source sets its background** (`BackgroundColor`, `Background` and
+   `BackgroundImageSource` not `IsSet`, rule 1) it shows the theme's window background: the theme's
+   `windowBackground` color (its `colorBackground` when that isn't a color), resolved on the page handler's
+   context, one snapshot per context and generation (rule 3). It is written natively in the theme pass and after
+   MAUI maps the page's `Background` (an appended mapping, so a page connected after the change, and a page whose
+   app clears its background, is covered too). **Nothing is written while the page already shows that color**:
+   its own, from an earlier repair, or, with no background of its own, the window's (no change since the
+   activity inflated it). So until a runtime change a page is exactly plain MAUI's (no background of its own),
+   and the window itself is never written: a plain MAUI page in the same window keeps MAUI's behavior. Not
+   covered: Reactor views in a page Reactor didn't create (a `ReactorView` in an app's page), whose background
+   is the app's.
 
 ### 2.10 Registered fonts (review D10, E8)
 

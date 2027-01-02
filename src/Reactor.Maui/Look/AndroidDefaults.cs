@@ -48,6 +48,12 @@ internal enum DefaultKey
     LabelText,
     ButtonText,
     ButtonTint,
+
+    /// <summary>
+    /// A page Reactor creates, with no background: what shows behind it is the window's background, inflated once with
+    /// the activity (spec 905 §2.9 rule 8).
+    /// </summary>
+    PageBackground,
 }
 
 /// <summary>The platform side of the default resolver; Android's, or a stub in headless tests.</summary>
@@ -119,6 +125,10 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
         _ => null,
     };
 
+    // Spec 905 §2.9 rule 8: the pages Reactor creates (a page element's, a window's view host, a ReactorPage), weakly.
+    private static readonly ConditionalWeakTable<ContentPage, object> s_pages = [];
+    private static readonly object s_tracked = new();
+
     private static readonly DefaultKey[] LabelKeys = [DefaultKey.LabelText];
     private static readonly DefaultKey[] ButtonKeys = [DefaultKey.ButtonText, DefaultKey.ButtonTint];
     private ConditionalWeakTable<object, Dictionary<DefaultKey, object>> _snapshots = [];
@@ -187,6 +197,43 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
         MauiButton or DirectButton => ButtonKeys,
         _ => [],
     };
+
+    /// <summary>
+    /// Tracks a page Reactor creates, for its background (rule 8). Before the first root reads the opt-out every page is
+    /// tracked; after it, only while there is a resolver (never off Android, never opted out).
+    /// </summary>
+    internal static void TrackPage(ContentPage page)
+    {
+        if (s_installed && Current is null) return;
+        s_pages.AddOrUpdate(page, s_tracked);
+    }
+
+    /// <summary>The theme pass's repair of every tracked page that is connected (rule 8).</summary>
+    public void RepairPages()
+    {
+        foreach (var (page, _) in s_pages) RepairPage(page, platform.HandlerOf(page));
+    }
+
+    /// <summary>MAUI mapped a page's background (the appended mapping, rule 8).</summary>
+    public void OnPageMapped(object handler, IView view)
+    {
+        Invocations++;
+        if (view is ContentPage page && s_pages.TryGetValue(page, out _) && ReferenceEquals(platform.HandlerOf(view), handler)) RepairPage(page, handler);
+    }
+
+    // The staleness test is the platform's (the window's background, not a generation): the window is inflated with the
+    // activity, before any page, so a page connected after a theme change is behind a stale window too.
+    private void RepairPage(ContentPage page, object? handler)
+    {
+        if (handler is null || !platform.IsConnected(handler, page) || !OwnedPage(page)) return;
+        if (platform.ContextOf(handler) is not { } context) return;
+        platform.Write(handler, DefaultKey.PageBackground, Snapshot(DefaultKey.PageBackground, context));
+        Writes++;
+    }
+
+    /// <summary>Whether no source supplies the page's background (rule 1): neither color, brush nor image.</summary>
+    internal static bool OwnedPage(ContentPage page) =>
+        !page.IsSet(VisualElement.BackgroundColorProperty) && !page.IsSet(VisualElement.BackgroundProperty) && !page.IsSet(Page.BackgroundImageSourceProperty);
 
     /// <summary>Registers a host's view at mount: live ownership for its repairable keys (rule 4).</summary>
     public void Register(Node node)
@@ -363,6 +410,9 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
             static (handler, view) => Current?.OnMapped(handler, view, DefaultKey.ButtonText));
         Microsoft.Maui.Handlers.ButtonHandler.Mapper.AppendToMapping(nameof(IView.Background),
             static (handler, view) => Current?.OnMapped(handler, view, DefaultKey.ButtonTint));
+        // Reactor's page handler (UseReactorDirectViews) derives from MAUI's and maps through this mapper.
+        Microsoft.Maui.Handlers.PageHandler.Mapper.AppendToMapping(nameof(IView.Background),
+            static (handler, view) => Current?.OnPageMapped(handler, view));
     }
 
     /// <summary>Android: references from MAUI's own creation recipes on the handler's base context (§2.1.6).</summary>
@@ -378,6 +428,7 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
         public object Reference(DefaultKey key, object context)
         {
             var android = (global::Android.Content.Context)context;
+            if (key == DefaultKey.PageBackground) return WindowBackgroundColor(android);
             if (key == DefaultKey.LabelText)
             {
                 using var label = new Microsoft.Maui.Platform.MauiTextView(android);
@@ -387,8 +438,26 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
             return (key == DefaultKey.ButtonText ? button.TextColors : button.BackgroundTintList)!;
         }
 
+        // The theme's window background now: the color the activity's window is inflated with in this theme (a launch in
+        // dark shows it); the theme's colorBackground when the window background isn't a color.
+        private static global::Android.Graphics.Color WindowBackgroundColor(global::Android.Content.Context context)
+        {
+            using (var window = context.Theme!.ObtainStyledAttributes([global::Android.Resource.Attribute.WindowBackground]))
+            {
+                using var drawable = window.GetDrawable(0);
+                if (drawable is global::Android.Graphics.Drawables.ColorDrawable color) return color.Color;
+            }
+            using var background = context.Theme!.ObtainStyledAttributes([global::Android.Resource.Attribute.ColorBackground]);
+            return background.GetColor(0, global::Android.Graphics.Color.White);
+        }
+
         public void Write(object handler, DefaultKey key, object list)
         {
+            if (key == DefaultKey.PageBackground)
+            {
+                WritePage((global::Android.Views.View)((IViewHandler)handler).PlatformView!, (global::Android.Graphics.Color)list);
+                return;
+            }
             var colors = (global::Android.Content.Res.ColorStateList)list;
             switch (((IViewHandler)handler).PlatformView, key)
             {
@@ -399,6 +468,18 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
                     view.BackgroundTintList = colors;
                     break;
             }
+        }
+
+        // Nothing while the page shows the theme's color already: its own (an earlier repair), or, with no background of
+        // its own, the window's (no theme change since the activity inflated it, so a page is as plain MAUI's). Otherwise
+        // the page takes the color, over the window's stale one.
+        private static void WritePage(global::Android.Views.View page, global::Android.Graphics.Color color)
+        {
+            var own = page.Background;
+            if (own is global::Android.Graphics.Drawables.ColorDrawable current && current.Color == color) return;
+            if (own is null && Microsoft.Maui.Platform.ContextExtensions.GetActivity(page.Context!)?.Window?.DecorView?.Background is global::Android.Graphics.Drawables.ColorDrawable window
+                && window.Color == color) return;
+            page.Background = new global::Android.Graphics.Drawables.ColorDrawable(color);
         }
     }
 #endif

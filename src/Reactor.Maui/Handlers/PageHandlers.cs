@@ -8,6 +8,9 @@ namespace Microsoft.UI.Reactor.Maui.Handlers;
 /// </summary>
 internal sealed class ReactorContentPage : ContentPage
 {
+    // Spec 905 §2.9 rule 8: on Android its background follows a theme change while nothing sets one.
+    public ReactorContentPage() => AndroidDefaults.TrackPage(this);
+
 #if !ANDROID
     // Not on Android: MAUI enables its back callback for a page that overrides this (Page.HasBackButtonPressedOverride),
     // which takes Android's predictive back-to-home preview away from a root without a handler (SystemBack_PageAndTabsRoots).
