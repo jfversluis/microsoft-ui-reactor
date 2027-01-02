@@ -21,8 +21,18 @@ public static partial class Foreign
             {
                 case PlatformKind.Android:
                 {
-                    var focus = Run("adb", $"{(udid is null ? "" : $"-s {udid} ")}shell dumpsys window").Split('\n').FirstOrDefault(l => l.Contains("mCurrentFocus")) ?? "";
-                    return focus.Contains(appId, StringComparison.Ordinal) ? null : focus.Trim();
+                    // dumpsys sometimes answers without an mCurrentFocus line (run 53244691588: "foreign window … : " at 3
+                    // observations, one in calibration), or with mCurrentFocus=null mid-transition: asked again, and if it
+                    // never names a window it is a detector error (fail closed), never a foreign window
+                    var focus = "";
+                    for (var i = 0; i < 5; i++)
+                    {
+                        if (i > 0) Thread.Sleep(400);
+                        focus = (Run("adb", $"{(udid is null ? "" : $"-s {udid} ")}shell dumpsys window").Split('\n').FirstOrDefault(l => l.Contains("mCurrentFocus")) ?? "").Trim();
+                        if (focus.Length > 0 && !focus.EndsWith("=null", StringComparison.Ordinal)) break;
+                    }
+                    if (focus.Length == 0 || focus.EndsWith("=null", StringComparison.Ordinal)) return $"detector error: dumpsys named no focused window ({(focus.Length == 0 ? "no mCurrentFocus line" : focus)}; fail closed)";
+                    return focus.Contains(appId, StringComparison.Ordinal) ? null : focus;
                 }
                 case PlatformKind.Ios:
                 {
