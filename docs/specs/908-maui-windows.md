@@ -1215,9 +1215,10 @@ The review's product findings changed these rules' as-built behaviour; each has 
 - **W48c: the press's timestamp runs about a frame late of the moves'.** Under `SendInput`, the press's
   `PointerPoint.Timestamp` reads 17–30 ms later relative to the moves' than the input was sent (press to move 1: 30–43 ms
   for 60 ms; the moves' own steps exact to 0.1 ms; the fixture notes every event's timestamp and handling time). The
-  first update, timed from the press, reads up to 2× the finger's speed; no handler can correct the platform's stamp, so
-  the stall fixture's oracle for the first update is the input's timestamped speed within 10%, not the injected speed
-  within 25% (the steady stretch keeps that). Whether a hardware mouse's press shows the skew is open.
+  first update, timed from the press, can read up to about 2× the finger's speed under this skew (0.43–0.60 for 0.3 in
+  the runs); no handler can correct the platform's stamp, so the stall fixture's oracle for the first update is the
+  input's timestamped speed within 10%, with a positive control, not the injected speed within 25% (the steady stretch
+  keeps that; decided by the lead). Whether a hardware mouse's press shows the skew is phase 9's (§7 below).
 - **WK1 (M7).** KA4 on Windows: a layout, a content host or a scroll view (a `ScrollViewer` is a WinUI `Control`) is
   never an endpoint; a search bar's endpoint is its `AutoSuggestBox`'s text box, re-resolved at the native's `Loaded`
   (the template's part appears then). The container rule is shared by the three ports (`FocusEndpoints.IsContainer`).
@@ -2041,6 +2042,10 @@ Every finding is fixed or deferred with a reason. A product fix has a test that 
   (CHANGELOG, README).
 - **L10: remove before merging into main.** `maui-windows.yml`'s `push` trigger on `maui/phase-04g*` exists only
   because a dispatch needs the workflow on the default branch; it goes when the workflow lands on `main`.
+- **W48c, phase 9:** whether a hardware mouse's (and a touch's or pen's) press carries the ~1-frame timestamp skew
+  `SendInput`'s shows (W48c), measured on real hardware against the moves' timestamps. If it does, the first pan update
+  can read up to about 2× the finger's speed on real input too, and phase 9 decides whether to time the first step some
+  other way (for example from the pointer's last rest before the press).
 - **L21:** `REACTOR_DIALOG_001` (an imperative `ContentDialog.ShowAsync`) is suppressed in the device tests only,
   where the foreign dialog is the oracle (WD1–WD3); phase 9's MAUI analyzer audit decides what it means for MAUI code.
 
