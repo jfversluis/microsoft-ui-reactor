@@ -33,6 +33,8 @@ public static partial class Fixtures
         var target = await Loaded<IView>(c, "panstall");
         await c.Settle(500);
         var native = (Microsoft.UI.Xaml.UIElement)target.Handler!.PlatformView!;
+        // The press lands on MAUI's wrapper (the label's background is the container's), not the text block.
+        var hit = (Microsoft.UI.Xaml.UIElement)((target.Handler as IViewHandler)?.ContainerView ?? native);
         await WinNative.RequireFront(WinInput.WindowOf(native), "pointer input");
         var points = Enumerable.Range(0, Steps + 1).Select(i => WinInput.ScreenPoint(native, new Point(30 + i * StepDip, 80))).ToArray();
 
@@ -53,7 +55,7 @@ public static partial class Fixtures
                 stallOver.Set();
             });
         });
-        native.AddHandler(Microsoft.UI.Xaml.UIElement.PointerPressedEvent, onPress, true);
+        hit.AddHandler(Microsoft.UI.Xaml.UIElement.PointerPressedEvent, onPress, true);
         var sends = new List<(int Step, long Ms)>();
         try
         {
@@ -75,7 +77,7 @@ public static partial class Fixtures
                 sends.Add((1, clock.ElapsedMilliseconds));
                 // The finger rests until the block ends (so the first update's translation is move 1's alone), then goes on at
                 // the same speed.
-                stallOver.Wait(5000);
+                stallOver.Wait(2000);
                 var resume = clock.ElapsedMilliseconds;
                 for (var i = 2; i <= Steps; i++)
                 {
@@ -90,7 +92,7 @@ public static partial class Fixtures
         }
         finally
         {
-            native.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerPressedEvent, onPress);
+            hit.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerPressedEvent, onPress);
         }
         List<(PanGesture G, long Ms)> updates;
         lock (changed) updates = [.. changed];
