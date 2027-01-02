@@ -127,7 +127,7 @@ The default was to adopt upstream's behaviour on MAUI, for parity.
 
 | | Upstream change | MAUI | Test |
 | --- | --- | --- | --- |
-| D1 | #1918/#1959 built-in subscriptions (`UseRenderEffect`) run right after the render | **Adopted** (`284a439d0`): MAUI's kernel host flushes render effects after the render | Engine test `ABuiltInSubscription_IsInPlaceBeforeTheChildrenMount_AndSeesTheirChanges`; without the flush it sees 0 |
+| D1 | #1918/#1959 built-in subscriptions (`UseRenderEffect`) run right after the render | **Adopted** (`284a439d0`): MAUI's kernel host flushes render effects after the render | Engine test `ABuiltInSubscription_IsInPlaceBeforeTheChildrenMount_AndSeesTheirChanges`: the child changes the observed source while it renders, before any commit or component effect; without the host's early flush (`ReactorRoot` `KernelHost.FlushEffects`) the parent shows "value 0" and the test fails (re-checked after D2; review round 1) |
 | D2 | #1918/#1959 a nested component's effects after the commit, in render order (parent first) | **Adopted, in the shared core** (lead's decision, §4.1): MAUI runs them in WinUI's order, from the core's `EffectQueue` both renderers use | `NeutralEffectOrderTests` (core); MAUI engine `Effects_RunAfterTheNativeCommit_InRenderOrder_AParentBeforeItsChildren` and two updated tests |
 | D3 | #1929 only the component that set state renders | Already MAUI's behaviour (spec 901 §13.7) | existing conformance + engine tests |
 | D4 | #1929 an unchanged element instance skips its render unless a context it reads changed | Already MAUI's: its engine returns before the gate for an unchanged element that isn't dirty; the arm stays WinUI-side | existing |
@@ -163,6 +163,20 @@ under the root; it, the updated `Effects_RunAfterCommit_ParentFirst_…` and
 `Effects_RunInRenderOrder_WhenAMemoizedComponentSeparatesThem` (which pinned deepest first before) fail with the
 order reversed.
 
+**Effect failures** (review round 1). MAUI delivered an effect's failure to its boundary inside the loop, so the
+fallback unmounted the subtree and the batch's later effects below it were skipped; with parents first, a parent
+effect that threw skipped its descendants' effects, on MAUI only. MAUI now runs the whole batch and then delivers
+the failures, as WinUI does (spec 901 §13.7). WinUI's loop (upstream's, with the boundary, theme and context values
+it records per entry) can't move into the core without changing WinUI's bytes, so MAUI mirrors the policy in
+`RunEffects`. Engine test
+`AParentEffectThrowsUnderABoundary_TheChildsEffectStillRuns_ThenTheFallbackCleansItUp`: parent effect, child effect,
+child cleanup, then the fallback; it fails with the delivery inside the loop. Also from the review:
+`AComponentThatRendersTwiceBeforeTheFlush_RunsItsEffectOnce_AtItsLatestPlace` (a parent queued, its child renders
+and sets the parent's state, the parent renders again after it: effects "child 1, parent 2"; fails with
+`IsCurrent` always true), and `NeutralEffectOrderTests` now pins the core's own part: the kernel queues a component
+before `TryRender` returns, and the queue refuses an entry from a superseded render (fails without the
+`Renders` check).
+
 Nothing in the MAUI renderer relied on deepest first. The MAUI components that use effects (`UseSystemBackButton`,
 `UseWindowLifecycle`, `UseResource`, dialogs, title bars, navigation hosts) attach to a window or start work, in
 any order; the system-back order is computed explicitly (depth, then mount sequence) at the time of the back, not
@@ -178,7 +192,11 @@ The fork's own WinUI behaviours that upstream now changes:
   events after the commit; an effect failure logged as "Component effect threw" rather than as a render failure, and
   logged even when a boundary catches it (#1959: `Reconciler.Effects.cs` is byte-identical to upstream's). They were
   harvested on the sync head on Windows (run 53181606592) and re-recorded (`ceb3755e3`); the 19 unchanged steps still
-  match their old goldens, which shows the harvest and parse read the logs correctly.
+  match their old goldens, which shows the harvest and parse read the logs correctly. Cross-check (review round 1): the same
+  fixture file, golden lookups nulled and the depth-cap fixture left out (it reads the fork's `RerenderReentrancy`), run
+  on **upstream main `3cc7e955f` itself** (branch `probe/sync2-goldens-upstream`, run 53255756363) logs exactly the new
+  goldens: all 42 steps of Kinds, Errors, HotReload and Rerender match, so the fork's WinUI reconciler reproduces
+  upstream's lifecycle, traced and untraced.
 - **Deep chains** (`Lifecycle_RerenderDepthCap`). On a Debug UI thread, an update from the leaf of a deep component
   chain overflows the stack (9 frames per level; the ninth is upstream's `ReconcileComponentChild`, from #1886). Probe on Windows (branch
   `probe/sync2-deepchain`, run 53182574299), deepest update that completes:
