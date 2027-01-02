@@ -25,9 +25,9 @@
             <Button AutomationId="fx_flip_tab" Text="Next tab" Clicked="OnNextTab" />
             <Button AutomationId="fx_go_identity" Text="Identity" Clicked="OnIdentity" />
             <!-- rev 3.7: the launch configuration for the harness to verify (no text, so nothing drawn; not in the manifest) -->
-            <Label x:Name="Launch" AutomationId="fx_launch" />
+            <Label x:Name="Launch" AutomationId="parity_launch" />
             <!-- rev 3.8: the theme sentinel, an ink-free surface (no text; its region is the page's background) -->
-            <Label AutomationId="fx_surface" HeightRequest="32" SemanticProperties.Description="theme sentinel" />
+            <Label AutomationId="parity_surface" HeightRequest="32" SemanticProperties.Description="theme sentinel" />
         </VerticalStackLayout>
     </ScrollView>
 </ContentPage>

@@ -1,8 +1,8 @@
 using Microsoft.UI.Reactor.Parity;
 using static Microsoft.UI.Reactor.Parity.Expectations;
 
-// rev 3.7, 3.8: the theme sentinel — fx_surface, an ink-free label spanning the fields page, whose region is the page surface
-[assembly: ThemeSentinels("fx_surface")]
+// rev 3.7, 3.8: the theme sentinel — parity_surface, an ink-free label spanning the fields page, whose region is the page surface
+[assembly: ThemeSentinels("parity_surface")]
 
 namespace ParityFixture.Flows;
 

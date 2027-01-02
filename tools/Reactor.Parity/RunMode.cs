@@ -85,6 +85,9 @@ public static class RunMode
         IEnumerable<FlowFailure> ThemeVerdict(string flow, string side, FlowRunner.Result r)
         {
             var v = ThemeSentinels.Judge(r.ThemeReadings, r.SentinelMisses, r.PostSwitch, Obligations);
+            // the readings themselves, for the report (the sentinels' evidence)
+            foreach (var x in r.ThemeReadings) notes.Add($"{x.Checkpoint} ({side}): sentinel {x.Sentinel} {x.Before.Median:0}→{x.After.Median:0} (uniform {x.Before.Uniform:P0}/{x.After.Uniform:P0})");
+            foreach (var m in r.SentinelMisses) notes.Add($"{m.Checkpoint} ({side}): sentinel {m.Sentinel} not read: {m.Reason}");
             foreach (var cp in v.Invariant)
                 coverage.Add(new(platform.ToString(), $"{cp} ({side})", CoverageKind.Uncovered, "theme-invariant: no theme sentinel validated at this checkpoint (rev 3.7, 3.8)"));
             if (side == "original" && r.PostSwitch.Count > 0 && pixels.Entry is null) notes.Add($"{flow}: theme sentinels judged at the floor ({ThemeSentinels.Floor}) at every post-switch checkpoint: no calibrated profile");

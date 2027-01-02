@@ -128,7 +128,9 @@ public sealed class LaunchConfigException(string message) : Exception(message);
 /// whose accessibility description is <see cref="Describe"/>'s text (kept out of the manifest, so never compared).</summary>
 public static class LaunchConfig
 {
-    public const string Id = "fx_launch";
+    /// <remarks>Not <c>fx_…</c>: ParityFixture's bound-key format <c>fx_{0}</c> would make it a compared list item, and the
+    /// variants differ here by design (run 53271997980: XAML vs direct failed on it).</remarks>
+    public const string Id = "parity_launch";
 
     /// <summary>ParityFixture's bundle id: its launch configuration is verified whatever the run's flags (rev 3.8).</summary>
     public const string FixtureBundle = "com.microsoft.reactor.parityfixture";

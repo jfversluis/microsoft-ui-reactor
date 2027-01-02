@@ -215,7 +215,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
     }
 
     /// <summary>Rev 3.7, 3.8: ParityFixture reports the variant and mutant it launched with on a hidden element
-    /// (<c>fx_launch</c>). Whenever the app is ParityFixture (by its bundle id, whatever the run's flags; defaults xaml and
+    /// (<c>parity_launch</c>). Whenever the app is ParityFixture (by its bundle id, whatever the run's flags; defaults xaml and
     /// none) it is verified at the start of <see cref="Run"/> and after every relaunch — a relaunch that dropped the
     /// configuration (run 53220181446) fails, never compares. Not applicable to an original app.</summary>
     void VerifyLaunch()

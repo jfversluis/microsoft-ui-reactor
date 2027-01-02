@@ -295,7 +295,7 @@ Both families requested changes; the orchestrator's decisions:
 | 2 | **§4.3a** (both, blocking): missing or other-profile control reports were skipped; only an empty set failed; unreached or unsettled evidence was re-judged | The expected pixel controls come from the registries, exactly; each must be present once, of this profile, reached and settled; anything else fails the profile (tests: missing, duplicated, other profile, unsettled, unreached, not caught) | §4.3a |
 | 3 | **Theme oracle** (both): rev 3.6's absolute cut-offs passed a theme-invariant dark screen and failed a mid-grey themed one | **Theme sentinels**, declared per app, validated at calibration (§4.3b), judged against the pre-switch capture in the expected direction by half the calibrated minimum; no validated sentinel → named theme-invariant coverage. Tests: the theme-invariant dark screen fails, the mid-grey themed screen passes, an unvalidated sentinel is invariant | PF3, §4.3b |
 | 4 | Calibration ignored the original's failed expectations (both) | Every failed expectation (and error, unsettled capture, skipped step) is a calibration flow error (`FlowEvaluation.CalibrationErrors`, tested) | §4.3c |
-| 5 | A relaunch's variant wasn't verified (Claude) | ParityFixture reports its variant and mutant on a hidden, id'd, text-less label (`fx_launch`, kept out of the manifest); the harness verifies it after every launch and relaunch (`launch` failure on a mismatch); not applicable to an original app | PF3 |
+| 5 | A relaunch's variant wasn't verified (Claude) | ParityFixture reports its variant and mutant on a hidden, id'd, text-less label (`parity_launch`, kept out of the manifest); the harness verifies it after every launch and relaunch (`launch` failure on a mismatch); not applicable to an original app | PF3 |
 | 6 | Minors | A control margin under the ladder's 4× is flagged; `loss:runtime-theme-switch` covers all four platforms; PF3's desktop wording | §4.3a, `parity/coverage-losses.json`, PF3 |
 
 ### 0.20 Revision 3.8 (the rev 3.7 diff check)
@@ -305,10 +305,11 @@ Both families requested changes on the clock and sentinel work; the orchestrator
 | # | Finding | Change | Where |
 |---|---|---|---|
 | 1 | A missing sentinel reading (`WebDriverException`, not found, no screenshot) fell to theme-invariant coverage and passed; the port's was never judged (Claude N1/N4, gpt P1) | The book records, per sentinel, the **checkpoints where calibration validated it**; there it is obligated, and a missing reading fails, on either side; theme-invariant only where nothing was validated, reported for both sides. Tests: a miss where validated fails (with its reason), where never validated is invariant | PF3, §4.3b |
-| 2 | The sentinel was a text label's whole screenshot: content could fake a theme move (gpt P2) | ParityFixture's sentinel is `fx_surface`, an ink-free label; calibration validates a sentinel only on a **uniform** region (≥ 95 % within Δ8 of its median, both themes), and runs require the same; a duplicated or missing sentinel id is refused. Control: content that changes without a theme change neither validates nor passes (tested) | §4.3b |
+| 2 | The sentinel was a text label's whole screenshot: content could fake a theme move (gpt P2) | ParityFixture's sentinel is `parity_surface`, an ink-free label; calibration validates a sentinel only on a **uniform** region (≥ 95 % within Δ8 of its median, both themes), and runs require the same; a duplicated or missing sentinel id is refused. Control: content that changes without a theme change neither validates nor passes (tested) | §4.3b |
 | 3 | The sentinel verdict came after the retries (gpt P3) | It is part of the assertion state before every retry decision (`FlowEvaluation.AssertionObserved`); regression: a sentinel failure followed by a sighting is never retried | PK4 |
 | 4 | Launch verification depended on the variant flag and a Launch step (Claude N3, gpt P4) | By fixture identity (bundle id), defaults xaml/none, at the start of every run and after every relaunch (tested, including mutant-only) | PF3 |
 | 5 | The clock bucket was proven before a long session or WDA start (gpt P5) | `ClockSession.Check` once the session is ready and at every capture; outside the bucket a `clock` failure, retried as infrastructure only without an observed assertion (tests: a fake clock crossing the hour during session creation; the retry rule) | V-12, PK4 |
+| 6a | The harness's ids matched ParityFixture's bound-key format `fx_{0}` and were compared (run 53271997980: XAML vs direct failed on the launch label's text) | Renamed `parity_launch` and `parity_surface`, outside the fixture's id formats, so never compared | PF3 |
 | 6 | §4.3a counted a control's reports across all profiles before filtering (Claude N2) | Filtered by profile first, then exactly one (tested with the same control on two profiles) | §4.3a |
 
 ## 1. The phase
@@ -583,11 +584,11 @@ a field whose cell says **read**.
   (`AppsUseLightTheme`, a new session) and Mac Catalyst (System Events' appearance preferences, Mac2's terminate and
   launch) the harness controls the theme **only on a CI runner** (rev 3.5, 3.6); on a developer machine `SetTheme` is a
   skipped step there. Every relaunch recomputes the clock fixture (V-12, rev 3.7), and ParityFixture's launch
-  configuration (variant and mutant, on its hidden `fx_launch` element) is verified **whenever the app is ParityFixture**
+  configuration (variant and mutant, on its hidden `parity_launch` element) is verified **whenever the app is ParityFixture**
   (by its bundle id, whatever the run's flags; defaults xaml and none), at the start of every run and after every
   relaunch — a mismatch fails the side as a `launch` failure, never a comparison (rev 3.7, 3.8). **The theme oracle** (rev 3.7; it replaces
   rev 3.6's absolute luminance cut-offs): an app declares **theme sentinels** in its flows assembly
-  (`[assembly: ThemeSentinels(…)]` — ParityFixture's `fx_surface`, an **ink-free** label whose region is the page
+  (`[assembly: ThemeSentinels(…)]` — ParityFixture's `parity_surface`, an **ink-free** label whose region is the page
   surface, rev 3.8), elements whose rendered region must follow the theme. Their element screenshots' median luminance
   and uniformity are read just before every `SetTheme` and at every checkpoint after it. The sentinels calibration
   validated **at a checkpoint** are obligated there (§4.3b): each must be read — a sentinel not found, duplicated or

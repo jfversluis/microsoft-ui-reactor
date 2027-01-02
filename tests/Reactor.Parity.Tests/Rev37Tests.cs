@@ -155,9 +155,9 @@ public class ThemeSentinelTests
 {
     static readonly SentinelSample Flat = new(0, 1);
     static SentinelSample U(double median, double uniform = 1) => new(median, uniform);
-    static ThemeReading R(string cp, Theme t, double before, double after, string s = "fx_surface", double uniform = 1) => new(cp, s, t, U(before, uniform), U(after, uniform));
+    static ThemeReading R(string cp, Theme t, double before, double after, string s = "parity_surface", double uniform = 1) => new(cp, s, t, U(before, uniform), U(after, uniform));
     static Func<string, IReadOnlyDictionary<string, double>> At(params string[] checkpoints) =>
-        cp => checkpoints.Contains(cp) ? new Dictionary<string, double> { ["fx_surface"] = 40 } : new Dictionary<string, double>();
+        cp => checkpoints.Contains(cp) ? new Dictionary<string, double> { ["parity_surface"] = 40 } : new Dictionary<string, double>();
 
     [Fact] // a theme-invariant dark screen doesn't pass a switch to dark; a mid-grey themed screen that moves does; a
            // checkpoint where nothing was validated is invariant, never a pass. Mutant: absolute cut-offs.
@@ -178,11 +178,11 @@ public class ThemeSentinelTests
            // invariant.
     public void AMissingReadingWhereValidatedFails()
     {
-        var missed = ThemeSentinels.Judge([], [new("theme/dark", "fx_surface", "no screenshot: element not interactable")], ["theme/dark"], At("theme/dark"));
+        var missed = ThemeSentinels.Judge([], [new("theme/dark", "parity_surface", "no screenshot: element not interactable")], ["theme/dark"], At("theme/dark"));
         Assert.Contains("not read (no screenshot", Assert.Single(missed.Failures));
         Assert.Empty(missed.Invariant);
         Assert.Contains("not read (no reading)", Assert.Single(ThemeSentinels.Judge([], [], ["theme/dark"], At("theme/dark")).Failures));
-        var neverValidated = ThemeSentinels.Judge([], [new("list/list", "fx_surface", "not found")], ["list/list"], At("theme/dark"));
+        var neverValidated = ThemeSentinels.Judge([], [new("list/list", "parity_surface", "not found")], ["list/list"], At("theme/dark"));
         Assert.Empty(neverValidated.Failures);
         Assert.Equal(["list/list"], neverValidated.Invariant);
     }
@@ -193,7 +193,7 @@ public class ThemeSentinelTests
     {
         var text = R("theme/dark", Theme.Dark, 240, 180, uniform: 0.7); // text appeared: the median moved, the region isn't flat
         Assert.Single(ThemeSentinels.Judge([text], [], ["theme/dark"], At("theme/dark")).Failures);
-        var (records, problems) = ThemeSentinels.Calibrate(["fx_surface"], Enumerable.Repeat(text, 10).ToList(), [], 10);
+        var (records, problems) = ThemeSentinels.Calibrate(["parity_surface"], Enumerable.Repeat(text, 10).ToList(), [], 10);
         Assert.Empty(records);
         Assert.Contains("not uniform", Assert.Single(problems));
         // an ink-free page surface: uniform in both, far apart
@@ -208,15 +208,15 @@ public class ThemeSentinelTests
     public void SentinelsAreValidatedAtCalibration()
     {
         var sessions = Enumerable.Range(0, 10).SelectMany(_ => new[] { R("theme/dark", Theme.Dark, 240, 20), R("theme/light-again", Theme.Light, 20, 238) }).ToList();
-        var good = ThemeSentinels.Calibrate(["fx_surface"], sessions, [], 10);
+        var good = ThemeSentinels.Calibrate(["parity_surface"], sessions, [], 10);
         Assert.Empty(good.Problems);
-        Assert.Equal(218, good.Records["fx_surface"].Minimum);
-        Assert.Equal(["theme/dark", "theme/light-again"], good.Records["fx_surface"].Checkpoints);
-        Assert.Contains("read in 9 of 10", Assert.Single(ThemeSentinels.Calibrate(["fx_surface"], sessions.Skip(1).Where(r => r.Checkpoint == "theme/dark").ToList(), [], 10).Problems));
-        Assert.NotEmpty(ThemeSentinels.Calibrate(["fx_surface"], [], [], 10).Problems);
-        Assert.NotEmpty(ThemeSentinels.Calibrate(["fx_surface"], Enumerable.Repeat(R("theme/dark", Theme.Dark, 20, 240), 10).ToList(), [], 10).Problems);
-        Assert.NotEmpty(ThemeSentinels.Calibrate(["fx_surface"], Enumerable.Repeat(R("theme/dark", Theme.Dark, 120, 110), 10).ToList(), [], 10).Problems);
-        Assert.Contains("duplicated", Assert.Single(ThemeSentinels.Calibrate(["fx_surface"], sessions, [new("theme/dark", "fx_surface", "duplicated (2 elements)")], 10).Problems));
+        Assert.Equal(218, good.Records["parity_surface"].Minimum);
+        Assert.Equal(["theme/dark", "theme/light-again"], good.Records["parity_surface"].Checkpoints);
+        Assert.Contains("read in 9 of 10", Assert.Single(ThemeSentinels.Calibrate(["parity_surface"], sessions.Skip(1).Where(r => r.Checkpoint == "theme/dark").ToList(), [], 10).Problems));
+        Assert.NotEmpty(ThemeSentinels.Calibrate(["parity_surface"], [], [], 10).Problems);
+        Assert.NotEmpty(ThemeSentinels.Calibrate(["parity_surface"], Enumerable.Repeat(R("theme/dark", Theme.Dark, 20, 240), 10).ToList(), [], 10).Problems);
+        Assert.NotEmpty(ThemeSentinels.Calibrate(["parity_surface"], Enumerable.Repeat(R("theme/dark", Theme.Dark, 120, 110), 10).ToList(), [], 10).Problems);
+        Assert.Contains("duplicated", Assert.Single(ThemeSentinels.Calibrate(["parity_surface"], sessions, [new("theme/dark", "parity_surface", "duplicated (2 elements)")], 10).Problems));
     }
 
     [Fact] // rev 3.8 (N3/P4): ParityFixture is verified by identity, whatever the flags (defaults xaml, none) — a mutant-only
@@ -227,6 +227,13 @@ public class ThemeSentinelTests
         Assert.Equal("variant=xaml;mutant=nc-theme-dark", LaunchConfig.Expected(new Dictionary<string, string> { ["PARITY_MUTANT"] = "nc-theme-dark" }));
         Assert.Equal("variant=xaml;mutant=none", LaunchConfig.Expected(new Dictionary<string, string>()));
         Assert.True(LaunchConfig.IsFixture("com.microsoft.reactor.parityfixture"));
+        // rev 3.8: the harness's ids stay outside ParityFixture's compared id formats (run 53271997980 compared fx_launch)
+        var dir = new global::System.IO.DirectoryInfo(AppContext.BaseDirectory);
+        while (!global::System.IO.File.Exists(global::System.IO.Path.Combine(dir!.FullName, "parity", "fixture", "manifest.json"))) dir = dir.Parent;
+        var manifest = ManifestFile.Parse(global::System.IO.File.ReadAllText(global::System.IO.Path.Combine(dir.FullName, "parity", "fixture", "manifest.json")));
+        Assert.True(manifest.IsBoundItem("fx_launch")); // the control: the old name was a bound item
+        Assert.False(manifest.IsBoundItem(LaunchConfig.Id));
+        Assert.False(manifest.IsBoundItem("parity_surface"));
         Assert.False(LaunchConfig.IsFixture("com.companyname.WeatherTwentyOne"));
     }
 }
@@ -243,7 +250,7 @@ public class RetryAssertionTests
         var c = Taxonomy.Classify(new ErrorEvent(Sighting, Phase.Observe, "UserNotificationCenter"), new AppState(true, false));
         var attempt = Clean with { Error = Sighting };
         Assert.True(FlowEvaluation.MayRetry(c, 0, attempt, false, []));
-        Assert.False(FlowEvaluation.MayRetry(c, 0, attempt, false, ["theme/dark: sentinel fx_surface moved +0"]));
+        Assert.False(FlowEvaluation.MayRetry(c, 0, attempt, false, ["theme/dark: sentinel parity_surface moved +0"]));
     }
 
     [Fact] // rev 3.8 (P5): a clock failure is retried within the budget, never over an observed assertion
