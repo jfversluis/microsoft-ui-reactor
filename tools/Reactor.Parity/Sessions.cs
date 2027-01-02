@@ -120,6 +120,9 @@ public static class Sessions
                     // was the keyboard, which varied between sessions (W21's Home flyout item: 298 vs 546 light pixels,
                     // runs 53179472509, 53189383136). A mouse nudge before every launch makes it never drawn.
                     WindowsInput.Normalize();
+                    // PR1: no instance of the app may outlive its session (a crashed one can linger); one that did is ended
+                    foreach (var stale in System.Diagnostics.Process.GetProcessesByName(Path.GetFileNameWithoutExtension(t.App)))
+                        try { stale.Kill(entireProcessTree: true); stale.WaitForExit(10000); Console.Error.WriteLine($"PR1: ended a lingering {stale.ProcessName} ({stale.Id})"); } catch { }
                     var proc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(t.App, arguments) { UseShellExecute = false })!;
                     var hwnd = IntPtr.Zero;
                     for (var until = DateTime.UtcNow.AddSeconds(60); hwnd == IntPtr.Zero && DateTime.UtcNow < until; Thread.Sleep(500))
@@ -127,7 +130,16 @@ public static class Sessions
                         proc.Refresh();
                         hwnd = proc.MainWindowHandle;
                     }
-                    if (hwnd == IntPtr.Zero) { try { proc.Kill(entireProcessTree: true); } catch { } throw new InvalidOperationException($"{t.App}: no top-level window within 60 s"); }
+                    if (hwnd == IntPtr.Zero)
+                    {
+                        // what the process did, and any crash dialog on the desktop (run 53212550512: NC-noop-action's
+                        // launch after NC-nav-modal's closed window found none), so the report says which it was
+                        var state = proc.HasExited ? $"exited with 0x{proc.ExitCode:X8}" : "running without a main window";
+                        var wer = System.Diagnostics.Process.GetProcessesByName("WerFault").Length;
+                        var others = System.Diagnostics.Process.GetProcessesByName(Path.GetFileNameWithoutExtension(t.App)).Count(x => x.Id != proc.Id);
+                        try { proc.Kill(entireProcessTree: true); } catch { }
+                        throw new InvalidOperationException($"{t.App}: no top-level window within 60 s ({state}; WerFault processes: {wer}; other instances: {others})");
+                    }
                     Thread.Sleep(1500);
                     o.AddAdditionalAppiumOption("appTopLevelWindow", hwnd.ToInt64().ToString(System.Globalization.CultureInfo.InvariantCulture)); // the driver parses it with JS Number(): decimal, never bare hex
                     var attached = new WincoreDriver(t.Server, o, TimeSpan.FromMinutes(4));
