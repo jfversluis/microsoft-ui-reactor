@@ -1276,7 +1276,15 @@ Android 14. A bold or italic trait a single-face family can't show is reported o
 
 **Android's default colors.** Android computes some defaults (a label's text color, a button's text color and
 tint) from the theme when a view is created and doesn't update them when the theme changes. After a theme
-change, Reactor re-resolves those for views nothing else colors. Turn it off with
+change, Reactor re-resolves those for views nothing else colors. The window's background behaves the same way:
+after a night-mode switch without a relaunch, it keeps the launch theme's color. So the pages Reactor creates
+(page elements, `ReactorWindow`'s and `ReactorPage`) take the new theme's window color while nothing sets their
+background and nothing between them and the window has one, and until such a switch they have no background of
+their own, as plain MAUI's. Your own window, page or navigation backgrounds are never painted over; a Reactor
+page opts out with any background, `Colors.Transparent` included. Reactor views in a page Reactor didn't create
+(a `ReactorView` in your own page) sit on that page's background: give it a theme-aware one (`AppThemeBinding`)
+so they stay readable after a switch. Call `UseReactor()` (or `UseReactorDirectViews()`) in `MauiProgram` so
+Reactor sees each activity's window from its creation. Turn all of this off, pages included, with
 `ReactorTheme.ResolveAndroidDefaults = false` before the first Reactor root mounts.
 
 **Direct views in Controls layouts, and tools.** The Controls layouts Reactor creates are stock MAUI types,

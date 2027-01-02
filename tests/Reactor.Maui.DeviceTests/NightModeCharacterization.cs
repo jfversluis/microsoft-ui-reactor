@@ -43,10 +43,7 @@ public static partial class Fixtures
         throw new SkipException("Android and iOS: the system appearance is switched by the host");
 #else
         var app = Application.Current!;
-        app.UserAppTheme = AppTheme.Unspecified;
-        if (app.RequestedTheme != AppTheme.Light && !await SystemAppearance("light", () => app.RequestedTheme == AppTheme.Light))
-            throw new SkipException("no host sets the system appearance (REACTOR_HOST_APPEARANCE=1)");
-        await c.Settle(500);
+        await NightStartLight(c);
         var plain = new MauiEntry { Text = "plain", Placeholder = "plain hint", AutomationId = "nf-plain" };
         var plainEmpty = new MauiEntry { Placeholder = "plain hint", AutomationId = "nf-plain-empty" };
         c.Show(VStack(8,
@@ -63,7 +60,8 @@ public static partial class Fixtures
             foreach (var to in new[] { AppTheme.Dark, AppTheme.Light })
             {
                 var name = to == AppTheme.Dark ? "dark" : "light";
-                Check(await SystemAppearance(name, () => app.RequestedTheme == to), $"the system appearance became {name}");
+                if (to == AppTheme.Dark) await FirstSwitch(to);
+                else Check(await SystemAppearance(name, () => app.RequestedTheme == to), $"the system appearance became {name}");
                 await c.Settle(1200);
                 string Text(IView v) => LookPlatform.Describe(LookPlatform.TextColor(v));
                 string Hint(IView v) => NightPlatform.HintColor(v);
@@ -97,8 +95,7 @@ public static partial class Fixtures
     {
         var app = Application.Current!;
         app.UserAppTheme = AppTheme.Unspecified;
-        if (!asLaunched && app.RequestedTheme != AppTheme.Light && !await SystemAppearance("light", () => app.RequestedTheme == AppTheme.Light))
-            throw new SkipException("no host sets the system appearance (REACTOR_HOST_APPEARANCE=1)");
+        if (!asLaunched && app.RequestedTheme != AppTheme.Light) await FirstSwitch(AppTheme.Light);
         await c.Settle(800);
 
         if (registry is null)
@@ -144,7 +141,8 @@ public static partial class Fixtures
         foreach (var to in asLaunched ? [] : new[] { AppTheme.Dark, AppTheme.Light })
         {
             var name = to == AppTheme.Dark ? "dark" : "light";
-            Check(await SystemAppearance(name, () => app.RequestedTheme == to), $"the system appearance became {name} (MAUI's RequestedTheme)");
+            if (to == AppTheme.Dark) await FirstSwitch(to);
+            else Check(await SystemAppearance(name, () => app.RequestedTheme == to), $"the system appearance became {name} (MAUI's RequestedTheme)");
             await c.Settle(1500);
             states.Add(Read(name));
         }

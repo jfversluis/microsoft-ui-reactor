@@ -8,9 +8,6 @@ namespace Microsoft.UI.Reactor.Maui.Handlers;
 /// </summary>
 internal sealed class ReactorContentPage : ContentPage
 {
-    // Spec 905 §2.9 rule 8: on Android its background follows a theme change while nothing sets one.
-    public ReactorContentPage() => AndroidDefaults.TrackPage(this);
-
 #if !ANDROID
     // Not on Android: MAUI enables its back callback for a page that overrides this (Page.HasBackButtonPressedOverride),
     // which takes Android's predictive back-to-home preview away from a root without a handler (SystemBack_PageAndTabsRoots).
@@ -31,6 +28,8 @@ internal sealed class PageHandler : Reactor.Hosting.IElementHandler<PageElement,
     public ContentPage Mount(HandlerContext<PageElement> context, PageElement element)
     {
         var page = new ReactorContentPage();
+        // Spec 905 §2.9 rule 8: on Android its background follows a runtime theme change while nothing sets one.
+        AndroidDefaults.TrackPage(page, context.Node.Root);
         if (element.AutomationId is { } automationId) page.AutomationId = automationId;
         page.Appearing += (_, _) => context.Live?.OnAppearing?.Invoke();
         // A page the app removes is unmounted before the platform pops it, so its Disappearing

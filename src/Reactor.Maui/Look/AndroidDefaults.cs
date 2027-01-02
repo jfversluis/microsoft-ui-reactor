@@ -14,8 +14,11 @@ public static class ReactorTheme
 
     /// <summary>
     /// Whether Reactor re-resolves Android's theme-derived defaults (the colors a view shows when nothing sets them)
-    /// after a theme change, natively, from MAUI's own view recipes (spec 905 §2.9). Read once, when the first root
-    /// mounts; setting it afterwards throws, so a process never mixes repaired and unrepaired views. Ignored off Android.
+    /// after a theme change, natively, from MAUI's own view recipes (spec 905 §2.9), and, after a runtime night-mode
+    /// switch, gives the pages Reactor creates the theme's window color while nothing sets their background (rule 8; a
+    /// single page opts out with any background of its own, <c>Colors.Transparent</c> included). Read once, when the
+    /// first root mounts; setting it afterwards throws, so a process never mixes repaired and unrepaired views. Ignored
+    /// off Android.
     /// </summary>
     public static bool ResolveAndroidDefaults
     {
@@ -73,7 +76,27 @@ internal interface IDefaultsPlatform
 
     /// <summary>Writes <paramref name="list"/> natively (never through <c>UpdateValue</c>).</summary>
     void Write(object handler, DefaultKey key, object list);
+
+    /// <summary>Rule 8: the window behind <paramref name="handler"/>'s page, or null while the page isn't in one.</summary>
+    PageWindow? WindowOf(object handler);
+
+    /// <summary>
+    /// Rule 8: shows <paramref name="color"/> (a reference) as the page's native background, or with null removes the one
+    /// Reactor showed. A background Reactor didn't write is never replaced or removed. Whether anything changed.
+    /// </summary>
+    bool ShowOnPage(object handler, object? color);
+
+    /// <summary>Rule 8: repairs <paramref name="page"/> each time its platform view is attached to a window (once per view).</summary>
+    void RepairOnAttach(object handler, ContentPage page);
 }
+
+/// <summary>
+/// Rule 8: the window a page is shown in. <paramref name="Stale"/>: the system's night mode differs from the one the window
+/// was inflated in. <paramref name="ThemeDefault"/>: the window still shows the color its theme gave it then (not an app's
+/// background, nor a background that isn't a color). <paramref name="Covered"/>: a view between the page and the window
+/// has a background of its own (an app's navigation or tab page background).
+/// </summary>
+internal readonly record struct PageWindow(bool Stale, bool ThemeDefault, bool Covered);
 
 /// <summary>
 /// Android's theme-derived defaults (spec 905 §2.9). A view whose default shows (no source supplies the property) keeps
@@ -125,9 +148,13 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
         _ => null,
     };
 
-    // Spec 905 §2.9 rule 8: the pages Reactor creates (a page element's, a window's view host, a ReactorPage), weakly.
-    private static readonly ConditionalWeakTable<ContentPage, object> s_pages = [];
-    private static readonly object s_tracked = new();
+    // Spec 905 §2.9 rule 8: the pages Reactor creates (a page element's, a window's view host, a ReactorPage), weakly, each
+    // with the root its errors are reported to.
+    private static readonly ConditionalWeakTable<ContentPage, ReactorRoot> s_pages = [];
+    private long _pagesGeneration = -1;
+
+    /// <summary>Rule 8: the reference when the theme's window background isn't a color (nothing is shown then).</summary>
+    internal static readonly object NotAColor = new();
 
     private static readonly DefaultKey[] LabelKeys = [DefaultKey.LabelText];
     private static readonly DefaultKey[] ButtonKeys = [DefaultKey.ButtonText, DefaultKey.ButtonTint];
@@ -167,10 +194,14 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
         if (s_installed) return;
         s_installed = true;
         if (!ReactorTheme.Freeze() || StartPlatform() is not { } platform) return;
-        Volatile.Write(ref s_current, new AndroidDefaults(platform, static () => ThemeSource.Current.Read().Generation));
+        var started = new AndroidDefaults(platform, static () => ThemeSource.Current.Read().Generation);
+        Volatile.Write(ref s_current, started);
 #if ANDROID
         InstallHook();
 #endif
+        // A page connected before the first root mounted (a ReactorPage whose services arrive with its window) was mapped
+        // before the hook existed (rule 8).
+        started.RepairPages(ThemeSource.Current.Read().Generation);
     }
 
     /// <summary>Replaces the resolver for a headless test.</summary>
@@ -199,36 +230,69 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
     };
 
     /// <summary>
-    /// Tracks a page Reactor creates, for its background (rule 8). Before the first root reads the opt-out every page is
-    /// tracked; after it, only while there is a resolver (never off Android, never opted out).
+    /// Tracks a page Reactor creates, for its background (rule 8); <paramref name="root"/> gets its errors. Before the first
+    /// root reads the opt-out every page is tracked; after it, only while there is a resolver (never off Android, never
+    /// opted out).
     /// </summary>
-    internal static void TrackPage(ContentPage page)
+    internal static void TrackPage(ContentPage page, ReactorRoot root)
     {
         if (s_installed && Current is null) return;
-        s_pages.AddOrUpdate(page, s_tracked);
+#if ANDROID
+        ActivityWindows.Start();
+#endif
+        s_pages.AddOrUpdate(page, root);
     }
 
-    /// <summary>The theme pass's repair of every tracked page that is connected (rule 8).</summary>
-    public void RepairPages()
+    /// <summary>The theme pass's repair of every tracked page, once per theme generation for all roots (rule 8).</summary>
+    public void RepairPages(long generation)
     {
-        foreach (var (page, _) in s_pages) RepairPage(page, platform.HandlerOf(page));
+        if (generation <= _pagesGeneration) return;
+        _pagesGeneration = generation;
+        foreach (var (page, root) in s_pages) Guarded(page, root, platform.HandlerOf(page));
     }
 
     /// <summary>MAUI mapped a page's background (the appended mapping, rule 8).</summary>
     public void OnPageMapped(object handler, IView view)
     {
         Invocations++;
-        if (view is ContentPage page && s_pages.TryGetValue(page, out _) && ReferenceEquals(platform.HandlerOf(view), handler)) RepairPage(page, handler);
+        if (view is ContentPage page && s_pages.TryGetValue(page, out var root) && ReferenceEquals(platform.HandlerOf(view), handler)) Guarded(page, root, handler);
     }
 
-    // The staleness test is the platform's (the window's background, not a generation): the window is inflated with the
-    // activity, before any page, so a page connected after a theme change is behind a stale window too.
-    private void RepairPage(ContentPage page, object? handler)
+    /// <summary>A tracked page's platform view was attached to a window (rule 8).</summary>
+    public void OnPageAttached(ContentPage page)
     {
-        if (handler is null || !platform.IsConnected(handler, page) || !OwnedPage(page)) return;
-        if (platform.ContextOf(handler) is not { } context) return;
-        platform.Write(handler, DefaultKey.PageBackground, Snapshot(DefaultKey.PageBackground, context));
+        if (s_pages.TryGetValue(page, out var root)) Guarded(page, root, platform.HandlerOf(page));
+    }
+
+    // Each page is its own boundary: a failure is its root's, and the other pages are still repaired.
+    private void Guarded(ContentPage page, ReactorRoot root, object? handler)
+    {
+        try
+        {
+            RepairPage(page, handler);
+        }
+        catch (Exception ex)
+        {
+            root.ReportHostError(ex);
+        }
+    }
+
+    /// <summary>
+    /// Rule 8: shows the theme's window color on the page while it is owned and its window is stale (and still shows its
+    /// theme's default, with nothing between covering it); otherwise takes back what Reactor showed. Whether it wrote.
+    /// </summary>
+    internal bool RepairPage(ContentPage page, object? handler)
+    {
+        if (handler is null || !platform.IsConnected(handler, page)) return false;
+        platform.RepairOnAttach(handler, page);
+        if (platform.WindowOf(handler) is not { } window) return false;
+        object? color = null;
+        if (OwnedPage(page) && window is { Stale: true, ThemeDefault: true, Covered: false } && platform.ContextOf(handler) is { } context
+            && Snapshot(DefaultKey.PageBackground, context) is var reference && reference != NotAColor)
+            color = reference;
+        if (!platform.ShowOnPage(handler, color)) return false;
         Writes++;
+        return true;
     }
 
     /// <summary>Whether no source supplies the page's background (rule 1): neither color, brush nor image.</summary>
@@ -398,8 +462,13 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
     }
 
 #if ANDROID
+    private static bool s_hooked;
+
     private static void InstallHook()
     {
+        // Once per process: a test that starts the resolver again (ResetForTests) must not append the hooks twice.
+        if (s_hooked) return;
+        s_hooked = true;
         // A chained mapper caches the actions it resolved (MAUI's PropertyMapper), so the direct label's own mapper is
         // hooked first, wrapping the base action before the base gets its own hook.
         DirectLabelHandler.DirectMapper.AppendToMapping(nameof(ITextStyle.TextColor),
@@ -428,7 +497,7 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
         public object Reference(DefaultKey key, object context)
         {
             var android = (global::Android.Content.Context)context;
-            if (key == DefaultKey.PageBackground) return WindowBackgroundColor(android);
+            if (key == DefaultKey.PageBackground) return ActivityWindows.WindowColor(android) is { } window ? window : NotAColor;
             if (key == DefaultKey.LabelText)
             {
                 using var label = new Microsoft.Maui.Platform.MauiTextView(android);
@@ -438,26 +507,8 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
             return (key == DefaultKey.ButtonText ? button.TextColors : button.BackgroundTintList)!;
         }
 
-        // The theme's window background now: the color the activity's window is inflated with in this theme (a launch in
-        // dark shows it); the theme's colorBackground when the window background isn't a color.
-        private static global::Android.Graphics.Color WindowBackgroundColor(global::Android.Content.Context context)
-        {
-            using (var window = context.Theme!.ObtainStyledAttributes([global::Android.Resource.Attribute.WindowBackground]))
-            {
-                using var drawable = window.GetDrawable(0);
-                if (drawable is global::Android.Graphics.Drawables.ColorDrawable color) return color.Color;
-            }
-            using var background = context.Theme!.ObtainStyledAttributes([global::Android.Resource.Attribute.ColorBackground]);
-            return background.GetColor(0, global::Android.Graphics.Color.White);
-        }
-
         public void Write(object handler, DefaultKey key, object list)
         {
-            if (key == DefaultKey.PageBackground)
-            {
-                WritePage((global::Android.Views.View)((IViewHandler)handler).PlatformView!, (global::Android.Graphics.Color)list);
-                return;
-            }
             var colors = (global::Android.Content.Res.ColorStateList)list;
             switch (((IViewHandler)handler).PlatformView, key)
             {
@@ -470,17 +521,118 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
             }
         }
 
-        // Nothing while the page shows the theme's color already: its own (an earlier repair), or, with no background of
-        // its own, the window's (no theme change since the activity inflated it, so a page is as plain MAUI's). Otherwise
-        // the page takes the color, over the window's stale one.
-        private static void WritePage(global::Android.Views.View page, global::Android.Graphics.Color color)
+        public PageWindow? WindowOf(object handler)
         {
-            var own = page.Background;
-            if (own is global::Android.Graphics.Drawables.ColorDrawable current && current.Color == color) return;
-            if (own is null && Microsoft.Maui.Platform.ContextExtensions.GetActivity(page.Context!)?.Window?.DecorView?.Background is global::Android.Graphics.Drawables.ColorDrawable window
-                && window.Color == color) return;
-            page.Background = new global::Android.Graphics.Drawables.ColorDrawable(color);
+            var view = (global::Android.Views.View)((IViewHandler)handler).PlatformView!;
+            if (!view.IsAttachedToWindow || Microsoft.Maui.Platform.ContextExtensions.GetActivity(view.Context!) is not { } activity
+                || activity.Window?.DecorView is not { } decor) return null;
+            var inflated = ActivityWindows.Note(activity);
+            var stale = inflated.Night != ActivityWindows.Night(activity);
+            var themeDefault = inflated.Color is { } color && decor.Background is global::Android.Graphics.Drawables.ColorDrawable shown && shown.Color.ToArgb() == color;
+            var covered = false;
+            for (var parent = view.Parent as global::Android.Views.View; parent is not null && !ReferenceEquals(parent, decor); parent = parent.Parent as global::Android.Views.View)
+            {
+                if (parent.Background is null or global::Android.Graphics.Drawables.ColorDrawable { Alpha: 0 }) continue;
+                covered = true;
+                break;
+            }
+            return new PageWindow(stale, themeDefault, covered);
+        }
+
+        // The drawable Reactor showed on each page view, weakly: only that one is ever replaced or removed (rule 8).
+        private static readonly ConditionalWeakTable<global::Android.Views.View, global::Android.Graphics.Drawables.ColorDrawable> s_shown = [];
+
+        public bool ShowOnPage(object handler, object? color)
+        {
+            var view = (global::Android.Views.View)((IViewHandler)handler).PlatformView!;
+            var current = view.Background;
+            s_shown.TryGetValue(view, out var own);
+            var ours = own is not null && ReferenceEquals(current, own);
+            if (!ours && own is not null) s_shown.Remove(view);
+            if (color is null)
+            {
+                if (!ours) return false;
+                view.Background = null;
+                s_shown.Remove(view);
+                return true;
+            }
+            var argb = (int)color;
+            if (current is not null && !ours) return false;
+            if (ours && own!.Color.ToArgb() == argb) return false;
+            var drawable = new global::Android.Graphics.Drawables.ColorDrawable(new global::Android.Graphics.Color(argb));
+            view.Background = drawable;
+            s_shown.AddOrUpdate(view, drawable);
+            return true;
+        }
+
+        private static readonly ConditionalWeakTable<global::Android.Views.View, object> s_watched = [];
+
+        public void RepairOnAttach(object handler, ContentPage page)
+        {
+            var view = (global::Android.Views.View)((IViewHandler)handler).PlatformView!;
+            if (s_watched.TryGetValue(view, out _)) return;
+            var weak = new WeakReference<ContentPage>(page);
+            s_watched.AddOrUpdate(view, weak);
+            view.ViewAttachedToWindow += (_, _) =>
+            {
+                if (weak.TryGetTarget(out var target)) Current?.OnPageAttached(target);
+            };
         }
     }
 #endif
 }
+
+#if ANDROID
+/// <summary>
+/// Spec 905 §2.9 rule 8: what each activity's window was inflated with — the system's night mode and the theme's window
+/// background color then (none when it isn't a color). Recorded when an activity is created, once Reactor watches
+/// (<c>UseReactor</c> starts watching before the first activity; otherwise the first Reactor page or root does, and an
+/// activity that already exists is recorded when Reactor first sees it). Only a runtime night-mode change makes the
+/// window stale: MAUI's activity handles it without re-inflating the window.
+/// </summary>
+internal static class ActivityWindows
+{
+    internal sealed record Inflated(bool Night, int? Color);
+
+    private static readonly ConditionalWeakTable<global::Android.App.Activity, Inflated> s_inflated = [];
+    private static bool s_started;
+
+    /// <summary>Starts watching activity creation (once), and records the current activity if there is one.</summary>
+    public static void Start()
+    {
+        if (!s_started)
+        {
+            s_started = true;
+            if (global::Android.App.Application.Context is global::Android.App.Application application)
+                application.RegisterActivityLifecycleCallbacks(new Watcher());
+        }
+        if (Microsoft.Maui.ApplicationModel.Platform.CurrentActivity is { } current) Note(current);
+    }
+
+    /// <summary>The activity's record: the one taken at its creation, or now, when Reactor first sees it.</summary>
+    public static Inflated Note(global::Android.App.Activity activity) =>
+        s_inflated.GetValue(activity, static a => new Inflated(Night(a), WindowColor(a)));
+
+    public static bool Night(global::Android.Content.Context context) =>
+        (context.Resources!.Configuration!.UiMode & global::Android.Content.Res.UiMode.NightMask) == global::Android.Content.Res.UiMode.NightYes;
+
+    /// <summary>The theme's window background now, as an ARGB color, or null when it isn't a color.</summary>
+    public static int? WindowColor(global::Android.Content.Context context)
+    {
+        using var attributes = context.Theme!.ObtainStyledAttributes([global::Android.Resource.Attribute.WindowBackground]);
+        using var drawable = attributes.GetDrawable(0);
+        return drawable is global::Android.Graphics.Drawables.ColorDrawable color ? color.Color.ToArgb() : null;
+    }
+
+    private sealed class Watcher : Java.Lang.Object, global::Android.App.Application.IActivityLifecycleCallbacks
+    {
+        public void OnActivityCreated(global::Android.App.Activity activity, global::Android.OS.Bundle? savedInstanceState) => Note(activity);
+        public void OnActivityDestroyed(global::Android.App.Activity activity) { }
+        public void OnActivityPaused(global::Android.App.Activity activity) { }
+        public void OnActivityResumed(global::Android.App.Activity activity) { }
+        public void OnActivitySaveInstanceState(global::Android.App.Activity activity, global::Android.OS.Bundle outState) { }
+        public void OnActivityStarted(global::Android.App.Activity activity) { }
+        public void OnActivityStopped(global::Android.App.Activity activity) { }
+    }
+}
+#endif

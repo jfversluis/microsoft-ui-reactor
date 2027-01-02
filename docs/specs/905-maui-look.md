@@ -307,6 +307,11 @@ with colors that a render clears after the change.
 | The existing view's context after the change | — | **reconfigured**: night mode on, and its theme's attributes re-resolve (`textColorPrimary` white, `textColorSecondary` white at 70%, `textColorHint` white at 70%; disabled variants with them) |
 | A fresh view of the same class created on that existing context | — | **the current theme's defaults**, enabled and disabled: `TextView` white at 70% (disabled 21%), `MaterialButton` text black, tint `#512BD4` (disabled white at 38% and 12%), `EditText` hint white at 70%; identical to a fresh view on a context re-themed for the new configuration (`CreateConfigurationContext` + `Maui.MainTheme.NoActionBar`) |
 
+**Amended (spec 909 V-15, which lands with phase 5):** the entry rows hold for a Controls entry, which
+follows because MAUI's `InputView` maps its text and placeholder colors again on `RequestedThemeChanged`. A
+direct entry, measured later under a host-started change, kept its previous theme's colors on Android (black
+text at 87% in dark) until `DirectEntry` did the same re-map, which it now does on every platform (rule 2).
+
 So the current defaults are recoverable natively, without hard-coded colors and without remounting: a
 fresh platform view of the same class on the view's own (already reconfigured) context carries them, in
 every state. Only views that already exist, and colors MAUI restores from its cache, are stale.
@@ -1183,7 +1188,10 @@ a hard-coded palette.
 2. **What is written.** The whole `ColorStateList` (every state, enabled and disabled), written natively and
    held out-of-band per view, never in the scalar applied record. The properties: those the gate's per-control
    characterization finds stale (premise 3; so far `TextView` text, `MaterialButton` text and background
-   tint; the entry's hint and text follow already).
+   tint). An entry's hint and text aren't the resolver's: the entry maps them again itself when the theme
+   changes, on every platform. MAUI's `InputView` does it for a Controls entry, and `DirectEntry` does the
+   same while it has a handler (added with the fix for spec 909's V-15, which lands with phase 5; before it
+   the direct entry kept its previous theme's colors on Android, §2.1.4).
 3. **The reference (E2).** One reference view per recipe and context, built with **MAUI's own creation
    recipe** for the target's handler (`MauiTextView` for a label, `MauiMaterialButton`, which wraps its
    context in `MauiMaterialContextThemeWrapper`, for a button, …) on **the target view's handler base
@@ -1211,24 +1219,44 @@ a hard-coded palette.
 7. **Rejected: a built-in default `ElementStyles` palette.** It would hard-code Material's colors (and get the
    app- vs system-started disabled tint wrong, §2.1.6), diverge from the app's own Android theme, and theme
    only the properties it knows.
-8. **The page behind the repaired views (spec 909 V-15).** What shows behind a page with no background is the
-   window's background, which Android inflates once with the activity; MAUI handles the night-mode change
-   without recreating the activity, so after a runtime switch the window keeps the launch theme's color while
-   the theme resolves the new one (characterized on API 35: the decor view stays `#FFFFFF` in dark, the theme's
-   `windowBackground` is `#121212`; a launch in dark is `#121212` everywhere, identical to plain MAUI's). Without
-   this rule the labels and buttons repaired above turned white on that white window, worse than plain MAUI's
-   stale black. So each page Reactor creates (a page element's, a `ReactorWindow`'s view host, a `ReactorPage`)
-   is tracked weakly, and **while no source sets its background** (`BackgroundColor`, `Background` and
-   `BackgroundImageSource` not `IsSet`, rule 1) it shows the theme's window background: the theme's
-   `windowBackground` color (its `colorBackground` when that isn't a color), resolved on the page handler's
-   context, one snapshot per context and generation (rule 3). It is written natively in the theme pass and after
-   MAUI maps the page's `Background` (an appended mapping, so a page connected after the change, and a page whose
-   app clears its background, is covered too). **Nothing is written while the page already shows that color**:
-   its own, from an earlier repair, or, with no background of its own, the window's (no change since the
-   activity inflated it). So until a runtime change a page is exactly plain MAUI's (no background of its own),
-   and the window itself is never written: a plain MAUI page in the same window keeps MAUI's behavior. Not
-   covered: Reactor views in a page Reactor didn't create (a `ReactorView` in an app's page), whose background
-   is the app's.
+8. **The page behind the repaired views.** (Found by spec 909's parity harness, V-15; spec 909 lands with
+   phase 5.) What shows behind a page with no background is the window's background, which Android inflates
+   once with the activity; MAUI handles the night-mode change without recreating the activity, so after a
+   runtime switch the window keeps the launch theme's color while the theme resolves the new one
+   (characterized on API 35: the decor view stays `#FFFFFF` in dark, the theme's `windowBackground` is
+   `#121212`; a launch in dark is `#121212` everywhere, identical to plain MAUI's). Without this rule the labels
+   and entries repaired or re-mapped above turned white on that white window, worse than plain MAUI's stale
+   black labels.
+   - **Which pages.** Each page Reactor creates (a page element's, a `ReactorWindow`'s pages, a `ReactorPage`),
+     tracked weakly with the root its errors go to.
+   - **Staleness from the switch itself, never from a drawable.** Each activity's window is recorded with the
+     system's night mode and its theme's `windowBackground` color when it is inflated: at the activity's
+     creation once Reactor watches (`UseReactor` starts watching before the first activity; otherwise the first
+     Reactor page or root does, and an activity that already exists is recorded when Reactor first sees it, so
+     a switch made before any Reactor code ran isn't seen: plain MAUI's behavior). The window is stale when the
+     system's night mode differs from the recorded one.
+   - **Ownership (rule 1), three ways.** The page: no source sets its background (`BackgroundColor`,
+     `Background`, `BackgroundImageSource` not `IsSet`). The window: it still shows the color its theme gave it
+     at inflation; an app's window background (a color it set, or one that isn't a color — a gradient, a
+     bitmap, a layer list) is never painted over, and a theme whose `windowBackground` isn't a color is
+     skipped. The views between: none of the native parents from the page to the window has a background of its
+     own (an app's `NavigationPage`, `TabbedPage` or Shell background stays visible). And the page's native
+     background is replaced or removed only when it is the drawable Reactor wrote (held weakly per view).
+   - **What.** While all of that holds, the theme's current `windowBackground` color, resolved on the page
+     handler's context, one snapshot per context and generation (rule 3). Otherwise Reactor takes its own
+     color back: the page shows the window again when the night mode returns to the inflation one, and a page
+     whose app takes its background over (even `BackgroundColor = null`) loses Reactor's color.
+   - **When.** Once per theme generation for all roots (the pass; each page is its own boundary, a failure
+     reported to its root), after MAUI maps the page's `Background` (an appended mapping), each time the page's
+     platform view is attached to a window (a page not in a window yet is decided then, with its parents), and
+     when the resolver starts (a `ReactorPage` whose services come with its window is mapped before the first
+     root mounts).
+   - **So** until a runtime switch a page is exactly plain MAUI's (no background of its own), and the window
+     itself is never written: a plain MAUI page in the same window keeps MAUI's behavior.
+   - **Not covered:** Reactor views in a page Reactor didn't create (a `ReactorView` in an app's page), whose
+     background is the app's: give that page a theme-aware background (`AppThemeBinding`), or turn the
+     resolver off (rule 6, which covers pages too). A page of Reactor's opts out on its own with any background,
+     `Colors.Transparent` included.
    **The bar is parity (lead's decision).** The device oracle is WCAG contrast of at least 4.5 for text that
    sits on the page (label, entry), composited over the pixel behind it. A button's text sits on its own fill,
    and MAUI's unstyled default doesn't reach 4.5 there (Android dark: black on `#512BD4`, 2.65; iOS light:

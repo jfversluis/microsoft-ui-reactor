@@ -56,6 +56,8 @@ public class ReactorWindow : Window
         _root = new ReactorRoot(registry ?? MauiHandlers.CreateRegistry(), new MauiRenderScheduler(Dispatcher), SetRootNative);
         _pages = new WindowPageSetter(this, _root.ReportHostError);
         _root.ThemeProbe = new WindowThemeProbe(() => this);
+        // Spec 905 §2.9 rule 8: on Android its pages' backgrounds follow a runtime theme change while nothing sets one.
+        AndroidDefaults.TrackPage((ContentPage)Page, _root);
         // Its queue subscribes to Destroying before the tree does, so a dialog a later Destroying
         // handler requests is settled at once instead of being shown on the dying window.
         DialogQueue.For(this);
@@ -184,7 +186,11 @@ public class ReactorWindow : Window
             _pages.Set(page);
             return;
         }
-        _viewHost ??= new Handlers.ReactorContentPage();
+        if (_viewHost is null)
+        {
+            _viewHost = new Handlers.ReactorContentPage();
+            AndroidDefaults.TrackPage(_viewHost, _root);
+        }
         _viewHost.Content = native is null ? null : Props.AsView(native);
         _pages.Set(_viewHost);
     }
@@ -209,8 +215,6 @@ public class ReactorPage : ContentPage
     public ReactorPage(Element root, ElementHandlerRegistry? registry = null, IServiceProvider? services = null)
     {
         ArgumentNullException.ThrowIfNull(root);
-        // Spec 905 §2.9 rule 8: on Android its background follows a theme change while nothing sets one.
-        AndroidDefaults.TrackPage(this);
         _root = new ReactorRoot(
             registry ?? MauiHandlers.CreateRegistry(),
             new MauiRenderScheduler(Dispatcher),
@@ -221,6 +225,8 @@ public class ReactorPage : ContentPage
                 Content = native is null ? null : Props.AsView(native);
             });
         _root.ThemeProbe = new WindowThemeProbe(() => Window);
+        // Spec 905 §2.9 rule 8: on Android its background follows a runtime theme change while nothing sets one.
+        AndroidDefaults.TrackPage(this, _root);
         // A back handler above every view of this tree belongs to this page (spec 903 §5.2).
         _root.HostPage = this;
         _tree = new HostedTree(this, () => _root, services, activateAtConnectionOnly: false)

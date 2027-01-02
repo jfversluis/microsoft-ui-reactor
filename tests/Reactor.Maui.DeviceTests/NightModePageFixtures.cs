@@ -1,6 +1,7 @@
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hosting;
 using Microsoft.UI.Reactor.Maui;
+using Microsoft.UI.Reactor.Maui.Handlers;
 using static Microsoft.UI.Reactor.Maui.Factories;
 using static Reactor.Maui.DeviceTests.FixtureContext;
 using MauiButton = Microsoft.Maui.Controls.Button;
@@ -22,7 +23,33 @@ public static partial class Fixtures
     [
         .. Renderers.Select(r => new Fixture($"Theme_SystemNightMode_PageFollows [{r.Name}]", c => NightModePageFollows(c, r.Create()), 180)),
         .. Renderers.Select(r => new Fixture($"Theme_SystemNightMode_AppPageBackgroundKept [{r.Name}]", c => NightModeAppPageBackgroundKept(c, r.Create()), 120)),
+        new("Theme_SystemNightMode_AppNativePageBackgroundKept", NightModeAppNativePageKept, 120),
+        new("Theme_SystemNightMode_AppWindowBackgroundKept [color]", c => NightModeAppWindowKept(c, gradient: false), 120),
+        new("Theme_SystemNightMode_AppWindowBackgroundKept [gradient]", c => NightModeAppWindowKept(c, gradient: true), 120),
+        .. Renderers.Select(r => new Fixture($"Theme_SystemNightMode_DeferredReactorPageFirstHost [{r.Name}]", c => NightModeDeferredFirstHost(c, r.Create()), 120)),
+        .. Renderers.SelectMany(r => new[] { true, false }.Select(app => new Fixture(
+            $"Theme_SystemNightMode_NavigationPage{(app ? "BackgroundKept" : "Follows")} [{r.Name}]", c => NightModeNavigation(c, r.Create(), app), 120))),
     ];
+
+    /// <summary>
+    /// The first system appearance change a night-mode fixture makes: without a host that makes it (the CI device jobs
+    /// don't), the fixture skips (ThemeSystemAppearance's pattern).
+    /// </summary>
+    internal static async Task FirstSwitch(AppTheme to)
+    {
+        var app = Application.Current!;
+        if (!await SystemAppearance(to == AppTheme.Dark ? "dark" : "light", () => app.RequestedTheme == to))
+            throw new SkipException("no host flipped the system appearance (REACTOR-LOOK-TOGGLE-SYSTEM, REACTOR_HOST_APPEARANCE=1)");
+    }
+
+    /// <summary>Starts in light: skips when the system is dark and no host switches it.</summary>
+    internal static async Task NightStartLight(FixtureContext c)
+    {
+        var app = Application.Current!;
+        app.UserAppTheme = AppTheme.Unspecified;
+        if (app.RequestedTheme != AppTheme.Light) await FirstSwitch(AppTheme.Light);
+        await c.Settle(500);
+    }
 
     private static (Element Page, VerticalStackLayout PlainHost) NightModePage(string prefix)
     {
@@ -42,10 +69,7 @@ public static partial class Fixtures
         throw new SkipException("Android and iOS: the system appearance is switched by the host");
 #else
         var app = Application.Current!;
-        app.UserAppTheme = AppTheme.Unspecified;
-        if (app.RequestedTheme != AppTheme.Light && !await SystemAppearance("light", () => app.RequestedTheme == AppTheme.Light))
-            throw new SkipException("no host sets the system appearance (REACTOR_HOST_APPEARANCE=1)");
-        await c.Settle(500);
+        await NightStartLight(c);
         var (before, beforeHost) = NightModePage("pf");
         c.Show(before, registry);
         await Loaded<IView>(c, "pf-entry");
@@ -62,7 +86,7 @@ public static partial class Fixtures
 #endif
         try
         {
-            Check(await SystemAppearance("dark", () => app.RequestedTheme == AppTheme.Dark), "the system appearance became dark");
+            await FirstSwitch(AppTheme.Dark);
             await c.Settle(1500);
             await PageReadable(c, "pf", beforeHost, dark: true, "dark, a page mounted before the change");
 
@@ -125,10 +149,7 @@ public static partial class Fixtures
         throw new SkipException("Android and iOS: the system appearance is switched by the host");
 #else
         var app = Application.Current!;
-        app.UserAppTheme = AppTheme.Unspecified;
-        if (app.RequestedTheme != AppTheme.Light && !await SystemAppearance("light", () => app.RequestedTheme == AppTheme.Light))
-            throw new SkipException("no host sets the system appearance (REACTOR_HOST_APPEARANCE=1)");
-        await c.Settle(500);
+        await NightStartLight(c);
         c.Show(Page("kept", VStack(8, Label("label").AutomationId("pk-label")).Padding(12)) with
         {
             AutomationId = "pk-page",
@@ -140,11 +161,185 @@ public static partial class Fixtures
         Console.WriteLine($"#   light: page bg {set}, behind {NightPlatform.Behind(page)}");
         try
         {
-            Check(await SystemAppearance("dark", () => app.RequestedTheme == AppTheme.Dark), "the system appearance became dark");
+            await FirstSwitch(AppTheme.Dark);
             await c.Settle(1500);
             Console.WriteLine($"#   dark: page bg {NightPlatform.Background(page)}, behind {NightPlatform.Behind(page)}");
             Check(NightPlatform.Background(page) == set, $"the app's page background stays as set ({set}), got {NightPlatform.Background(page)}");
             Check(NightPlatform.Behind(page) == "#E0F0FF", $"the page shows the app's background #E0F0FF, got {NightPlatform.Behind(page)}");
+        }
+        finally
+        {
+            await SystemAppearance("light", () => app.RequestedTheme == AppTheme.Light);
+        }
+#endif
+    }
+}
+
+public static partial class Fixtures
+{
+    /// <summary>The page is dark or light as asked, and the label's and entry's text reach contrast 4.5 over it.</summary>
+    private static void TextReadable(IView page, IView label, IView entry, bool dark, string when)
+    {
+        var behind = Wcag.Parse(NightPlatform.Behind(page));
+        var luminance = Wcag.Luminance(behind);
+        Console.WriteLine($"#   {when}: behind the page {NightPlatform.Behind(page)} (luminance {luminance:0.000}), page bg {NightPlatform.Background(page)}, window bg {NightPlatform.WindowBackground(page)}");
+        Check(dark ? luminance < 0.1 : luminance > 0.6, $"{when}: the page shows a {(dark ? "dark" : "light")} background (behind it {NightPlatform.Behind(page)}, luminance {luminance:0.000})");
+        foreach (var (name, view) in new[] { ("label", label), ("entry", entry) })
+        {
+            var text = LookPlatform.TextColor(view) ?? throw new CheckFailedException($"{when}: no text color for the {name}");
+            var contrast = Wcag.Contrast(Wcag.Over(text, behind), behind);
+            Console.WriteLine($"#     {name} {LookPlatform.Describe(text)}: contrast {contrast:0.00}");
+            Check(contrast >= 4.5, $"{when}: the {name}'s text ({LookPlatform.Describe(text)}) over the page ({NightPlatform.Behind(page)}) has contrast {contrast:0.00}, below 4.5");
+        }
+    }
+
+    /// <summary>
+    /// H1: a page's native background Reactor didn't write (an app's own page mapping, here set on the platform view) is
+    /// never replaced, after a runtime switch either. Android: the only platform rule 8 writes on.
+    /// </summary>
+    private static async Task NightModeAppNativePageKept(FixtureContext c)
+    {
+#if !ANDROID
+        await Task.CompletedTask;
+        throw new SkipException("Android: rule 8 writes only there");
+#else
+        var app = Application.Current!;
+        await NightStartLight(c);
+        c.Show(Page("an", VStack(8, Label("label").AutomationId("an-label")).Padding(12)) with { AutomationId = "an-page" }, MauiHandlers.CreateRegistry());
+        var page = await Loaded<IView>(c, "an-page");
+        ((Android.Views.View)page.Handler!.PlatformView!).Background = new Android.Graphics.Drawables.ColorDrawable(Android.Graphics.Color.ParseColor("#E0F0FF"));
+        await c.Settle(600);
+        try
+        {
+            await FirstSwitch(AppTheme.Dark);
+            await c.Settle(1500);
+            Console.WriteLine($"#   dark: page bg {NightPlatform.Background(page)}, behind {NightPlatform.Behind(page)}");
+            Check(NightPlatform.Background(page) == "#E0F0FF", $"the app's native page background stays (#E0F0FF), got {NightPlatform.Background(page)}");
+            Check(NightPlatform.Behind(page) == "#E0F0FF", $"the page shows it, got {NightPlatform.Behind(page)}");
+        }
+        finally
+        {
+            await SystemAppearance("light", () => app.RequestedTheme == AppTheme.Light);
+        }
+#endif
+    }
+
+    /// <summary>
+    /// H1: the app's own window background (a color it set, or a gradient) is never painted over by a Reactor page: not
+    /// at its first connect with no theme change, and not after a runtime switch (it isn't the theme's default). Android:
+    /// elsewhere the window isn't behind the page this way.
+    /// </summary>
+    private static async Task NightModeAppWindowKept(FixtureContext c, bool gradient)
+    {
+#if !ANDROID
+        await Task.CompletedTask;
+        throw new SkipException("Android: the window's background shows behind a page with none");
+#else
+        var app = Application.Current!;
+        await NightStartLight(c);
+        var window = Microsoft.Maui.ApplicationModel.Platform.CurrentActivity!.Window!;
+        var original = window.DecorView.Background;
+        Android.Graphics.Drawables.Drawable appBackground = gradient
+            ? new Android.Graphics.Drawables.GradientDrawable(Android.Graphics.Drawables.GradientDrawable.Orientation.TopBottom!, [unchecked((int)0xFFFFE0C0), unchecked((int)0xFFC0E0FF)])
+            : new Android.Graphics.Drawables.ColorDrawable(Android.Graphics.Color.ParseColor("#FFE0C0"));
+        window.SetBackgroundDrawable(appBackground);
+        try
+        {
+            c.Show(Page("aw", VStack(8, Label("label").AutomationId("aw-label")).Padding(12)) with { AutomationId = "aw-page" }, MauiHandlers.CreateRegistry());
+            var page = await Loaded<IView>(c, "aw-page");
+            await c.Settle(600);
+            var before = NightPlatform.Behind(page);
+            Console.WriteLine($"#   light: page bg {NightPlatform.Background(page)}, behind {before}, window {NightPlatform.WindowBackground(page)}");
+            Check(NightPlatform.Background(page) == "none", $"with no theme change, the page isn't painted over the app's window background (page bg {NightPlatform.Background(page)})");
+            await FirstSwitch(AppTheme.Dark);
+            await c.Settle(1500);
+            Console.WriteLine($"#   dark: page bg {NightPlatform.Background(page)}, behind {NightPlatform.Behind(page)}");
+            Check(NightPlatform.Background(page) == "none", $"after a switch, the page isn't painted over the app's window background (page bg {NightPlatform.Background(page)})");
+            Check(NightPlatform.Behind(page) == before, $"the page still shows the app's window background ({before}), got {NightPlatform.Behind(page)}");
+        }
+        finally
+        {
+            await SystemAppearance("light", () => app.RequestedTheme == AppTheme.Light);
+            window.SetBackgroundDrawable(original);
+        }
+#endif
+    }
+
+    /// <summary>
+    /// H3: a ReactorPage whose services come with its window is the first Reactor host after a runtime switch (the resolver
+    /// starts with its root, after MAUI mapped the page): the page still shows the theme's background under its text.
+    /// </summary>
+    private static async Task NightModeDeferredFirstHost(FixtureContext c, ElementHandlerRegistry registry)
+    {
+#if WINDOWS || MACCATALYST
+        await Task.CompletedTask;
+        throw new SkipException("Android and iOS: the system appearance is switched by the host");
+#else
+        var app = Application.Current!;
+        await NightStartLight(c);
+        var services = ReactorServices.Default;
+        try
+        {
+            await FirstSwitch(AppTheme.Dark);
+            await c.Settle(1500);
+            // The process as if no Reactor host had started yet (the window's record stays: it is the platform's).
+            AndroidDefaults.ResetForTests();
+            ReactorTheme.ResetForTests();
+            ReactorServices.Default = null;
+            var page = new ReactorPage(VStack(8,
+                Label("label").AutomationId("df-label"),
+                Entry("entry").AutomationId("df-entry")).Padding(12), registry) { AutomationId = "df-page" };
+            ReactorServices.Default = services;
+            c.Pages.Set(page);
+            var label = await Loaded<IView>(c, "df-label");
+            await c.Settle(800);
+            Check(page.Scope is not null, "the page's tree mounted with its window's services");
+            TextReadable(page, label, c.ById<IView>("df-entry"), dark: true, "dark, a deferred ReactorPage as the first host");
+        }
+        finally
+        {
+            ReactorServices.Default = services;
+            await SystemAppearance("light", () => app.RequestedTheme == AppTheme.Light);
+        }
+#endif
+    }
+
+    /// <summary>
+    /// M2: a Reactor page in an app's NavigationPage. With the navigation page's own background, that background stays
+    /// behind the page after a runtime switch (the page isn't painted over it); without one, the page follows the theme.
+    /// </summary>
+    private static async Task NightModeNavigation(FixtureContext c, ElementHandlerRegistry registry, bool appBackground)
+    {
+#if WINDOWS || MACCATALYST
+        await Task.CompletedTask;
+        throw new SkipException("Android and iOS: the system appearance is switched by the host");
+#else
+#if IOS
+        // iOS: a content page shows its own system background over its navigation page's (plain MAUI); nothing is
+        // painted on iOS either way (rule 8 is Android's).
+        if (appBackground) throw new SkipException("iOS: the content page's own system background covers its navigation page's (plain MAUI)");
+#endif
+        var app = Application.Current!;
+        await NightStartLight(c);
+        var hosted = new ReactorPage(VStack(8,
+            Label("label").AutomationId("nv-label"),
+            Entry("entry").AutomationId("nv-entry")).Padding(12), registry) { AutomationId = "nv-page" };
+        var navigation = new NavigationPage(hosted);
+        if (appBackground) navigation.BackgroundColor = Color.FromArgb("#FFE0F0FF");
+        c.Pages.Set(navigation);
+        var label = await Loaded<IView>(c, "nv-label");
+        await c.Settle(800);
+        try
+        {
+            await FirstSwitch(AppTheme.Dark);
+            await c.Settle(1500);
+            Console.WriteLine($"#   dark: page bg {NightPlatform.Background(hosted)}, behind {NightPlatform.Behind(hosted)}, layers {NightPlatform.Layers(hosted)}");
+            if (appBackground)
+            {
+                Check(NightPlatform.Background(hosted) is "none" or "-", $"the page isn't painted over its navigation page's background (page bg {NightPlatform.Background(hosted)})");
+                Check(NightPlatform.Behind(hosted) == "#E0F0FF", $"the page shows its navigation page's background #E0F0FF, got {NightPlatform.Behind(hosted)}");
+            }
+            else TextReadable(hosted, label, c.ById<IView>("nv-entry"), dark: true, "dark, in a navigation page");
         }
         finally
         {
