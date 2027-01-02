@@ -165,6 +165,16 @@ public static class GateChecks
             if (r.CalibrationRun != b.CalibrationRun || r.Thresholds != b.Thresholds || r.Platform != b.Platform
                 || r.Hard.Count != b.Hard.Count || r.Hard.Any(kv => b.Hard.GetValueOrDefault(kv.Key) != kv.Value))
                 problems.Add($"profile {p}: parity/thresholds.json (run {r.CalibrationRun}, {r.Thresholds}) differs from the parity-calibration branch (run {b.CalibrationRun}, {b.Thresholds}) (§4.6)");
+            // rev 3.9: the theme sentinels' records are authoritative too — the same sentinels, minima and validated checkpoints
+            foreach (var key in r.ThemeSentinels.Keys.Union(b.ThemeSentinels.Keys).Order(StringComparer.Ordinal))
+            {
+                var mine = r.ThemeSentinels.GetValueOrDefault(key);
+                var theirs = b.ThemeSentinels.GetValueOrDefault(key);
+                if (mine is null || theirs is null)
+                    problems.Add($"profile {p}: sentinel {key} is {(mine is null ? "missing from parity/thresholds.json" : "not on the parity-calibration branch")} (§4.6)");
+                else if (mine.Minimum != theirs.Minimum || !mine.Checkpoints.SequenceEqual(theirs.Checkpoints, StringComparer.Ordinal))
+                    problems.Add($"profile {p}: sentinel {key} differs (minimum {mine.Minimum} at {string.Join(",", mine.Checkpoints)} here, {theirs.Minimum} at {string.Join(",", theirs.Checkpoints)} on the branch) (§4.6)");
+            }
         }
         return problems;
     }

@@ -54,7 +54,7 @@ public static class CalibrateMode
                     catch (Exception ex) { Fail($"{name} #{i}: session: {ex.Message.Split('\n')[0]}"); continue; }
                     var runner = new FlowRunner(d, platform, manifest, matrix, bundle, Path.Combine(capturesRoot, name, $"{i:00}"))
                     {
-                        LaunchEnv = env, ThemeSentinelIds = sentinels, CheckClock = clock.Check,
+                        LaunchEnv = env, ThemeSentinelIds = sentinels, CheckClock = clock.Check, FixtureFlows = FlowDiscovery.IsParityFixture(flowsAssembly),
                         PrepareLaunch = () => clock.Before(baseEnv),
                         NewSession = old => Sessions.Recreate(old, platform, target, clock.Before(baseEnv)),
                     };
@@ -68,7 +68,8 @@ public static class CalibrateMode
                     }
                     finally { Sessions.Close(runner.Driver); }
                 }
-            clock.Restore();
+            try { clock.Restore(); }
+            catch (ClockException ex) { Fail($"teardown: {ex.Message}"); }
             foreach (var note in clock.Notes) Console.WriteLine(note);
             try { DeviceTheme.EnsureLaunchTheme(platform, a.Optional("udid")); }
             catch (ThemeException ex) { Fail($"teardown: theme: {ex.Message}"); }

@@ -6,6 +6,11 @@
     <ScrollView>
         <VerticalStackLayout Padding="12" Spacing="6">
             <Label x:Name="Heading" AutomationId="fx_heading" Text="Fields" FontAttributes="Bold" SemanticProperties.HeadingLevel="Level1" />
+            <!-- rev 3.8, 3.9: the theme sentinel, an ink-free surface at the top of the page (visible on every platform) -->
+            <Label AutomationId="parity_surface" HeightRequest="32" SemanticProperties.Description="theme sentinel" />
+            <!-- rev 3.7, 3.9: the launch configuration for the harness to verify (no text, nothing drawn; not compared), at
+                 the top so it is on screen wherever a driver lists only visible nodes -->
+            <Label x:Name="Launch" AutomationId="parity_launch" />
             <Label x:Name="Status" AutomationId="fx_status" Text="Initial" />
             <HorizontalStackLayout Spacing="6">
                 <Button AutomationId="fx_go_nav" Text="Nav" Clicked="OnNav" />
@@ -24,10 +29,6 @@
             <Button AutomationId="fx_flip" Text="Flip" Clicked="OnFlip" />
             <Button AutomationId="fx_flip_tab" Text="Next tab" Clicked="OnNextTab" />
             <Button AutomationId="fx_go_identity" Text="Identity" Clicked="OnIdentity" />
-            <!-- rev 3.7: the launch configuration for the harness to verify (no text, so nothing drawn; not in the manifest) -->
-            <Label x:Name="Launch" AutomationId="parity_launch" />
-            <!-- rev 3.8: the theme sentinel, an ink-free surface (no text; its region is the page's background) -->
-            <Label AutomationId="parity_surface" HeightRequest="32" SemanticProperties.Description="theme sentinel" />
         </VerticalStackLayout>
     </ScrollView>
 </ContentPage>

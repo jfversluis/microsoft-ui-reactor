@@ -84,7 +84,8 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                     case SetThemeStep th when ThemeControl.Controlled(p):
                     {
                         // PF3 (rev 3.2, J4): the switch must succeed and read back, else the step fails
-                        var (before, _) = ReadSentinels(); // rev 3.7: the pre-switch capture the sentinels are judged against
+                        var (before, beforeMissed) = ReadSentinels(); // rev 3.7: the pre-switch capture the sentinels are judged against
+                        _beforeMissed = beforeMissed.ToDictionary(m => m.Id, m => m.Reason, StringComparer.Ordinal);
                         ThemeControl.Apply(p, th.Theme, DeviceTheme.Ops(p, Foreign.DeviceUdid)!);
                         _theme = th.Theme;
                         _before = before;
@@ -111,18 +112,23 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                     }
                     case CheckpointStep c:
                     {
-                        CheckClock?.Invoke(); // rev 3.8: the capture still in the run's date and hour bucket
-                        var masks = Array.Empty<PixelRect>(); // declared masks come with differences.md (PX5)
-                        var settle = Settle.Wait(new Settle.Probe(ManifestDigest, Screenshot, t => Thread.Sleep(t), Elapsed), masks, SettleBound);
-                        if (!settle.Settled)
+                        // rev 3.8, 3.9: the clock checked before the settle and again after the source and screenshot; the
+                        // capture is kept only if both land in the run's date and hour bucket
+                        var capture = ClockBracket.Capture(CheckClock, () =>
                         {
-                            // PF5 (rev 3.1, H5): an unsettled capture fails its checkpoint, with what kept changing
-                            unsettled.Add(c.Name);
-                            notes.Add($"{c.Name}: unsettled ({settle.Phase}, {settle.Took.TotalSeconds:0.0} s, {settle.SourceReads} source reads)");
-                            if (settle.Changed is { } ch && Directory.CreateDirectory(dir) is not null) File.WriteAllText(Path.Combine(dir, $"{c.Name}.unsettled.txt"), $"{settle.Phase}: " + ch.Replace(" ‖ ", "\n") + "\n");
-                            if (settle.Frames is { } fr) { fr.A.SavePng(Path.Combine(dir, $"{c.Name}.unsettled-a.png")); fr.B.SavePng(Path.Combine(dir, $"{c.Name}.unsettled-b.png")); }
-                        }
-                        captures.Add(Observer.Observe(d, p, c.Name, manifest, matrix, appPackage, dir));
+                            var masks = Array.Empty<PixelRect>(); // declared masks come with differences.md (PX5)
+                            var settle = Settle.Wait(new Settle.Probe(ManifestDigest, Screenshot, t => Thread.Sleep(t), Elapsed), masks, SettleBound);
+                            if (!settle.Settled)
+                            {
+                                // PF5 (rev 3.1, H5): an unsettled capture fails its checkpoint, with what kept changing
+                                unsettled.Add(c.Name);
+                                notes.Add($"{c.Name}: unsettled ({settle.Phase}, {settle.Took.TotalSeconds:0.0} s, {settle.SourceReads} source reads)");
+                                if (settle.Changed is { } ch && Directory.CreateDirectory(dir) is not null) File.WriteAllText(Path.Combine(dir, $"{c.Name}.unsettled.txt"), $"{settle.Phase}: " + ch.Replace(" ‖ ", "\n") + "\n");
+                                if (settle.Frames is { } fr) { fr.A.SavePng(Path.Combine(dir, $"{c.Name}.unsettled-a.png")); fr.B.SavePng(Path.Combine(dir, $"{c.Name}.unsettled-b.png")); }
+                            }
+                            return Observer.Observe(d, p, c.Name, manifest, matrix, appPackage, dir);
+                        });
+                        captures.Add(capture);
                         // rev 3.7: after a SetTheme, the sentinels on this page, against their pre-switch readings
                         if (_theme is { } want)
                         {
@@ -133,7 +139,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                             foreach (var (id, reason) in missed) misses.Add(new(where, id, reason));
                             foreach (var (id, sample) in after)
                                 if (_before.TryGetValue(id, out var b)) readings.Add(new(where, id, want, b, sample));
-                                else misses.Add(new(where, id, "no pre-switch reading"));
+                                else misses.Add(new(where, id, $"no pre-switch reading ({_beforeMissed.GetValueOrDefault(id) ?? "not read"})"));
                         }
                         break;
                     }
@@ -189,17 +195,26 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
     /// at the start of the run and at every capture.</summary>
     public Action? CheckClock { get; init; }
 
+    /// <summary>Rev 3.9: the flows are ParityFixture's (its flows assembly's marker), so the launch is verified.</summary>
+    public bool FixtureFlows { get; init; }
+
     /// <summary>Rev 3.7: the app's theme sentinels (its flows assembly's <see cref="ThemeSentinelsAttribute"/>).</summary>
     public IReadOnlyList<string> ThemeSentinelIds { get; init; } = [];
 
     Dictionary<string, SentinelSample> _before = [];
+    Dictionary<string, string> _beforeMissed = [];
 
     /// <summary>Each declared sentinel on the current page: its element screenshot as a <see cref="SentinelSample"/>, or why
-    /// it couldn't be read — not found, duplicated (an id must be unique), or no screenshot (rev 3.8).</summary>
+    /// it couldn't be read — not found, duplicated (an id must be unique), no screenshot (rev 3.8), or a sample that isn't
+    /// the visible page surface: clipped, outside the content area, under the chrome, or too small (rev 3.9).</summary>
     (Dictionary<string, SentinelSample> Read, List<(string Id, string Reason)> Missed) ReadSentinels()
     {
         var read = new Dictionary<string, SentinelSample>(StringComparer.Ordinal);
         var missed = new List<(string, string)>();
+        if (ThemeSentinelIds.Count == 0) return (read, missed);
+        (Rect Area, List<Rect> Chrome)? visible = null;
+        string? areaError = null;
+        try { visible = VisibleArea(); } catch (Exception ex) { areaError = $"the visible content area is unknown: {ex.Message.Split('\n')[0]}"; }
         foreach (var id in ThemeSentinelIds)
         {
             try
@@ -207,11 +222,58 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                 var found = d.FindElements(Sessions.ById(p, id));
                 if (found.Count != 1) { missed.Add((id, found.Count == 0 ? "not found" : $"duplicated ({found.Count} elements)")); continue; }
                 if (found[0] is not ITakesScreenshot el) { missed.Add((id, "no screenshot (the driver can't take an element's)")); continue; }
-                read[id] = ThemeSentinels.Sample(RgbaImage.FromPng(el.GetScreenshot().AsByteArray));
+                var bounds = new Rect(found[0].Location.X, found[0].Location.Y, found[0].Size.Width, found[0].Size.Height);
+                var img = RgbaImage.FromPng(el.GetScreenshot().AsByteArray);
+                var sample = ThemeSentinels.Sample(img) with { Bounds = bounds, SampleWidth = img.Width, SampleHeight = img.Height };
+                var why = areaError ?? SentinelRegion.Check(bounds, img.Width, img.Height, visible!.Value.Area, visible.Value.Chrome);
+                if (why is not null) { missed.Add((id, $"{why} (bounds {bounds.X:0},{bounds.Y:0} {bounds.W:0}×{bounds.H:0}, sample {img.Width}×{img.Height})")); continue; }
+                read[id] = sample;
             }
             catch (WebDriverException ex) { missed.Add((id, $"no screenshot: {ex.Message.Split('\n')[0]}")); }
         }
         return (read, missed);
+    }
+
+    /// <summary>Rev 3.9: the visible content area (the window, or the device's screen) and the chrome inside it — status,
+    /// navigation and tab bars — in the driver's element coordinates.</summary>
+    (Rect Area, List<Rect> Chrome) VisibleArea()
+    {
+        static Rect Of(IWebElement e) => new(e.Location.X, e.Location.Y, e.Size.Width, e.Size.Height);
+        List<Rect> Xpath(string xpath) => d.FindElements(By.XPath(xpath)).Select(Of).Where(r => r.W > 0 && r.H > 0).ToList();
+        static object? G(IDictionary<string, object> m, string k) => m.TryGetValue(k, out var v) ? v : null;
+        static Rect Bar(object? o) => o is IDictionary<string, object> m && !Equals(G(m, "visible"), false)
+            ? new(Convert.ToDouble(G(m, "x") ?? 0), Convert.ToDouble(G(m, "y") ?? 0), Convert.ToDouble(G(m, "width") ?? 0), Convert.ToDouble(G(m, "height") ?? 0))
+            : default;
+        switch (p)
+        {
+            case PlatformKind.Android:
+            {
+                var size = d.Manage().Window.Size;
+                var chrome = Xpath("//*[contains(@resource-id,'navigationlayout_appbar') or contains(@resource-id,'navigationlayout_toptabs') or contains(@resource-id,'navigationlayout_bottomtabs')]");
+                if (d.ExecuteScript("mobile: getSystemBars") is IDictionary<string, object> bars)
+                    foreach (var k in new[] { "statusBar", "navigationBar" }) if (Bar(G(bars, k)) is { W: > 0 } r) chrome.Add(r);
+                return (new(0, 0, size.Width, size.Height), chrome);
+            }
+            case PlatformKind.Ios:
+            {
+                var size = d.Manage().Window.Size;
+                var chrome = Xpath("//XCUIElementTypeTabBar | //XCUIElementTypeNavigationBar | //XCUIElementTypeToolbar");
+                if (d.ExecuteScript("mobile: deviceScreenInfo") is IDictionary<string, object> info && G(info, "statusBarSize") is IDictionary<string, object> sb)
+                    chrome.Add(new(0, 0, Convert.ToDouble(sb["width"]), Convert.ToDouble(sb["height"])));
+                return (new(0, 0, size.Width, size.Height), chrome);
+            }
+            case PlatformKind.MacCatalyst:
+            {
+                var window = d.FindElements(By.XPath("//XCUIElementTypeWindow")).Select(Of).OrderByDescending(r => r.W * r.H).First();
+                return (window, Xpath("//XCUIElementTypeTabBar | //XCUIElementTypeNavigationBar | //XCUIElementTypeToolbar"));
+            }
+            default:
+            {
+                var pos = d.Manage().Window.Position;
+                var size = d.Manage().Window.Size;
+                return (new(pos.X, pos.Y, size.Width, size.Height), Xpath("//TitleBar | //Tab | //*[@ClassName='NavigationViewItem']"));
+            }
+        }
     }
 
     /// <summary>Rev 3.7, 3.8: ParityFixture reports the variant and mutant it launched with on a hidden element
@@ -220,7 +282,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
     /// configuration (run 53220181446) fails, never compares. Not applicable to an original app.</summary>
     void VerifyLaunch()
     {
-        if (!LaunchConfig.IsFixture(appPackage)) return;
+        if (!LaunchConfig.MustVerify(FixtureFlows, appPackage)) return;
         var expected = LaunchConfig.Expected(LaunchEnv);
         var el = Find(LaunchConfig.Id, 30);
         var attribute = p switch { PlatformKind.Android => "content-desc", PlatformKind.Windows => "Name", _ => "label" };

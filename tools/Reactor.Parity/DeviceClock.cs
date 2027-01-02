@@ -26,6 +26,7 @@ public static class DeviceClock
 
         public void Check() => _session?.Check();
 
+        /// <summary>The first zone set back and read back; throws <see cref="ClockException"/> if it doesn't take.</summary>
         public void Restore() => _session?.Restore();
     }
 

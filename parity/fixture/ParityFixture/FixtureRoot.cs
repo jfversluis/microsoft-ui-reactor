@@ -31,6 +31,8 @@ public sealed class FixtureRoot : Component
 
         var fields = Page("Fields", ScrollView(VStack(6,
             Label("Fields").Bold().HeadingLevel(FixtureData.Heading(f)).AutomationId("fx_heading"),
+            Label("").Height(32).Semantics(description: "theme sentinel").AutomationId("parity_surface"),
+            Label("").Semantics(description: FixtureData.LaunchDescription()).AutomationId("parity_launch"),
             Label(FixtureData.Status(f)).AutomationId("fx_status"),
             HStack(6,
                 Button("Nav", () => setTab(3)).AutomationId("fx_go_nav"),
@@ -47,9 +49,7 @@ public sealed class FixtureRoot : Component
             Button(FixtureData.TargetText(f), () => { }).IsEnabled(!f).AutomationId("fx_target"),
             Button("Flip", Flip).AutomationId("fx_flip"),
             Button("Next tab", () => setTab(1)).AutomationId("fx_flip_tab"),
-            Button("Identity", () => setTab(2)).AutomationId("fx_go_identity"),
-            Label("").Semantics(description: FixtureData.LaunchDescription()).AutomationId("parity_launch"),
-            Label("").Height(32).Semantics(description: "theme sentinel").AutomationId("parity_surface")).Padding(12))) with { AutomationId = "fx_page_fields" };
+            Button("Identity", () => setTab(2)).AutomationId("fx_go_identity")).Padding(12))) with { AutomationId = "fx_page_fields" };
 
         // The same layout as the XAML variant (a star row), so the list virtualizes and recycles (V-3); item ids are bound
         // keys (spec 909 PI4.1), one per item: fx_item_00, fx_item_01, …

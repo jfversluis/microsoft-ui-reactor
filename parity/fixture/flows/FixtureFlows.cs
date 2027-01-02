@@ -3,6 +3,7 @@ using static Microsoft.UI.Reactor.Parity.Expectations;
 
 // rev 3.7, 3.8: the theme sentinel — parity_surface, an ink-free label spanning the fields page, whose region is the page surface
 [assembly: ThemeSentinels("parity_surface")]
+[assembly: ParityFixtureFlows] // rev 3.9: its launch configuration is verified whatever the bundle
 
 namespace ParityFixture.Flows;
 

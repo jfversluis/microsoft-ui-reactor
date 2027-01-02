@@ -58,6 +58,7 @@ public static class RunMode
         var flowsAssembly = Assembly.LoadFrom(Path.GetFullPath(a.Get("flows")));
         var flows = FlowDiscovery.Discover(flowsAssembly);
         var sentinels = FlowDiscovery.ThemeSentinels(flowsAssembly);
+        var fixtureFlows = FlowDiscovery.IsParityFixture(flowsAssembly);
         var only = a.Optional("flow");
 
         // PX2, unless --no-status-bar (PC-sb's control: the clock must then make pixels fail across a minute boundary).
@@ -111,7 +112,7 @@ public static class RunMode
                 catch (Exception ex) { return new(name, [], [], [], $"{ex.GetType().Name}: session: {ex.Message.Split('\n')[0]}") { SetupFailure = "session" }; }
                 var runner = new FlowRunner(d, platform, manifest, matrix, bundle, dir)
                 {
-                    LaunchEnv = env, ThemeSentinelIds = sentinels, CheckClock = clock.Check,
+                    LaunchEnv = env, ThemeSentinelIds = sentinels, CheckClock = clock.Check, FixtureFlows = fixtureFlows,
                     PrepareLaunch = () => clock.Before(launchEnv),
                     NewSession = old => Sessions.Recreate(old, platform, T(app), clock.Before(launchEnv)),
                 };
@@ -219,7 +220,8 @@ public static class RunMode
         var failed = failures.Any(f => GateChecks.Inventoried(f, skipInventory) is null) || checkpoints.Any(c => !c.Passed);
 
         if (statusBar) StatusBar.Release(platform, a.Optional("udid"));
-        clock.Restore();
+        try { clock.Restore(); }
+        catch (ClockException ex) { failures.Add(new(appName, platform.ToString(), "<teardown>", "device", "clock", ex.Message)); }
         notesPrefix.AddRange(clock.Notes);
         var report = new Report(
             new(Environment.GetEnvironmentVariable("GITHUB_SHA") ?? "local", Environment.GetEnvironmentVariable("GITHUB_RUN_ID"), DateTimeOffset.UtcNow,

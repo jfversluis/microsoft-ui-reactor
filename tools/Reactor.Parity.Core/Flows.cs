@@ -203,6 +203,9 @@ public static class FlowDiscovery
     /// <summary>Rev 3.7: the app's declared theme sentinels (<see cref="ThemeSentinelsAttribute"/> on its flows assembly).</summary>
     public static IReadOnlyList<string> ThemeSentinels(Assembly assembly) => assembly.GetCustomAttribute<ThemeSentinelsAttribute>()?.Ids ?? [];
 
+    /// <summary>Rev 3.9: whether these are ParityFixture's flows.</summary>
+    public static bool IsParityFixture(Assembly assembly) => assembly.GetCustomAttribute<ParityFixtureFlowsAttribute>() is not null;
+
     /// <summary>The flows a mode runs: the named one (diagnostic or not), else every non-diagnostic flow.</summary>
     public static IEnumerable<DiscoveredFlow> Select(IEnumerable<DiscoveredFlow> flows, string? only) =>
         only is null ? flows.Where(f => !f.Diagnostic) : flows.Where(f => f.Name == only);

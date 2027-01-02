@@ -123,8 +123,26 @@ public sealed class ClockSession(int targetHour, Func<DateTime> utcNow, IZoneDev
             throw new ClockException($"clock: at {now:yyyy-MM-dd HH:mm} UTC the launch's offset {o:+0;-0;0} h puts the app at {local:yyyy-MM-dd HH:mm}, outside the bucket {b.Date:yyyy-MM-dd} {b.Hour:00}h");
     }
 
+    /// <summary>The first zone found, set back and read back (rev 3.9); one that doesn't take throws.</summary>
     public void Restore()
     {
-        if (device is not null && _restore is { Length: > 0 } z && z != _current) device.Set(z);
+        if (device is null || _restore is not { Length: > 0 } z || z == _current) return;
+        device.Set(z);
+        var read = device.Current();
+        if (read != z) throw new ClockException($"clock: restored the zone to {z}, the device reads '{read}'");
+        _current = z;
+    }
+}
+
+/// <summary>Rev 3.9: a capture bracketed by the clock — checked before it starts (settle) and after it ends (source and
+/// screenshot); it is kept only when both checks pass, so a capture that crossed the bucket's edge is a clock failure.</summary>
+public static class ClockBracket
+{
+    public static T Capture<T>(Action? check, Func<T> capture)
+    {
+        check?.Invoke();
+        var result = capture();
+        check?.Invoke();
+        return result;
     }
 }

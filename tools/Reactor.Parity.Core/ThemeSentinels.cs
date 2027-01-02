@@ -8,9 +8,47 @@ public sealed class ThemeSentinelsAttribute(params string[] ids) : Attribute
     public IReadOnlyList<string> Ids { get; } = ids;
 }
 
-/// <summary>A sentinel's region as read (rev 3.8): its median luminance and the fraction of its pixels within
-/// <see cref="ThemeSentinels.UniformDelta"/> of that median (an ink-free surface is ~1).</summary>
-public sealed record SentinelSample(double Median, double Uniform);
+/// <summary>A sentinel's region as read (rev 3.8, 3.9): its median luminance, the fraction of its pixels within
+/// <see cref="ThemeSentinels.UniformDelta"/> of that median (an ink-free surface is ~1), and — recorded with every
+/// reading — the element's on-screen bounds and the sample's size in pixels.</summary>
+public sealed record SentinelSample(double Median, double Uniform)
+{
+    public Rect? Bounds { get; init; }
+    public int SampleWidth { get; init; }
+    public int SampleHeight { get; init; }
+}
+
+/// <summary>A rectangle in the driver's coordinates (points on Apple, pixels elsewhere).</summary>
+public readonly record struct Rect(double X, double Y, double W, double H)
+{
+    public bool Inside(Rect outer) => X >= outer.X - 0.5 && Y >= outer.Y - 0.5 && X + W <= outer.X + outer.W + 0.5 && Y + H <= outer.Y + outer.H + 0.5;
+    public bool Overlaps(Rect o) => Math.Min(X + W, o.X + o.W) - Math.Max(X, o.X) > 0.5 && Math.Min(Y + H, o.Y + o.H) - Math.Max(Y, o.Y) > 0.5;
+}
+
+/// <summary>Rev 3.9: whether a sentinel's sample is the page surface it claims to be. A clipped or tiny sample is uniform by
+/// construction, and a band under the chrome follows the chrome's theme, so a reading counts only when the screenshot is
+/// the element's whole on-screen bounds at the device's scale, those bounds lie inside the visible content area (the
+/// window or viewport) and overlap none of its chrome (status, navigation and tab bars), and the sample is at least
+/// <see cref="MinHeight"/> px high, half the content area's width and <see cref="MinPixels"/> px. Anything else is a miss.</summary>
+public static class SentinelRegion
+{
+    public const int MinHeight = 24, MinPixels = 2000;
+
+    /// <returns>null when the sample counts; else why it doesn't</returns>
+    public static string? Check(Rect bounds, int sampleWidth, int sampleHeight, Rect contentArea, IReadOnlyList<Rect> chrome)
+    {
+        if (bounds.W <= 0 || bounds.H <= 0) return $"empty bounds {bounds.W:0}×{bounds.H:0}";
+        var scale = Math.Round(sampleWidth / bounds.W);
+        if (scale is < 1 or > 3 || Math.Abs(sampleWidth - bounds.W * scale) > scale || Math.Abs(sampleHeight - bounds.H * scale) > scale)
+            return $"the screenshot ({sampleWidth}×{sampleHeight}) isn't the element's bounds ({bounds.W:0}×{bounds.H:0}) at a device scale — clipped";
+        if (!bounds.Inside(contentArea)) return $"bounds {bounds.X:0},{bounds.Y:0} {bounds.W:0}×{bounds.H:0} aren't inside the visible content area {contentArea.X:0},{contentArea.Y:0} {contentArea.W:0}×{contentArea.H:0}";
+        if (chrome.FirstOrDefault(c => bounds.Overlaps(c)) is { W: > 0 } bar) return $"bounds overlap the chrome at {bar.X:0},{bar.Y:0} {bar.W:0}×{bar.H:0}";
+        if (sampleHeight < MinHeight) return $"the sample is {sampleHeight} px high, under {MinHeight}";
+        if (bounds.W < contentArea.W / 2) return $"the sample is {bounds.W:0} wide, under half the content area's {contentArea.W:0}";
+        if ((long)sampleWidth * sampleHeight < MinPixels) return $"the sample is {sampleWidth * sampleHeight} px, under {MinPixels}";
+        return null;
+    }
+}
 
 /// <summary>One sentinel just before a SetTheme and at a checkpoint (<c>flow/checkpoint</c>) after it.</summary>
 public sealed record ThemeReading(string Checkpoint, string Sentinel, Theme Expected, SentinelSample Before, SentinelSample After)
@@ -122,6 +160,10 @@ public static class ThemeSentinels
     }
 }
 
+/// <summary>Rev 3.9: marks ParityFixture's flows assembly, so the harness knows it drives ParityFixture whatever the bundle.</summary>
+[AttributeUsage(AttributeTargets.Assembly)]
+public sealed class ParityFixtureFlowsAttribute : Attribute;
+
 public sealed class LaunchConfigException(string message) : Exception(message);
 
 /// <summary>Rev 3.7: how ParityFixture reports the configuration it launched with — a hidden element (<see cref="Id"/>)
@@ -136,6 +178,10 @@ public static class LaunchConfig
     public const string FixtureBundle = "com.microsoft.reactor.parityfixture";
 
     public static bool IsFixture(string bundleId) => string.Equals(bundleId, FixtureBundle, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Rev 3.9: verified when the flows are ParityFixture's (<see cref="ParityFixtureFlowsAttribute"/>) or the bundle
+    /// is, so a <c>--bundle</c> override can't skip it.</summary>
+    public static bool MustVerify(bool fixtureFlows, string bundleId) => fixtureFlows || IsFixture(bundleId);
 
     /// <summary>What ParityFixture must report for a launch environment: its variant (default xaml) and mutant (default none).</summary>
     public static string Expected(IReadOnlyDictionary<string, string> env) =>
