@@ -430,7 +430,7 @@ jobs:
 
       - name: Install dotnet-gcdump (diagnostics)
         shell: pwsh
-        run: dotnet tool install -g dotnet-gcdump
+        run: dotnet tool install -g dotnet-dump
 
       - name: Run device tests
         shell: pwsh
@@ -441,8 +441,25 @@ jobs:
           TIMEOUT: ${{ inputs.timeout || '4800' }}
           GATE: ${{ steps.mode.outputs.gate != 'false' && 'true' || 'false' }}
           REACTOR_APP_LOCALE: ${{ inputs.app_locale || '' }}
-          REACTOR_GCDUMP: ${{ github.workspace }}\artifacts\device-tests\leak.gcdump
-          REACTOR_GCDUMP_TOOL: C:\Users\runneradmin\.dotnet\tools\dotnet-gcdump.exe
+          REACTOR_GCDUMP: ${{ github.workspace }}\leak.dmp
+          REACTOR_GCDUMP_TOOL: C:\Users\runneradmin\.dotnet\tools\dotnet-dump.exe
+
+      - name: Roots of the leaked fixture contexts (diagnostics)
+        if: always()
+        shell: pwsh
+        run: |
+          $tool = "C:\Users\runneradmin\.dotnet\tools\dotnet-dump.exe"
+          $dump = "${{ github.workspace }}\leak.dmp"
+          if (-not (Test-Path $dump)) { "no dump"; exit 0 }
+          "dump: $((Get-Item $dump).Length / 1MB) MB"
+          $heap = & $tool analyze $dump -c "dumpheap -type Reactor.Maui.DeviceTests.FixtureContext -short" -c "exit"
+          $addrs = @($heap | Where-Object { $_ -match '^\s*[0-9a-f]{8,16}\s*$' } | ForEach-Object { $_.Trim() })
+          "FixtureContext instances: $($addrs.Count)"
+          $cmds = @()
+          foreach ($a in ($addrs | Select-Object -First 12)) { $cmds += "-c"; $cmds += "gcroot $a" }
+          $cmds += "-c"; $cmds += "dumpheap -stat -type CarouselPort"
+          $cmds += "-c"; $cmds += "exit"
+          & $tool analyze $dump @cmds 2>&1 | Tee-Object -FilePath artifacts\device-tests\leak-roots.txt
 
       - name: Interop leg (spec 907 §4.5, a ReactorInterop=true build)
         # 4f-2's fixtures over CommunityToolkit.Maui, which only an interop build references (as Apple CI's Mac interop leg).

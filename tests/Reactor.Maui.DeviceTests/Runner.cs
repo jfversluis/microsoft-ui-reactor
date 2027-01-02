@@ -372,7 +372,7 @@ public static class Runner
             {
                 try
                 {
-                    using var p = Process.Start(new ProcessStartInfo(dumpTool, $"collect -p {Environment.ProcessId} -o \"{dumpPath}\"") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false })!;
+                    using var p = Process.Start(new ProcessStartInfo(dumpTool, $"collect -p {Environment.ProcessId} --type Heap -o \"{dumpPath}\"") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false })!;
                     var output = p.StandardOutput.ReadToEndAsync();
                     var error = p.StandardError.ReadToEndAsync();
                     if (!p.WaitForExit(180_000)) return "timed out";
