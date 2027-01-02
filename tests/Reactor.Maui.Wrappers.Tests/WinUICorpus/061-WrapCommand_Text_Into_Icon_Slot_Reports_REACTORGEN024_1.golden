@@ -68,62 +68,6 @@ partial record CardElement : global::Microsoft.UI.Reactor.Core.Element
     private static global::Microsoft.UI.Reactor.Core.IconData? __HeaderIconOrCommand(CardElement e) =>
         e.HeaderIcon ?? e.Command?.Icon;
 
-    private sealed class __HeaderIconSlot
-    {
-        internal static readonly global::Microsoft.UI.Xaml.DependencyProperty Owned =
-            global::Microsoft.UI.Xaml.DependencyProperty.RegisterAttached(
-                "ReactorOwnedHeaderIcon", typeof(object), typeof(__HeaderIconSlot), new global::Microsoft.UI.Xaml.PropertyMetadata(null));
-    }
-
-    private sealed class __HeaderContentSlot
-    {
-        internal static readonly global::Microsoft.UI.Xaml.DependencyProperty Owned =
-            global::Microsoft.UI.Xaml.DependencyProperty.RegisterAttached(
-                "ReactorOwnedHeaderContent", typeof(object), typeof(__HeaderContentSlot), new global::Microsoft.UI.Xaml.PropertyMetadata(null));
-        private static readonly global::Microsoft.UI.Xaml.DependencyProperty Default =
-            global::Microsoft.UI.Xaml.DependencyProperty.RegisterAttached(
-                "ReactorDefaultHeaderContent", typeof(object), typeof(__HeaderContentSlot), new global::Microsoft.UI.Xaml.PropertyMetadata(null));
-        private static readonly global::Microsoft.UI.Xaml.DependencyProperty Holds =
-            global::Microsoft.UI.Xaml.DependencyProperty.RegisterAttached(
-                "ReactorHoldsHeaderContent", typeof(bool), typeof(__HeaderContentSlot), new global::Microsoft.UI.Xaml.PropertyMetadata(false));
-
-        internal static void Take(global::App.Card c)
-        {
-            if ((bool)c.GetValue(Holds)) return;
-            var __local = c.ReadLocalValue(global::App.Card.HeaderProperty);
-            if (__local != global::Microsoft.UI.Xaml.DependencyProperty.UnsetValue) c.SetValue(Default, __local is null ? null : (object?)c.GetBindingExpression(global::App.Card.HeaderProperty)?.ParentBinding ?? __local);
-            c.SetValue(Holds, true);
-        }
-
-        internal static void Release(global::App.Card c, bool mine)
-        {
-            if (!(bool)c.GetValue(Holds)) return;
-            var __default = c.ReadLocalValue(Default);
-            if (__default != global::Microsoft.UI.Xaml.DependencyProperty.UnsetValue) c.ClearValue(Default);
-            c.ClearValue(Holds);
-            if (!mine) return;
-            if (__default == global::Microsoft.UI.Xaml.DependencyProperty.UnsetValue
-                || __default is global::Microsoft.UI.Xaml.UIElement __u && global::Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(__u) is not null)
-                c.ClearValue(global::App.Card.HeaderProperty);
-            else if (__default is global::Microsoft.UI.Xaml.Data.BindingBase __binding) c.SetBinding(global::App.Card.HeaderProperty, __binding);
-            else c.SetValue(global::App.Card.HeaderProperty, __default);
-        }
-    }
-
-    private sealed class __DescriptionContentSlot
-    {
-        internal static readonly global::Microsoft.UI.Xaml.DependencyProperty Owned =
-            global::Microsoft.UI.Xaml.DependencyProperty.RegisterAttached(
-                "ReactorOwnedDescriptionContent", typeof(object), typeof(__DescriptionContentSlot), new global::Microsoft.UI.Xaml.PropertyMetadata(null));
-    }
-
-    private sealed class __CaptionSlot
-    {
-        internal static readonly global::Microsoft.UI.Xaml.DependencyProperty Owned =
-            global::Microsoft.UI.Xaml.DependencyProperty.RegisterAttached(
-                "ReactorOwnedCaption", typeof(object), typeof(__CaptionSlot), new global::Microsoft.UI.Xaml.PropertyMetadata(null));
-    }
-
     /// <summary>The descriptor the engine interprets for every <see cref="CardElement"/>.</summary>
     public static readonly global::Microsoft.UI.Reactor.Core.V1Protocol.Descriptor.ControlDescriptor<CardElement, global::App.Card> Descriptor =
         global::Microsoft.UI.Reactor.Core.CommandBindings.BindCommand(
@@ -156,209 +100,34 @@ partial record CardElement : global::Microsoft.UI.Reactor.Core.Element
             mount:   static (ctx, c, e) => __GetEventOwner(c).Active = true,
             update:  static (ctx, c, o, n) => { },
             unmount: static (ctx, c) => __GetEventOwner(c).Active = false)
-        .ImperativeBridged(
-            mount: static (ctx, c, e) =>
-            {
-                c.ClearValue(__HeaderIconSlot.Owned);
-                if (__HeaderIconOrCommand(e) is not null)
-                {
-                    var __child = ctx.MountChild(global::Microsoft.UI.Reactor.Factories.Icon(__HeaderIconOrCommand(e)!));
-                    c.SetValue(__HeaderIconSlot.Owned, __child);
-                    c.HeaderIcon = (global::Microsoft.UI.Xaml.Controls.IconElement)__child!;
-                }
-            },
-            update: static (ctx, c, __o, __n) =>
-            {
-                if (__HeaderIconOrCommand(__o) is null && __HeaderIconOrCommand(__n) is null) return;
-                var __owned = c.GetValue(__HeaderIconSlot.Owned) as global::Microsoft.UI.Xaml.UIElement;
-                if (__HeaderIconOrCommand(__n) is not null)
-                {
-                    if (__owned is not null && global::System.Object.Equals(__HeaderIconOrCommand(__o), __HeaderIconOrCommand(__n)))
-                    {
-                        if (!ReferenceEquals(c.HeaderIcon, __owned)) c.HeaderIcon = (global::Microsoft.UI.Xaml.Controls.IconElement)__owned!;
-                        return;
-                    }
-                    var __next = ctx.ReconcileChild(__owned is null || __HeaderIconOrCommand(__o) is null ? null : global::Microsoft.UI.Reactor.Factories.Icon(__HeaderIconOrCommand(__o)!), global::Microsoft.UI.Reactor.Factories.Icon(__HeaderIconOrCommand(__n)!), __owned);
-                    if (!ReferenceEquals(__owned, __next)) c.SetValue(__HeaderIconSlot.Owned, __next);
-                    if (!ReferenceEquals(c.HeaderIcon, __next)) c.HeaderIcon = (global::Microsoft.UI.Xaml.Controls.IconElement)__next!;
-                    return;
-                }
-                if (__owned is not null)
-                {
-                    ctx.ReconcileChild(__HeaderIconOrCommand(__o) is null ? null : global::Microsoft.UI.Reactor.Factories.Icon(__HeaderIconOrCommand(__o)!), null, __owned);
-                    c.ClearValue(__HeaderIconSlot.Owned);
-                    if (ReferenceEquals(c.HeaderIcon, __owned)) c.HeaderIcon = null!;
-                    return;
-                }
-                if (__HeaderIconOrCommand(__o) is not null && c.HeaderIcon is null) c.HeaderIcon = null!;
-            },
-            unmount: static (ctx, c) =>
-            {
-                if (c.GetValue(__HeaderIconSlot.Owned) is global::Microsoft.UI.Xaml.UIElement __owned)
-                {
-                    c.ClearValue(__HeaderIconSlot.Owned);
-                    ctx.Reconciler.UnmountChild(__owned);
-                    if (ReferenceEquals(c.HeaderIcon, __owned)) c.HeaderIcon = null!;
-                    return;
-                }
-                if (global::Microsoft.UI.Reactor.Core.Reconciler.GetElementTag(c) is not CardElement __e) return;
-                if (__HeaderIconOrCommand(__e) is not null && c.HeaderIcon is null) c.HeaderIcon = null!;
-            })
-        .ImperativeBridged(
-            mount: static (ctx, c, e) =>
-            {
-                c.ClearValue(__HeaderContentSlot.Owned);
-                __HeaderContentSlot.Release(c, false);
-                if (e.HeaderContent is not null)
-                {
-                    __HeaderContentSlot.Take(c);
-                    var __child = ctx.MountChild(e.HeaderContent);
-                    c.SetValue(__HeaderContentSlot.Owned, __child);
-                    c.Header = __child!;
-                }
-                else if (e.Header is not null) { __HeaderContentSlot.Take(c); c.Header = e.Header; }
-            },
-            update: static (ctx, c, __o, __n) =>
-            {
-                if (__o.HeaderContent is null && __n.HeaderContent is null)
-                {
-                    if (__o.Header == __n.Header) return;
-                    if (__n.Header is not null) { if (__o.Header is not null && !(c.ReadLocalValue(global::App.Card.HeaderProperty) is string __prevText && __prevText == __o.Header)) __HeaderContentSlot.Release(c, false); __HeaderContentSlot.Take(c); c.Header = __n.Header; }
-                    else __HeaderContentSlot.Release(c, c.ReadLocalValue(global::App.Card.HeaderProperty) is string __oldText && __oldText == __o.Header);
-                    return;
-                }
-                var __owned = c.GetValue(__HeaderContentSlot.Owned) as global::Microsoft.UI.Xaml.UIElement;
-                if (__n.HeaderContent is not null)
-                {
-                    var __next = ctx.ReconcileChild(__owned is null ? null : __o.HeaderContent, __n.HeaderContent, __owned);
-                    if (!ReferenceEquals(__owned, __next)) c.SetValue(__HeaderContentSlot.Owned, __next);
-                    if (__next is null || !ReferenceEquals(c.GetValue(global::App.Card.HeaderProperty), __next))
-                    {
-                        if (__o.HeaderContent is not null ? !ReferenceEquals(c.ReadLocalValue(global::App.Card.HeaderProperty), __owned) : __o.Header is not null && !(c.ReadLocalValue(global::App.Card.HeaderProperty) is string __prevText && __prevText == __o.Header)) __HeaderContentSlot.Release(c, false);
-                        if (!ReferenceEquals(c.GetValue(global::App.Card.HeaderProperty), __next)) { __HeaderContentSlot.Take(c); c.Header = __next!; }
-                    }
-                    return;
-                }
-                if (__owned is not null)
-                {
-                    ctx.ReconcileChild(__o.HeaderContent, null, __owned);
-                    c.ClearValue(__HeaderContentSlot.Owned);
-                    if (__n.Header is not null) { if (!ReferenceEquals(c.ReadLocalValue(global::App.Card.HeaderProperty), __owned)) __HeaderContentSlot.Release(c, false); __HeaderContentSlot.Take(c); c.Header = __n.Header; }
-                    else __HeaderContentSlot.Release(c, ReferenceEquals(c.GetValue(global::App.Card.HeaderProperty), __owned));
-                    return;
-                }
-                if (__n.Header is not null) { if (c.ReadLocalValue(global::App.Card.HeaderProperty) is not null) __HeaderContentSlot.Release(c, false); __HeaderContentSlot.Take(c); c.Header = __n.Header; }
-                else __HeaderContentSlot.Release(c, c.ReadLocalValue(global::App.Card.HeaderProperty) is null);
-            },
-            unmount: static (ctx, c) =>
-            {
-                if (c.GetValue(__HeaderContentSlot.Owned) is global::Microsoft.UI.Xaml.UIElement __owned)
-                {
-                    c.ClearValue(__HeaderContentSlot.Owned);
-                    ctx.Reconciler.UnmountChild(__owned);
-                    __HeaderContentSlot.Release(c, ReferenceEquals(c.GetValue(global::App.Card.HeaderProperty), __owned));
-                    return;
-                }
-                if (global::Microsoft.UI.Reactor.Core.Reconciler.GetElementTag(c) is not CardElement __e) return;
-                if (__e.HeaderContent is not null) { __HeaderContentSlot.Release(c, c.ReadLocalValue(global::App.Card.HeaderProperty) is null); }
-                else if (__e.Header is not null) __HeaderContentSlot.Release(c, c.ReadLocalValue(global::App.Card.HeaderProperty) is string __unmountText && __unmountText == __e.Header);
-            })
-        .ImperativeBridged(
-            mount: static (ctx, c, e) =>
-            {
-                c.ClearValue(__DescriptionContentSlot.Owned);
-                if (e.DescriptionContent is not null)
-                {
-                    var __child = ctx.MountChild(e.DescriptionContent);
-                    c.SetValue(__DescriptionContentSlot.Owned, __child);
-                    c.Description = __child!;
-                }
-                else if (e.Description is not null) c.Description = e.Description;
-            },
-            update: static (ctx, c, __o, __n) =>
-            {
-                if (__o.DescriptionContent is null && __n.DescriptionContent is null)
-                {
-                    if (__o.Description == __n.Description) return;
-                    if (__n.Description is not null) c.Description = __n.Description;
-                    else if (c.Description is string __oldText && __oldText == __o.Description) c.Description = null!;
-                    return;
-                }
-                var __owned = c.GetValue(__DescriptionContentSlot.Owned) as global::Microsoft.UI.Xaml.UIElement;
-                if (__n.DescriptionContent is not null)
-                {
-                    var __next = ctx.ReconcileChild(__owned is null ? null : __o.DescriptionContent, __n.DescriptionContent, __owned);
-                    if (!ReferenceEquals(__owned, __next)) c.SetValue(__DescriptionContentSlot.Owned, __next);
-                    if (!ReferenceEquals(c.Description, __next)) c.Description = __next!;
-                    return;
-                }
-                if (__owned is not null)
-                {
-                    ctx.ReconcileChild(__o.DescriptionContent, null, __owned);
-                    c.ClearValue(__DescriptionContentSlot.Owned);
-                    if (__n.Description is not null) c.Description = __n.Description;
-                    else if (ReferenceEquals(c.Description, __owned)) c.Description = null!;
-                    return;
-                }
-                if (__o.DescriptionContent is not null && c.Description is null) c.Description = null!;
-                if (__n.Description is not null) c.Description = __n.Description;
-            },
-            unmount: static (ctx, c) =>
-            {
-                if (c.GetValue(__DescriptionContentSlot.Owned) is global::Microsoft.UI.Xaml.UIElement __owned)
-                {
-                    c.ClearValue(__DescriptionContentSlot.Owned);
-                    ctx.Reconciler.UnmountChild(__owned);
-                    if (ReferenceEquals(c.Description, __owned)) c.Description = null!;
-                    return;
-                }
-                if (global::Microsoft.UI.Reactor.Core.Reconciler.GetElementTag(c) is not CardElement __e) return;
-                if (__e.DescriptionContent is not null) { if (c.Description is null) c.Description = null!; }
-                else if (__e.Description is not null && c.Description is string __unmountText && __unmountText == __e.Description) c.Description = null!;
-            })
-        .ImperativeBridged(
-            mount: static (ctx, c, e) =>
-            {
-                c.ClearValue(__CaptionSlot.Owned);
-                if (e.Caption is not null)
-                {
-                    var __child = ctx.MountChild(e.Caption);
-                    c.SetValue(__CaptionSlot.Owned, __child);
-                    c.Caption = (global::Microsoft.UI.Xaml.Controls.TextBlock)__child!;
-                }
-            },
-            update: static (ctx, c, __o, __n) =>
-            {
-                if (__o.Caption is null && __n.Caption is null) return;
-                var __owned = c.GetValue(__CaptionSlot.Owned) as global::Microsoft.UI.Xaml.UIElement;
-                if (__n.Caption is not null)
-                {
-                    var __next = ctx.ReconcileChild(__owned is null ? null : __o.Caption, __n.Caption, __owned);
-                    if (!ReferenceEquals(__owned, __next)) c.SetValue(__CaptionSlot.Owned, __next);
-                    if (!ReferenceEquals(c.Caption, __next)) c.Caption = (global::Microsoft.UI.Xaml.Controls.TextBlock)__next!;
-                    return;
-                }
-                if (__owned is not null)
-                {
-                    ctx.ReconcileChild(__o.Caption, null, __owned);
-                    c.ClearValue(__CaptionSlot.Owned);
-                    if (ReferenceEquals(c.Caption, __owned)) c.Caption = null!;
-                    return;
-                }
-                if (__o.Caption is not null && c.Caption is null) c.Caption = null!;
-            },
-            unmount: static (ctx, c) =>
-            {
-                if (c.GetValue(__CaptionSlot.Owned) is global::Microsoft.UI.Xaml.UIElement __owned)
-                {
-                    c.ClearValue(__CaptionSlot.Owned);
-                    ctx.Reconciler.UnmountChild(__owned);
-                    if (ReferenceEquals(c.Caption, __owned)) c.Caption = null!;
-                    return;
-                }
-                if (global::Microsoft.UI.Reactor.Core.Reconciler.GetElementTag(c) is not CardElement __e) return;
-                if (__e.Caption is not null && c.Caption is null) c.Caption = null!;
-            }),
+        .ElementSlot(new global::Microsoft.UI.Reactor.Core.V1Protocol.Descriptor.ElementSlotOptions<CardElement, global::App.Card>
+        {
+            GetChild = static e => __HeaderIconOrCommand(e) is { } __icon ? global::Microsoft.UI.Reactor.Factories.Icon(__icon) : null,
+            GetIcon = static e => __HeaderIconOrCommand(e),
+            Read = static c => c.HeaderIcon,
+            Write = static (c, v) => c.HeaderIcon = (global::Microsoft.UI.Xaml.Controls.IconElement)v!,
+        })
+        .ElementSlot(new global::Microsoft.UI.Reactor.Core.V1Protocol.Descriptor.ElementSlotOptions<CardElement, global::App.Card>
+        {
+            GetChild = static e => e.HeaderContent,
+            GetText = static e => e.Header,
+            GetProperty = static () => global::App.Card.HeaderProperty,
+            Read = static c => c.Header,
+            Write = static (c, v) => c.Header = v!,
+        })
+        .ElementSlot(new global::Microsoft.UI.Reactor.Core.V1Protocol.Descriptor.ElementSlotOptions<CardElement, global::App.Card>
+        {
+            GetChild = static e => e.DescriptionContent,
+            GetText = static e => e.Description,
+            Read = static c => c.Description,
+            Write = static (c, v) => c.Description = v!,
+        })
+        .ElementSlot(new global::Microsoft.UI.Reactor.Core.V1Protocol.Descriptor.ElementSlotOptions<CardElement, global::App.Card>
+        {
+            GetChild = static e => e.Caption,
+            Read = static c => c.Caption,
+            Write = static (c, v) => c.Caption = (global::Microsoft.UI.Xaml.Controls.TextBlock)v!,
+        }),
             static e => e.Command);
 
     static CardElement()

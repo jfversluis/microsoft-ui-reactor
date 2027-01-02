@@ -30,6 +30,12 @@ public sealed partial class Reconciler
     // Set when a layer of the control being updated deferred an implicit key's restore.
     private bool _implicitDeferred;
     private bool _retainsFlyoutInteractionStates;
+    // Set by an inner layer that applied interaction states on the control being updated, so the
+    // outermost layer refreshes the showing state's brushes once (RefreshShowingStateBrushes).
+    private bool _statesRefreshPending;
+    // The control whose interaction states a layer of the current update is dropping, so a layer
+    // underneath that hands a record back knows the state's restore value is about to go away.
+    private UIElement? _statesEndingOn;
     private InteractionStatesConfig? _updatingInteractionStates;
     private (UIElement? Control, InteractionStatesConfig? Config, bool WritesForegroundAfterSetters) _pendingFlyoutForegroundRelease;
     // Mount frames are numbered as they start, so a frame nested in another has a higher number.
@@ -86,6 +92,8 @@ public sealed partial class Reconciler
     internal UIElement? Update(Element oldEl, Element newEl, UIElement control, Action requestRerender)
     {
         DebugElementsDiffed++;
+        bool motionWaits = _motionWaits;
+        _motionWaits = false;
         int mountMark = _mountFrames;
         var modifierParent = ReferenceEquals(ModifierUpdate.Control, control) ? _reconcilingElement : null;
         int implicitSlot = modifierParent is null ? 0 : _implicitSlot + 1;
@@ -131,18 +139,18 @@ public sealed partial class Reconciler
         // the recursive HasConsumedContextChangedInSubtree walk only runs after the
         // cheap structural gates pass (via && short-circuiting). Elements that can't
         // be skipped (e.g. ShallowEquals false) never pay for the subtree traversal,
-        // and HasActiveContextValues short-circuits it away entirely when no provider
-        // is on the stack.
+        // and MayHaveChangedContext short-circuits it away entirely unless a provider or
+        // RequestedTheme on the current path changed in this pass (issue #1920).
         // Issue #1784: whether this element is a layer of a shared target (its parent on the control
         // published its layer state). What the layers above declare is read only for a layer, after the skip.
         bool sharedLayer = modifierParent is not null && ReferenceEquals(_sharedLayerHost, modifierParent);
+        // ShallowEquals already compares these modifier buckets, including WinUI brush values.
         bool shallowEqual = Element.ShallowEquals(oldEl, newEl);
         if (shallowEqual
-            && Element.ModifiersEqual(oldModifiers, modifiers)
             && oldEl.HasCallbacks == newEl.HasCallbacks
             && !ForceRenderThroughWrapper(newEl)
             && !IsOnDirtyAncestorPath(control)
-            && !ShouldDeclineSkip(control)
+            && !ShouldDeclineSkip(control, newEl)
             // A layer above dropped a property: one declared here (or below) takes it over and must be written.
             && !(sharedLayer && SharedLayerAboveDroppedProperty()))
         {
@@ -189,7 +197,7 @@ public sealed partial class Reconciler
 
         return UpdateChanged(oldEl, newEl, control, requestRerender, mountMark, modifierParent, implicitSlot,
             mountedModifierTarget, oldModifiers, modifiers, sharesModifierTarget, prevAmbientTheme, effectiveTheme,
-            sharedLayer, shallowEqual);
+            sharedLayer, shallowEqual, motionWaits);
     }
 
     // The rest of Update, for an element the shallow skip declined. Out of line so the skip path, the reconciler's
@@ -198,8 +206,11 @@ public sealed partial class Reconciler
     private UIElement? UpdateChanged(Element oldEl, Element newEl, UIElement control, Action requestRerender, int mountMark,
         Element? modifierParent, int implicitSlot, Element? mountedModifierTarget, ElementModifiers? oldModifiers,
         ElementModifiers? modifiers, bool sharesModifierTarget, ElementTheme prevAmbientTheme, ElementTheme effectiveTheme,
-        bool sharedLayer, bool shallowEqual)
+        bool sharedLayer, bool shallowEqual, bool motionWaits)
     {
+        // An element reconciled against itself (a component that skipped its render descending
+        // into its existing output toward a self-triggered descendant) was not built again.
+        bool reusedElement = ReferenceEquals(oldEl, newEl);
         // Issue #1784: what the layers above this one on a shared target declare (old and new render).
         var layersAbove = sharedLayer ? SharedLayersDeclared() : default;
         // The foreground this layer writes, as LayeredModifiers will hand it to ApplyModifiers.
@@ -281,6 +292,9 @@ public sealed partial class Reconciler
         // control; anything else starts the elements it updates at depth 0 (see FlyoutLayer).
         int sharedLayerDepth = _sharedLayerDepth;
         _sharedLayerDepth = WrapsSharedLayer(newEl) ? sharedLayerDepth + 1 : 0;
+        // The outermost layer on a control collects the motion of a target remounted under it.
+        var outerPendingMotion = _pendingMotion;
+        if (!motionWaits) _pendingMotion = null;
 
         UIElement? result;
         bool registeredType = false;
@@ -292,15 +306,25 @@ public sealed partial class Reconciler
         // decorators, registered types) may wrap a layer.
         bool hostsLayers = !v1Found || v1Entry.PreservesTargetTag || !v1Entry.OwnsControl(newEl);
         bool tracksLayers = sharedLayer || hostsLayers;
+        // What this layer's built-in descriptor writes from its record.
+        var descriptorWrites = DescriptorWrites.None;
+        bool fontFamilyRemovalHandled = false;
+        var savedStatesRefreshPending = _statesRefreshPending;
+        var savedStatesEndingOn = _statesEndingOn;
         if (tracksLayers) EnterSharedLayer(newEl, layersAbove, oldModifiers, modifiers);
         try
         {
+        // An inner layer on this control marks it; another control's update keeps its own.
+        if (modifierParent is null) _statesRefreshPending = false;
+        if (clearsInteractionStates) _statesEndingOn = control;
         if (clearsInteractionStates)
             InteractionStateApplier.ReleaseRemovedInteractionBrushes(control);
-        // Whether a state's background shows before a layer underneath writes over it: only then does a rewrite of
-        // this layer's Background put the state's brush back (KeepActiveBackground below).
+        // Whether a state's brush shows before a layer underneath writes over it: only then does a rewrite of this
+        // layer's Background or BorderBrush put the state's brush back (KeepActiveBackground below).
         bool stateShowedBackground = hostsLayers && control is FrameworkElement stateFe
             && InteractionStateApplier.ShowsInteractionBackground(stateFe);
+        bool stateShowedBorderBrush = hostsLayers && control is FrameworkElement stateBorderFe
+            && InteractionStateApplier.ShowsInteractionBorderBrush(stateBorderFe);
         // Publish the effective theme for the subtree now that we're committed to the
         // non-skip path — INSIDE the try so the finally restores it on every exit
         // (including an exception in the recursion below). Children recursed inside
@@ -389,19 +413,65 @@ public sealed partial class Reconciler
             && control.GetValue(ReactorAttached.StateProperty) is ReactorState { MemoWrapsDecorator: true };
 
         var foregroundUpdate = ForegroundModifier.UpdateAction.None;
-        bool restoresOwnInteractionForeground = !outerRetainsInteractionStates && oldEl.InteractionStates is not null;
+        bool restoresOwnInteractionForeground = !outerRetainsInteractionStates && (oldEl.InteractionStates is not null
+            // A layer that takes the states over from one below can withdraw the showing foreground too (issue #1821).
+            || (newEl.InteractionStates is not null && InteractionStateApplier.HasInteractionTracker(control)));
+        // Set when this layer told a deferred release it writes its foreground after setters. The
+        // release then dropped the hover bookkeeping, and a nested update can remove the tracker
+        // before this layer's modifiers run, which would turn the instance compare into a value
+        // compare and skip the promised write.
+        bool promisedForegroundWrite = false;
 
         bool WritesCommonForegroundAfterSetters() => foregroundUpdate == ForegroundModifier.UpdateAction.None
-            && !ReferenceEquals(ownOldForeground, ownForeground);
+            && !ForegroundModifier.Unchanged(control, ownOldForeground, ownForeground);
 
         void ReleaseDeferredTargetForeground() => ReleaseDeferredFlyoutForeground(control, WritesCommonForegroundAfterSetters(),
             restoresExplicitForeground: foregroundUpdate == ForegroundModifier.UpdateAction.RemovalRestorePrepared);
 
+        // A showing state whose foreground the final config withdraws puts the normal brush back before the
+        // handler's setters run, as a removed state's does, so a setter's brush stands (issue #1821). When this
+        // layer writes its foreground after setters, the release only drops the hover bookkeeping, so that write
+        // is promised, as a flyout's deferred release does: a nested update can remove the tracker first.
+        void ReleaseWithdrawnForeground()
+        {
+            if (clearsInteractionStates || _updatingInteractionStates is not { } finalStates || !InteractionStateApplier.AnyTrackers)
+                return;
+            bool writesAfterSetters = WritesCommonForegroundAfterSetters();
+            if (InteractionStateApplier.ReleaseRemovedInteractionForeground(control, finalStates, writesAfterSetters) && writesAfterSetters)
+                promisedForegroundWrite = true;
+        }
+
+        // A same-key Memo that leaves its target alone runs no handler, so it releases here, before its own
+        // modifiers and update callbacks run.
+        UIElement? SkipUnchangedKeyedMemo()
+        {
+            ReleaseWithdrawnForeground();
+            return null;
+        }
+
+        // Issue #1920: tracks whether the handler pushes context values through UpdateContext.
+        UIElement? UpdateV1Tracked(IV1HandlerEntry entry)
+        {
+            var dispatch = BeginHandlerDispatch(control);
+            UIElement? updated = null;
+            try { return updated = UpdateWithV1Handler(entry); }
+            finally { EndHandlerDispatch(dispatch, updated ?? control); }
+        }
+
         UIElement UpdateFlyoutWithDeferredForegroundRelease(IV1HandlerEntry entry)
         {
             var previousRelease = _pendingFlyoutForegroundRelease;
-            _pendingFlyoutForegroundRelease = (control, _updatingInteractionStates, WritesCommonForegroundAfterSetters());
-            try { return entry.Update(oldEl, newEl, control, requestRerender, this); }
+            promisedForegroundWrite = WritesCommonForegroundAfterSetters();
+            _pendingFlyoutForegroundRelease = (control, _updatingInteractionStates, promisedForegroundWrite);
+            try
+            {
+                var updated = entry.Update(oldEl, newEl, control, requestRerender, this);
+                // A decorator whose child is a separate control, or that left its child alone, never handed the release
+                // to a target. Finish it before this layer's setters and update callbacks run. A replaced control is
+                // already gone, so it is left alone.
+                if (ReferenceEquals(updated, control)) ReleaseDeferredFlyoutForeground(control);
+                return updated;
+            }
             finally { _pendingFlyoutForegroundRelease = previousRelease; }
         }
 
@@ -451,6 +521,20 @@ public sealed partial class Reconciler
                     || !Equals(oldCanvas.Modifiers?.Background, newCanvas.Modifiers?.Background)))
                 InteractionStateApplier.UpdateInteractionBackgroundRestoreValue(canvas,
                     (object?)newCanvas.Modifiers?.Background ?? newCanvas.Background ?? DependencyProperty.UnsetValue);
+            if (sharedLayer)
+            {
+                descriptorWrites = DescriptorWritesOf(entry, oldEl, newEl);
+                if (layersAbove.Old is { } aboveOld && !ReferenceEquals(aboveOld, layersAbove.New))
+                    descriptorWrites |= RestoreRecordsDroppedAbove(entry, control, newEl, aboveOld, layersAbove.New,
+                        foregroundStatesEnding: clearsInteractionStates || ReferenceEquals(_statesEndingOn, control)
+                            || (ReferenceEquals(_pendingFlyoutForegroundRelease.Control, control)
+                                && InteractionStateApplier.StateForegroundEnds(control, _pendingFlyoutForegroundRelease.Config)));
+            }
+            // TextBlock's descriptor writes its record FontFamily when the modifier goes away; the
+            // removal is handled there, so the modifier's arm must not clear it (setters still win).
+            if (oldModifiers?.FontFamily is not null && modifiers?.FontFamily is null && layersAbove.New?.FontFamily is null
+                && newEl is TextBlockElement { FontFamily: not null } && IsBuiltIn(entry, TextBlockElement.Descriptor))
+                fontFamilyRemovalHandled = true;
             // Issue #1784: a layer above dropped Background. The Border's descriptor writes its fallback (its
             // modifier, else its record) only when that changes, so it goes back on here, before setters run, or
             // becomes the brush a showing state's exit restores.
@@ -463,8 +547,11 @@ public sealed partial class Reconciler
                 foregroundUpdate = ForegroundModifier.PrepareUpdate(entry, control, oldEl, newEl, oldForeground, foreground,
                     refreshesRestoreValues);
             bool hasDeferredRelease = ReferenceEquals(_pendingFlyoutForegroundRelease.Control, control);
+            // Another forwarding decorator that keeps the states defers the release to its target the same way, so
+            // the target releases before its setters, or in its skip, before the decorator's own code continues.
+            bool defersRelease = sharedFlyout || (newEl.InteractionStates is not null && !entry.OwnsControl(newEl));
             UIElement v1Result;
-            if (sharedFlyout && restoresOwnInteractionForeground && !hasDeferredRelease)
+            if (defersRelease && restoresOwnInteractionForeground && !hasDeferredRelease)
                 v1Result = UpdateFlyoutWithDeferredForegroundRelease(entry);
             else
             {
@@ -474,13 +561,15 @@ public sealed partial class Reconciler
                     if (!entry.PreservesTargetTag && entry.OwnsControl(newEl))
                         ReleaseDeferredTargetForeground();
                     else if (WritesCommonForegroundAfterSetters())
-                        _pendingFlyoutForegroundRelease.WritesForegroundAfterSetters = true;
+                        _pendingFlyoutForegroundRelease.WritesForegroundAfterSetters = promisedForegroundWrite = true;
                 }
                 else if (clearsInteractionStates
                     && (foregroundUpdate == ForegroundModifier.UpdateAction.RemovalRestorePrepared
                         || (modifierParent is null && foreground is not null
-                            && ReferenceEquals(oldForeground, foreground) && entry.OwnsControl(newEl))))
+                            && ForegroundModifier.Unchanged(control, oldForeground, foreground) && entry.OwnsControl(newEl))))
                     InteractionStateApplier.ReleaseRemovedInteractionForeground(control, config: null);
+                else if (!entry.PreservesTargetTag && entry.OwnsControl(newEl))
+                    ReleaseWithdrawnForeground();
                 v1Result = entry.Update(oldEl, newEl, control, requestRerender, this);
             }
             ownsControl = entry.OwnsControl(newEl);
@@ -496,18 +585,19 @@ public sealed partial class Reconciler
         //   (3) global `ControlRegistry`, (4) composition-primitive switch.
         if (v1Found)
         {
-            result = UpdateWithV1Handler(v1Entry);
+            result = UpdateV1Tracked(v1Entry);
         }
         // Registered types checked first
         else if (_typeRegistry.TryGetValue(newEl.GetType(), out var reg))
         {
             ReleaseDeferredTargetForeground();
+            ReleaseWithdrawnForeground();
             result = reg.Update(oldEl, newEl, control, requestRerender, this);
             registeredType = true;
         }
         else if (TryResolveFromControlRegistry(newEl.GetType(), out v1Entry))
         {
-            result = UpdateWithV1Handler(v1Entry);
+            result = UpdateV1Tracked(v1Entry);
         }
         else
         {
@@ -532,18 +622,19 @@ public sealed partial class Reconciler
             // time to reconstruct the old tree (which would diff against the wrong "old" if the
             // factory reads mutable state by reference). Wrapper modifiers are still applied by
             // the post-dispatch ApplyModifiers below.
-            // The exceptions are a component inside the subtree that updated its own state, and
-            // a resource-refresh pass (Theme.NotifyResourcesChanged), which must reach every
+            // The exceptions are a component inside the subtree that updated its own state or reads
+            // a context that changed, and a resource-refresh pass (Theme.NotifyResourcesChanged), which must reach every
             // Theme.Ref value inside: returning null would leave them stale, so the pass walks the
             // subtree instead.
             (KeyedMemoElement, KeyedMemoElement memo, _) when _resourceRefreshActive || IsOnDirtyAncestorPath(control)
+                || ShouldDeclineSkip(control)
                 => UpdateKeyedMemoTowardDirtyDescendant(memo, control, requestRerender),
             // Issue #1784: a Memo (or a layer above it) dropping a property hands it to the element the
             // Memo wraps, so that element is reconciled (and declines its skip) to write what it declares.
             (KeyedMemoElement oldMemo, KeyedMemoElement memo, _) when SharedLayersDeclared() is var declared
                 && declared.Old?.DeclaresPropertiesNotIn(declared.New) == true
                 => UpdateKeyedMemoForDroppedModifiers(oldMemo, memo, control, requestRerender),
-            (KeyedMemoElement, KeyedMemoElement, _) => null,
+            (KeyedMemoElement, KeyedMemoElement, _) => SkipUnchangedKeyedMemo(),
             _ => Mount(newEl, requestRerender),
         };
         // Composition primitives own their Border wrapper; a keyed memo is transparent.
@@ -629,9 +720,11 @@ public sealed partial class Reconciler
         var removalHandled = ModifierRemovalHandled.None;
         if (_modifierRemovalHandled.Count > 0 && _modifierRemovalHandled.Remove(control, out var handled) && ReferenceEquals(target, control))
             removalHandled = handled;
-        var (applyOld, applyNew, releaseFamilies, rewritesBackground) = tracksLayers
+        var (applyOld, applyNew, releaseFamilies, rewritten) = tracksLayers
             ? LayeredModifiers(oldModifiers, modifiers, layersAbove)
-            : (oldModifiers, modifiers, ModifierFamilies.None, false);
+            : (oldModifiers, modifiers, ModifierFamilies.None, DescriptorWrites.None);
+        if (fontFamilyRemovalHandled && ReferenceEquals(target, control) && applyOld?.FontFamily is not null)
+            applyOld = applyOld with { FontFamily = null };
         if (releaseFamilies != ModifierFamilies.None && target is FrameworkElement releaseFe)
             ReleaseModifierFamilies(releaseFe, releaseFamilies);
         if ((applyNew is not null || applyOld is not null) && target is FrameworkElement fe)
@@ -639,15 +732,24 @@ public sealed partial class Reconciler
                 keepRemovedBackground: (removalHandled & ModifierRemovalHandled.Background) != 0,
                 keepRemovedBorderBrush: (removalHandled & ModifierRemovalHandled.BorderBrush) != 0,
                 ownsControl: ownsControl && result is null,
-                foregroundUpdate: ReferenceEquals(target, control) ? foregroundUpdate : ForegroundModifier.UpdateAction.NewTarget,
+                foregroundUpdate: !ReferenceEquals(target, control) ? ForegroundModifier.UpdateAction.NewTarget
+                    : promisedForegroundWrite ? ForegroundModifier.UpdateAction.Reapply : foregroundUpdate,
                 preserveInteractionBrushes: result is null && outerRetainsInteractionStates && newEl.InteractionStates is null);
         // Only while the states survive this update (else they are being cleared and the normal brush stays),
-        // and only when this layer still declares Background (else the restore value underneath stands) and
-        // didn't change it: a changed Background displaces the state's brush, as it does without a layer below.
-        if (rewritesBackground && stateShowedBackground && applyNew?.Background is { } rewrittenBackground
-            && Equals(oldModifiers?.Background, modifiers?.Background)
-            && (newEl.InteractionStates is not null || outerRetainsInteractionStates) && target is FrameworkElement backgroundFe)
-            InteractionStateApplier.KeepActiveBackground(backgroundFe, rewrittenBackground);
+        // whichever layer on the control owns them (issue #1814), and only when this layer still declares the
+        // brush (else the restore value underneath stands) and didn't change it: a changed brush displaces the
+        // state's, as it does without a layer below. Compared by value, as the apply arms compare it (spec 067 Q5).
+        if (rewritten != DescriptorWrites.None && !clearsInteractionStates && target is FrameworkElement keepFe)
+        {
+            if ((rewritten & DescriptorWrites.Background) != 0 && stateShowedBackground
+                && applyNew?.Background is { } rewrittenBackground
+                && BrushHelper.BrushesEqual(oldModifiers?.Background, modifiers?.Background))
+                InteractionStateApplier.KeepActiveBackground(keepFe, rewrittenBackground);
+            if ((rewritten & DescriptorWrites.BorderBrush) != 0 && stateShowedBorderBrush
+                && applyNew?.BorderBrush is { } rewrittenBorderBrush
+                && BrushHelper.BrushesEqual(oldModifiers?.BorderBrush, modifiers?.BorderBrush))
+                InteractionStateApplier.KeepActiveBorderBrush(keepFe, rewrittenBorderBrush);
+        }
         if (target is FrameworkElement dragFe)
             ApplyDragAttached(dragFe, newEl.GetAttached<DragAttached>());
         // Issue #1262 — re-bind (or withdraw) the attached verdict. The old element is
@@ -657,8 +759,11 @@ public sealed partial class Reconciler
         // Grid/Canvas/Flex-positioned element does not pay an attached-state DP read on
         // every update for a verdict it never had.
         var newValidation = newEl.GetAttached<ValidationAttached>();
+        // A reused element did not run .Validate() again. Its existing binding still
+        // owns the verdict; asking for a fresh claim would withdraw it instead.
         if ((newValidation is not null || oldEl.GetAttached<ValidationAttached>() is not null)
-            && target is FrameworkElement valFe)
+            && target is FrameworkElement valFe
+            && !(reusedElement && ReferenceEquals(control, target)))
             V1Protocol.CompositeLifecycle.TrackElementValidation(valFe, newValidation);
 
         // Re-apply the TitleBar's caption-derived height after modifiers so
@@ -698,6 +803,13 @@ public sealed partial class Reconciler
         // setters (spec 066 §6.3). A replaced control is new to this layer: its inner layers just
         // mounted it, so this layer claims as Mount does, at slot 0 above their claims (§6.1).
         bool replacedControl = result is not null && !ReferenceEquals(result, control);
+        if (!motionWaits) StartPendingMotion();
+        else if (replacedControl)
+        {
+            // The layers above write their modifiers on the new control first, as on mount.
+            (_pendingMotion ??= []).Add(new(target, newEl, mountMark, 0, default, Replaced: true));
+            return result;
+        }
         // A layer on a replaced control numbers its claims as a Mount layer does, under a frame
         // newer than every outer layer's mark, so the layers above shift them in turn.
         int replacedFrame = 0;
@@ -737,10 +849,22 @@ public sealed partial class Reconciler
         else if (clearsInteractionStates)
             InteractionStateApplier.ClearInteractionStatesForUpdate(target,
                 restoreUnchangedForeground: modifierParent is not null
-                    && Equals(oldModifiers?.Foreground, modifiers?.Foreground)
+                    && BrushHelper.BrushesEqual(oldModifiers?.Foreground, modifiers?.Foreground)
+                    // The RichTextBlock descriptor writes its typed foreground whenever the instance changes.
                     && Equals((oldEl as RichTextBlockElement)?.Foreground, (newEl as RichTextBlockElement)?.Foreground));
         else if (outerRetainsInteractionStates && !replacedControl)
             InteractionStateApplier.PreserveUpdatedBorderBrush(target);
+        // Layers on one control share its tracker, so a showing state's brushes are refreshed once,
+        // by the outermost layer, against the final config.
+        if (newEl.InteractionStates is not null || _statesRefreshPending)
+        {
+            if (modifierParent is not null) _statesRefreshPending = true;
+            else
+            {
+                _statesRefreshPending = false;
+                InteractionStateApplier.RefreshShowingStateBrushes(target);
+            }
+        }
 
         // Apply keyframe animations (.Keyframes() modifier)
         if (keyframes is not null)
@@ -763,8 +887,10 @@ public sealed partial class Reconciler
         finally
         {
             ModifierUpdate = previousModifierUpdate;
-            if (tracksLayers) ExitSharedLayer(sharedLayer, oldEl, newEl, oldModifiers, modifiers);
+            if (tracksLayers) ExitSharedLayer(sharedLayer, oldEl, newEl, oldModifiers, modifiers, descriptorWrites);
             _retainsFlyoutInteractionStates = previouslyRetainedInteractionStates;
+            if (modifierParent is null) _statesRefreshPending = savedStatesRefreshPending;
+            _statesEndingOn = savedStatesEndingOn;
             _updatingInteractionStates = previousInteractionStates;
             _implicitSlot = previousImplicitSlot;
             _updateStagger = previousUpdateStagger;
@@ -781,6 +907,7 @@ public sealed partial class Reconciler
             }
             _reconcilingElement = prevReconcilingElement;
             _sharedLayerDepth = sharedLayerDepth;
+            if (!motionWaits) _pendingMotion = outerPendingMotion;
             if (themeChanged)
                 ExitThemeChange();
             if (providerChanged)
@@ -979,6 +1106,9 @@ public sealed partial class Reconciler
         {
             foreach (var para in n.Paragraphs)
                 rtb.Blocks.Add(MountParagraph(para, requestRerender));
+            // Only a rebuild can add inline UI: the incremental path keeps the document's shape.
+            if (HasInlineUi(n))
+                NoteSlotChildren(rtb, static (c, visit) => VisitInlineUIChildren((WinUI.RichTextBlock)c, visit));
         }
         else
         {
@@ -2006,121 +2136,13 @@ public sealed partial class Reconciler
         ImplicitAnimationSlots.Claim(container, "Offset", ImplicitFeature.Move, 0, anim);
     }
 
-
-    /// <summary>
-    /// Recursively diff TreeViewNode lists, reusing existing nodes where Content matches.
-    /// Only adds/removes/updates nodes that actually changed, minimizing COM interop calls.
-    /// Also reconciles ContentElement changes on existing nodes.
-    ///
-    /// Algorithm: Snapshot existing live nodes into a Content→node map. Clear the live list,
-    /// then rebuild it in new order — reusing matched nodes and creating fresh ones.
-    /// </summary>
-    private void DiffTreeViewNodes(
-        IList<WinUI.TreeViewNode> liveNodes,
-        TreeViewNodeData[] oldData,
-        TreeViewNodeData[] newData,
-        Action requestRerender)
-    {
-        // Snapshot: map old Content → (live node, old data index).
-        // Use the old data array for indexing since liveNodes mirrors it 1:1.
-        var liveByContent = new Dictionary<string, (WinUI.TreeViewNode Node, int OldIdx)>(oldData.Length);
-        for (int i = 0; i < oldData.Length && i < liveNodes.Count; i++)
-            liveByContent.TryAdd(oldData[i].Content, (liveNodes[i], i));
-
-        // Detach all live nodes so we can re-insert in new order
-        liveNodes.Clear();
-
-        for (int i = 0; i < newData.Length; i++)
-        {
-            var nd = newData[i];
-
-            if (liveByContent.Remove(nd.Content, out var match))
-            {
-                var liveNode = match.Node;
-                var oldNodeData = oldData[match.OldIdx];
-
-                if (liveNode.IsExpanded != nd.IsExpanded)
-                    liveNode.IsExpanded = nd.IsExpanded;
-
-                ReconcileTreeNodeContent(liveNode, oldNodeData, nd, requestRerender);
-
-                // Diff children
-                var oldChildren = oldNodeData.Children;
-                var newChildren = nd.Children;
-
-                if (!ReferenceEquals(oldChildren, newChildren))
-                {
-                    if (newChildren is null)
-                        liveNode.Children.Clear();
-                    else if (oldChildren is null)
-                    {
-                        liveNode.Children.Clear();
-                        foreach (var child in newChildren)
-                            liveNode.Children.Add(CreateTreeNode(child));
-                    }
-                    else
-                        DiffTreeViewNodes(liveNode.Children, oldChildren, newChildren, requestRerender);
-                }
-
-                liveNodes.Add(liveNode);
-            }
-            else
-            {
-                // New node
-                liveNodes.Add(CreateTreeNode(nd));
-            }
-        }
-        // Unmatched old nodes are simply not re-added — they're dropped.
-    }
-
-    /// <summary>
-    /// Reconciles ContentElement changes on a TreeViewNode.
-    /// When ContentElement is used, node.Content holds a mounted UIElement.
-    /// </summary>
-#pragma warning disable CS0618 // legacy TreeViewNodeData.ContentElement path (see issue #447)
-    private void ReconcileTreeNodeContent(
-        WinUI.TreeViewNode liveNode,
-        TreeViewNodeData? oldData,
-        TreeViewNodeData newData,
-        Action requestRerender)
-    {
-        var oldContentEl = oldData?.ContentElement;
-        var newContentEl = newData.ContentElement;
-
-        if (newContentEl is null && oldContentEl is null) return; // Both text-only, no change needed
-
-        if (newContentEl is not null && oldContentEl is not null
-            && liveNode.Content is UIElement existingCtrl
-            && CanUpdate(oldContentEl, newContentEl))
-        {
-            // Reconcile in place
-            var replacement = UpdateHostedChild(oldContentEl, newContentEl, existingCtrl, requestRerender);
-            if (replacement is not null && !ReferenceEquals(liveNode.Content, replacement))
-                liveNode.Content = replacement;
-        }
-        else if (newContentEl is not null)
-        {
-            // Mount new content element
-            if (liveNode.Content is UIElement oldCtrl)
-                Unmount(oldCtrl);
-            liveNode.Content = Mount(newContentEl, requestRerender);
-        }
-        else
-        {
-            // ContentElement removed, revert to data
-            if (liveNode.Content is UIElement oldCtrl2)
-                Unmount(oldCtrl2);
-            liveNode.Content = newData;
-        }
-    }
-#pragma warning restore CS0618
-
     // ── Typed, data-driven TreeView<T> ───────────────────────────────────
     // Mount/Update bodies relocated to Reconciler.TemplatedTree.cs (spec 047 §14).
 
     private UIElement? UpdateErrorBoundary(
         ErrorBoundaryElement oldEb, ErrorBoundaryElement newEb,
-        UIElement control, Action requestRerender)
+        UIElement control, Action requestRerender,
+        global::System.Runtime.ExceptionServices.ExceptionDispatchInfo? effectFailure = null)
     {
         if (!_errorBoundaryNodes.TryGetValue(control, out var node))
             return Mount(newEb, requestRerender);
@@ -2135,9 +2157,11 @@ public sealed partial class Reconciler
         var record = BeginBoundaryMount();
         // See MountErrorBoundary: set once the wrapper holds the child or the fallback.
         bool settled = false;
-        _errorBoundaryDepth++;
+        var previousBoundary = EnterBoundary(node, newEb, wrapper, requestRerender);
         try
         {
+            // An effect inside threw after the pass (issue #1918): straight to the fallback.
+            effectFailure?.Throw();
             newRendered = newEb.Child;
             var newControl = Reconcile(node.RenderedElement, newEb.Child, existingChild, requestRerender);
             if (newControl != existingChild)
@@ -2156,13 +2180,14 @@ public sealed partial class Reconciler
             // leaks another set of live subscriptions and native registrations.
             _boundaryMountJournal = record.OuterJournal;
             RollBackBoundaryMount(record, existingChild);
+            _currentBoundary = node.Outer;
             newRendered = newEb.Fallback(ex);
             wrapper.Child = Mount(newRendered, requestRerender);
             settled = true;
         }
         finally
         {
-            _errorBoundaryDepth--;
+            ExitBoundary(node, previousBoundary);
             if (!settled && HasBoundaryMountLeftovers(record))
                 RollBackDiscardedBoundaryMount(record, existingChild);
             EndBoundaryMount(record);
@@ -2192,7 +2217,7 @@ public sealed partial class Reconciler
 
     /// <summary>
     /// A same-key <c>Memo(key, …)</c> whose subtree holds a component that updated its own
-    /// state, or any same-key memo during a resource-refresh pass (nothing skips there, so the
+    /// state or reads a changed context, or any same-key memo during a resource-refresh pass (nothing skips there, so the
     /// whole subtree is walked and its Theme.Ref values applied again; a brush the factory
     /// resolved eagerly is equal on both sides and stays as it is, as the styling guide documents).
     /// The mounted inner element is not kept, so re-run the factory — pure by contract,
@@ -2204,7 +2229,7 @@ public sealed partial class Reconciler
     private UIElement? UpdateKeyedMemoTowardDirtyDescendant(KeyedMemoElement memo, UIElement control, Action requestRerender)
     {
         var inner = WithWrapperKey(memo.Factory() ?? EmptyElement.Instance, memo.Key);
-        return inner is EmptyElement ? null : Update(inner, inner, control, requestRerender);
+        return inner is EmptyElement ? null : UpdateSharedTarget(inner, inner, control, requestRerender);
     }
 
     /// <summary>
@@ -2218,7 +2243,7 @@ public sealed partial class Reconciler
         if (_hasModifierTargets && control.GetValue(ReactorAttached.StateProperty) is ReactorState { ModifierTargets: { } targets })
             foreach (var (parent, target) in targets)
                 if (ReferenceEquals(parent, oldMemo) || ReferenceEquals(parent, memo))
-                    return Update(target, target, control, requestRerender);
+                    return UpdateSharedTarget(target, target, control, requestRerender);
         return UpdateKeyedMemoTowardDirtyDescendant(memo, control, requestRerender);
     }
 

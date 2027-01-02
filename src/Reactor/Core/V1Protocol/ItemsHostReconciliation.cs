@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using Microsoft.UI.Xaml;
@@ -101,7 +102,7 @@ internal static class ItemsHostReconciliation
                         && Element.CanSkipUpdate(oldChild, child)
                         && !reconciler.ForceRenderThroughWrapper(child)
                         && !reconciler.IsOnDirtyAncestorPath(existing)
-                        && !reconciler.ShouldDeclineSkip(existing))
+                        && !reconciler.ShouldDeclineSkip(existing, child))
                     {
                         reconciler.DebugElementsSkipped++;
                         if ((child.HasCallbacks
@@ -142,11 +143,30 @@ internal static class ItemsHostReconciliation
         }
 
         collection ??= strategy.GetCollection(control);
+        bool[]? rented = null;
+        Span<bool> used = previous.Count <= 128
+            ? stackalloc bool[previous.Count]
+            : (rented = ArrayPool<bool>.Shared.Rent(previous.Count)).AsSpan(0, previous.Count);
+        try
+        {
+            used.Clear();
+            ReconcileStructure(itemsState, source, collection, equals, reconciler, requestRerender, isMount, used);
+        }
+        finally
+        {
+            if (rented is not null) ArrayPool<bool>.Shared.Return(rented);
+        }
+    }
+
+    private static void ReconcileStructure(ItemsHostState itemsState, IReadOnlyList<object> source,
+        IList<object> collection, Func<object?, object?, bool> equals, Reconciler reconciler,
+        Action requestRerender, bool isMount, Span<bool> used)
+    {
+        var previous = itemsState.Items;
         // Edits to what the host shows that no mount or unmount counts (perf `changes`): a raw
         // value added, changed or removed, and a retained item moved. Element items count
         // themselves when they mount, update or unmount.
         uint perfEdits = 0;
-        var used = new bool[previous.Count];
         var next = new List<ItemsHostState.Item>(source.Count);
         Dictionary<string, Queue<int>>? keyed = null;
         for (int i = 0; i < previous.Count; i++)
@@ -255,15 +275,26 @@ internal static class ItemsHostReconciliation
         itemsState.AnyThemeSensitive = themeSensitive;
     }
 
+    /// <summary>Visits the mounted element items, read from the tracked list rather than the host's collection.</summary>
+    internal static void VisitElements(FrameworkElement control, Action<UIElement> visit)
+    {
+        if (!Reconciler.TryGetReactorState(control, out var state)
+            || state.ItemsHostState is not { HasElements: true } itemsState)
+            return;
+        foreach (var item in itemsState.Items)
+            if (item is { Source: Element, Value: UIElement child })
+                visit(child);
+    }
+
     private static bool HasChangedItemContext(ItemsHostState state, Reconciler reconciler)
     {
-        if (!reconciler.HasActiveContextValues) return false;
+        if (!reconciler.MayHaveChangedContext) return false;
         // ItemsControl and third-party hosts need not expose their items as
         // ordinary content children. Query the tracked roots, not the host's
         // visual subtree, so unexpanded/unrealized items are covered as well.
         foreach (var item in state.Items)
-            if (item is { Source: Element, Value: UIElement child }
-                && reconciler.ShouldDeclineSkip(child))
+            if (item is { Source: Element source, Value: UIElement child }
+                && reconciler.ShouldDeclineSkip(child, source))
                 return true;
         return false;
     }

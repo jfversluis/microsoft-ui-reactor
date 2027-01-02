@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <NoWarn>$(NoWarn);REACTOR_THEME_004;REACTOR_A11Y_002;REACTOR_HOOKS_013;REACTOR_LIFECYCLE_002;REACTOR_DIALOG_001</NoWarn>
+    <NoWarn>$(NoWarn);REACTOR_THEME_004;REACTOR_A11Y_002;REACTOR_HOOKS_013;REACTOR_LIFECYCLE_002;REACTOR_DIALOG_001;REACTOR_STATE_002</NoWarn>
   </PropertyGroup>
 
   <PropertyGroup>
@@ -94,8 +94,9 @@
     <!-- Spec 908 WAN1: Reactor's analyzers run on this MAUI project, as the package's analyzers do for a consumer. The
          fixtures deliberately use literal colors (THEME_004: the oracles), unnamed images (A11Y_002), allocated initial
          state (HOOKS_013), effects bound to the fixture's lifetime (LIFECYCLE_002), and WinUI ContentDialogs shown
-         imperatively as the foreign dialog the dialog queue must wait behind (DIALOG_001, spec 908 WD1-WD3); those five
-         stay off here. The hook-order rules (HOOKS_001, HOOKS_003) stay on. -->
+         imperatively as the foreign dialog the dialog queue must wait behind (DIALOG_001, spec 908 WD1-WD3), and hand
+         their handles back to the test by writing them into a lab object passed in Props (STATE_002, upstream #1926);
+         those six stay off here. The hook-order rules (HOOKS_001, HOOKS_003) and the other render-purity rules stay on. -->
     <ProjectReference Include="..\..\src\Reactor.Analyzers\Reactor.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <!-- Spec 907 §5 (4f-3): the wrapper generator runs here as the package's analyzer does for a consumer; it generates the
          validation set's wrappers (InteropWrappers.cs, interop builds). The authoring attributes come from Abstractions. -->

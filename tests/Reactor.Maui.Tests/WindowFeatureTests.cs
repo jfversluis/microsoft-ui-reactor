@@ -61,9 +61,13 @@ internal sealed class FakeTitleBarPlatform : TitleBarPlatform
 }
 
 /// <summary>Spec 908 §5 (4g-2), headless: window properties (WW), multi-window (WM), the title bar's portal and regions (WT).</summary>
+// The WM tests need an Application.Current, which EnablingTests (this collection) sets and restores: a class outside it
+// depended on test order for one (it failed alone, and in the upstream sync 2 run).
+[Collection(nameof(GlobalLookState))]
 public sealed class WindowFeatureTests : IDisposable
 {
     private readonly FakeTitleBarPlatform _platform = new();
+    private readonly Application? _previousApplication = Application.Current;
 
     public WindowFeatureTests()
     {
@@ -80,6 +84,7 @@ public sealed class WindowFeatureTests : IDisposable
         TitleBarSlots.Diagnostic = null;
         ReactorApp.SupportsMultipleWindows = null!;
         ReactorApp.OpenOverride = null;
+        Application.Current = _previousApplication;
     }
 
     private static readonly RegionRect Z = new(0, 0, 0, 0);
@@ -202,6 +207,7 @@ public sealed class WindowFeatureTests : IDisposable
     [Fact]
     public void WM_OpenWindow_AppliesTheSpec_MountsTheRoot_AndClosingUnmountsItOnce()
     {
+        Application.Current ??= new Application();
         ReactorApp.SupportsMultipleWindows = () => true;
         Window? opened = null;
         ReactorApp.OpenOverride = (app, window) =>
@@ -238,6 +244,7 @@ public sealed class WindowFeatureTests : IDisposable
     public void WM_OpenWindow_RendersWithTheRegistryItIsGiven_AndControlsWithoutOne()
     {
         // Review M3: a second window always rendered with Controls; a direct app's windows need its registry.
+        Application.Current ??= new Application();
         ReactorApp.SupportsMultipleWindows = () => true;
         ReactorApp.OpenOverride = (app, window) =>
         {
@@ -253,6 +260,7 @@ public sealed class WindowFeatureTests : IDisposable
     [Fact]
     public void WM_OpenWindow_WithARenderFunction_AndOnAOneWindowPlatform_Throws()
     {
+        Application.Current ??= new Application();
         ReactorApp.SupportsMultipleWindows = () => true;
         ReactorApp.OpenOverride = (app, window) =>
         {

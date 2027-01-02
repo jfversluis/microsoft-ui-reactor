@@ -17,7 +17,7 @@ namespace Microsoft.UI.Reactor.Core;
 /// because the dictionary's int keys no longer matched the repeater's
 /// new positions. Keying by string makes the mapping reorder-stable.
 /// </remarks>
-public sealed partial class ElementFactory<T> : IElementFactory, IContextCapturingFactory
+public sealed partial class ElementFactory<T> : IElementFactory, IContextCapturingFactory, IRowFactory
 {
     private IReadOnlyList<T> _items;
     private Func<T, int, Element> _viewBuilder;
@@ -36,6 +36,8 @@ public sealed partial class ElementFactory<T> : IElementFactory, IContextCapturi
     // fallback so it cannot pin mount-time provider values for the list's lifetime.
     private ContextCapture? _hostCapture;
     private ContextCapture? _ownCapture;
+    // Reconciler.ContextStamp at the last RefreshRealizedItems that reached every realized row.
+    private (long Provider, long Theme) _refreshStamp;
 
     ContextCapture? IContextCapturingFactory.ContextCapture
     {
@@ -47,6 +49,15 @@ public sealed partial class ElementFactory<T> : IElementFactory, IContextCapturi
                 _ownCapture = null;
         }
     }
+    private bool _stopped;
+
+    void IRowFactory.StopRealizing()
+    {
+        _stopped = true;
+        // The host unmounts these too, so a later trim must not.
+        _recyclePool.Clear();
+    }
+
     // Optional state used when ItemsSource is the OC<ReactorRow> path
     // (spec 042). Lets GetElement translate an ItemsRepeater realized
     // index → stable key for _mountedElements lookup. Null when running
@@ -105,7 +116,10 @@ public sealed partial class ElementFactory<T> : IElementFactory, IContextCapturi
     // collapses its content root instead. Visibility stores that target's value
     // source and Target remembers the element we collapsed.
     private readonly record struct ParkedVisibility(UIElement? Target, object? Visibility);
-    private readonly record struct PoolEntry(UIElement Control, ParkedVisibility ParkedVisibility);
+    // Unparked: recycled by a Reset and not collapsed yet (see RecycleElement); parked by
+    // FlushAfterReset if the layout after the Reset doesn't realize it again.
+    private readonly record struct PoolEntry(UIElement Control, ParkedVisibility ParkedVisibility,
+        List<ContextCapture>? SuspendedRowRefreshes = null, bool Unparked = false);
 
     // Retaining a container that cannot serve the current row is what bounds the
     // working set across a root-type flip (issue #919) — but it only ever pays
@@ -320,6 +334,7 @@ public sealed partial class ElementFactory<T> : IElementFactory, IContextCapturi
         _requestRerender = requestRerender;
         _pool = pool;
         _ownCapture = reconciler.CaptureLiveContext();
+        _refreshStamp = reconciler.ContextStamp;
     }
 
     /// <summary>
@@ -383,9 +398,19 @@ public sealed partial class ElementFactory<T> : IElementFactory, IContextCapturi
         // (Theme.NotifyResourcesChanged) is a one-shot pass with no later settle to catch up,
         // so it reconciles the realized rows even mid-scroll.
         if (!_reconciler.ResourceRefreshActive && ShouldSkipRefresh?.Invoke() == true)
+        {
+            // Issue #1920: skip checks only look for stale consumers below a provider that
+            // changed in the current pass. If one changed since the rows were last refreshed,
+            // keep the rows pending so later passes can't skip this host before a refresh
+            // reaches them.
+            if (_refreshStamp != _reconciler.ContextStamp && RowCapture is { } deferred)
+                _reconciler.SetPendingRowRefresh(deferred, true);
             return;
+        }
 
         using var realizationTheme = _reconciler.EnterRealizationTheme(repeater);
+        var stamp = _reconciler.ContextStamp;
+        bool reachedEveryRow = true;
         // Snapshot the keys we currently believe are realized; each key's
         // control comes from _controlByKey on the keyed path, and from the
         // repeater's TryGetElement on the legacy int-index path.
@@ -434,6 +459,9 @@ public sealed partial class ElementFactory<T> : IElementFactory, IContextCapturi
                 // whatever state value the user landed on at the moment
                 // of the transient null. Skip this iteration but keep
                 // the entry so the next refresh pass can pick it back up.
+                // (A keyed row with no control isn't realized; it is rebuilt through
+                // GetElement, which replays the host's snapshot.)
+                if (_listState is null) reachedEveryRow = false;
                 continue;
             }
 
@@ -538,7 +566,20 @@ public sealed partial class ElementFactory<T> : IElementFactory, IContextCapturi
             if (child is FrameworkElement realizedElement)
                 Reconciler.GetOrCreateReactorState(realizedElement).RealizationTheme = realizationTheme.Theme;
         }
+
+        if (reachedEveryRow)
+        {
+            _refreshStamp = stamp;
+            if (RowCapture is { PendingRowRefreshOwner: not null } refreshed)
+                _reconciler.SetPendingRowRefresh(refreshed, false);
+        }
+        else if (stamp != _refreshStamp && RowCapture is { } missed)
+            _reconciler.SetPendingRowRefresh(missed, true);
     }
+
+    // The capture the pending-row-refresh bookkeeping is keyed by. Only a host capture: it is
+    // cleared when the host is detached, which drops the pending entry with it.
+    private ContextCapture? RowCapture => _hostCapture;
 
     // ── Deferred row re-realization (issue #919) ─────────────────────
     //
@@ -617,6 +658,9 @@ public sealed partial class ElementFactory<T> : IElementFactory, IContextCapturi
     // <snippet:factory-shape>
     public UIElement GetElement(ElementFactoryGetArgs args)
     {
+        // An ItemsView accepts no other root.
+        if (_stopped) return new ItemContainer();
+
         // Resolve the realized data → (key, dataIndex). Three paths:
         //   1. Spec 042: args.Data is ReactorRow — read both off the row.
         //   2. Legacy: args.Data is int — index directly, synthetic key.
@@ -771,11 +815,29 @@ public sealed partial class ElementFactory<T> : IElementFactory, IContextCapturi
         [NotNullWhen(true)] out Element? oldElement,
         out ParkedVisibility parkedVisibility)
     {
-        for (var pass = 0; pass < 2; pass++)
+        // While the rows a Reset recycled are realized again, only take exact matches: adopting
+        // another row's container would consume a container whose own row may be realized next,
+        // or come back with the following reorder. Mount fresh instead while the list's live
+        // containers (realized plus pooled) stay within the pool's base capacity: that leaves a
+        // realized window of headroom for ordinary recycles, so TrimPool never has to retire one
+        // (a retired container stays a repeater child for good). Past that, adopt, and adopt
+        // containers parked before the Reset first, since the ones it recycled may belong to rows
+        // that are still in view.
+        _realizedSinceReset++;
+        var afterReset = AfterResetPending;
+        var passes = !afterReset ? 2
+            : _keyByControl.Count + _recyclePool.Count < PoolBaseCapacity ? 1 : 3;
+        // A Reset walks focus onto one of the containers it recycles (ElementFactory.ResetReuse.cs);
+        // adopting that one for another row would unmount the focused element.
+        UIElement? focusHolder = _focusHolder
+            ?? (passes == 3 && _afterResetRepeater is { } resetRepeater ? FindFocusedChild(resetRepeater) : null);
+        for (var pass = 0; pass < passes; pass++)
         {
             for (var i = _recyclePool.Count - 1; i >= 0; i--)
             {
                 var entry = _recyclePool[i];
+                if (pass == 1 && afterReset && entry.Unparked) continue;
+                if (pass > 0 && ReferenceEquals(entry.Control, focusHolder)) continue;
                 if (!_lastElementByControl.TryGetValue(entry.Control, out var candidateElement))
                 {
                     // Untracked pool entry (its tracking was dropped elsewhere) can
@@ -805,6 +867,7 @@ public sealed partial class ElementFactory<T> : IElementFactory, IContextCapturi
                 reused = entry.Control;
                 oldElement = candidateElement;
                 parkedVisibility = entry.ParkedVisibility;
+                _reconciler.ResumePendingRowRefreshes(entry.SuspendedRowRefreshes);
                 return true;
             }
         }
@@ -1005,7 +1068,7 @@ public sealed partial class ElementFactory<T> : IElementFactory, IContextCapturi
 
     public void RecycleElement(ElementFactoryRecycleArgs args)
     {
-        if (args.Element is null) return;
+        if (args.Element is null || _stopped) return;
 
         // Drop the mounted-element tracking for this container so a later
         // RefreshRealizedItems can't run Reconcile against a stale Element
@@ -1026,6 +1089,18 @@ public sealed partial class ElementFactory<T> : IElementFactory, IContextCapturi
         // tearing down Reactor state here would just be discarded work.
         // The _lastElementByControl entry stays valid for the next realize.
         //
+        // Issue #1950: a Reset (ReactorRowCollection.ReplaceAll) hands every realized row back
+        // here, and the layout that follows realizes the rows in view again. Pool those
+        // containers without parking them: collapsing and restoring a row invalidates its whole
+        // subtree's measure, and a row realized again needs neither. The repeater arranges a
+        // container it no longer holds offscreen in that same layout pass, so none of them can
+        // paint as a ghost row first; FlushAfterReset parks what that layout didn't take.
+        if (_listState is { ReorderWithReset: true, Source.ResetInProgress: true } && args.Parent is ItemsRepeater resetRepeater)
+        {
+            PoolAfterReset(args.Element, resetRepeater, stashedKey);
+            return;
+        }
+
         // Hide while parked, remembering the local values to restore. The
         // repeater stops arranging a recycled child as a live row but keeps it
         // parented, so without parking it can paint at its last arranged bounds:
@@ -1041,9 +1116,14 @@ public sealed partial class ElementFactory<T> : IElementFactory, IContextCapturi
             return;
         }
 
-        _recyclePool.Add(new PoolEntry(args.Element, restore));
+        // Issue #1920: a nested list parked in the pool can't be refreshed until the row is
+        // reused, so its pending row refresh mustn't keep skip checks on for the rest of the app.
+        _recyclePool.Add(new PoolEntry(args.Element, restore, _reconciler.SuspendPendingRowRefreshes(args.Element)));
 
-        TrimPool();
+        // The repeater can recycle a row while it realizes rows after a Reset; trimming then would
+        // retire the containers it's about to adopt (see ElementFactory.ResetReuse.cs).
+        if (!AfterResetPending)
+            TrimPool();
     }
 
     // Evict once the pool exceeds the capacity its realized window and shape mix
@@ -1058,18 +1138,21 @@ public sealed partial class ElementFactory<T> : IElementFactory, IContextCapturi
     // through three or more shapes would evict the shape that is about to come
     // back, re-mint it, and grow the repeater's permanently-parented children
     // without bound.
-    private void TrimPool()
+    //
+    // `slack` raises the limit for FlushAfterReset, which trims while the repeater still has
+    // rows to realize from the pool (see ElementFactory.ResetReuse.cs).
+    private void TrimPool(int slack = 0)
     {
         // Cheap path first: the shape census below only matters once the pool
         // has outgrown the two-window base, which a single- or dual-shape list
         // never does.
-        var capacity = global::System.Math.Max(32, _maxRealized * 2);
+        var capacity = PoolBaseCapacity + slack;
         if (_recyclePool.Count <= capacity) return;
 
         CensusShapes();
         capacity = global::System.Math.Max(
             capacity,
-            global::System.Math.Min(MaxPooledContainers, _maxRealized * _shapeCounts.Count));
+            global::System.Math.Min(MaxPooledContainers, _maxRealized * _shapeCounts.Count) + slack);
         if (_recyclePool.Count <= capacity) return;
 
         var excess = _recyclePool.Count - capacity;
@@ -1117,8 +1200,11 @@ public sealed partial class ElementFactory<T> : IElementFactory, IContextCapturi
             worst = kv.Key;
         }
 
+        // The container holding focus while a Reset's focus restore waits is never evicted
+        // (ElementFactory.ResetReuse.cs).
         for (var i = 0; i < _recyclePool.Count; i++)
         {
+            if (ReferenceEquals(_recyclePool[i].Control, _focusHolder)) continue;
             if (!ShapeKeyOf(_recyclePool[i].Control).Equals(worst)) continue;
             RetireContainer(_recyclePool[i].Control);
             _recyclePool.RemoveAt(i);
@@ -1126,12 +1212,17 @@ public sealed partial class ElementFactory<T> : IElementFactory, IContextCapturi
             return;
         }
 
-        // The census disagreed with the pool (it shouldn't). Fall back to plain
-        // oldest-first so trimming always makes progress, and drop the phantom
-        // bucket so the next call doesn't re-pick a victim that isn't there.
+        // The census disagreed with the pool (it shouldn't), or the shape's only entry is the
+        // focus holder. Fall back to plain oldest-first so trimming always makes progress, and
+        // drop the bucket so the next call doesn't re-pick a victim that isn't there.
         _shapeCounts.Remove(worst);
-        RetireContainer(_recyclePool[0].Control);
-        _recyclePool.RemoveAt(0);
+        for (var i = 0; i < _recyclePool.Count; i++)
+        {
+            if (ReferenceEquals(_recyclePool[i].Control, _focusHolder)) continue;
+            RetireContainer(_recyclePool[i].Control);
+            _recyclePool.RemoveAt(i);
+            return;
+        }
     }
 
 }

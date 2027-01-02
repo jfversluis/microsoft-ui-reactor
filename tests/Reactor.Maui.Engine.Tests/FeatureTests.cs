@@ -110,6 +110,60 @@ public sealed class Thrower : Component<ThrowerProps>
     }
 }
 
+/// <summary>A parent whose effect throws, with a child whose effect logs its run and its cleanup.</summary>
+public sealed class ThrowingParent : Component<Probe>
+{
+    public override Element Render()
+    {
+        UseEffect(() =>
+        {
+            Props.Log.Add("parent effect");
+            throw new InvalidOperationException("parent effect failed");
+        }, Array.Empty<object>());
+        return new BoxElement(Component<LoggingChild, Probe>(Props));
+    }
+}
+
+public sealed class LoggingChild : Component<Probe>
+{
+    public override Element Render()
+    {
+        UseEffect(() =>
+        {
+            Props.Log.Add("child effect");
+            return () => Props.Log.Add("child cleanup");
+        }, Array.Empty<object>());
+        return new TextElement("child");
+    }
+}
+
+public sealed record FailOnceProps(bool Throw, Probe Probe);
+
+/// <summary>Its effect throws when its props say so.</summary>
+public sealed class FailOnce : Component<FailOnceProps>
+{
+    public override Element Render()
+    {
+        var fail = Props.Throw;
+        UseEffect(() =>
+        {
+            Props.Probe.Log.Add($"effect throw={fail}");
+            if (fail) throw new InvalidOperationException("effect failed");
+        }, fail);
+        return new TextElement(fail ? "bad" : "good");
+    }
+}
+
+/// <summary>Runs its action from its mount effect.</summary>
+public sealed class EffectAction : Component<Action>
+{
+    public override Element Render()
+    {
+        UseEffect(() => Props(), Array.Empty<object>());
+        return new TextElement("action");
+    }
+}
+
 public sealed class Sibling : Component<Probe>
 {
     public override Element Render()
@@ -165,6 +219,40 @@ public class ErrorBoundaryTests
             ErrorBoundary(Component<Thrower, ThrowerProps>(new(probe, ThrowInEffect: true)), Fallback)));
 
         Assert.Equal("fallback: effect failed", host.RootView!.Children[0].Text);
+    }
+
+    [Fact]
+    public void AParentEffectThrowsUnderABoundary_TheChildsEffectStillRuns_ThenTheFallbackCleansItUp()
+    {
+        // Spec 901 §13.7 (sync 2 review): every effect of the batch runs before a failure is delivered, as on
+        // WinUI. The parent's effect runs first (render order) and throws; the child's still runs, and showing
+        // the boundary's fallback then unmounts the child and runs its cleanup.
+        var probe = new Probe();
+        var host = new TestHost().Render(new BoxElement(ErrorBoundary(Component<ThrowingParent, Probe>(probe), Fallback)));
+
+        Assert.Equal(["parent effect", "child effect", "child cleanup"], probe.Log);
+        Assert.Equal("fallback: parent effect failed", host.RootView!.Children[0].Text);
+    }
+
+    [Fact]
+    public void AFailureWhoseComponentRenderedAgainSince_IsNotDelivered()
+    {
+        // Spec 901 §13.7, as on WinUI (Reconciler.Effects.cs: node.Renders != queued.Render): the first child's
+        // effect throws; a later sibling's effect renders the root synchronously with props under which it
+        // doesn't. That render supersedes the failed one, so its failure isn't shown: the good output stays.
+        var probe = new Probe();
+        var host = new TestHost();
+        Action rerender = () => { };
+        Element Tree(bool fail) => new BoxElement(
+            ErrorBoundary(Component<FailOnce, FailOnceProps>(new(fail, probe)), Fallback),
+            Component<EffectAction, Action>(rerender));
+        rerender = () => host.Root.Render(Tree(false));
+
+        host.Render(Tree(true));
+        host.Scheduler.Drain();
+
+        Assert.Equal(["effect throw=True", "effect throw=False"], probe.Log);
+        Assert.Equal("good", host.RootView!.Children[0].Text);
     }
 
     [Fact]

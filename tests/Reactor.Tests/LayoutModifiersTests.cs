@@ -192,6 +192,230 @@ public class LayoutModifiersTests
     }
 
     [Fact]
+    public void Direct_Cell_Does_Not_Pay_For_Unused_Modifier_Groups()
+    {
+        var bytes = Measure(() => new TestElement("cell")
+        {
+            Modifiers = new ElementModifiers
+            {
+                Layout = new LayoutModifiers { Padding = new Thickness(2, 1, 2, 1) },
+                Visual = new VisualModifiers { Opacity = 0.5 },
+            },
+        });
+
+        // Include the leaf as well as all three records.
+        Assert.InRange(bytes, 1, 480);
+    }
+
+    [Fact]
+    public void Empty_Modifier_Records_Stay_At_Their_Measured_Sizes()
+    {
+        Check(static () => new ElementModifiers(), 168);
+        Check(static () => new LayoutModifiers(), 160);
+        Check(static () => new VisualModifiers(), 72);
+
+        static void Check<T>(Func<T> build, int expected) where T : class
+        {
+            var bytes = Measure(build);
+            Assert.True(Math.Abs(bytes - expected) < 0.5,
+                $"{typeof(T).Name} allocates {bytes:F2} B/instance, expected {expected}. " +
+                "If the size change is intentional, update the measured number here and in " +
+                "docs/_pipeline/templates/modifier-system.md.dt and regenerate the guide.");
+        }
+    }
+
+    [Fact]
+    public void Packed_Values_Distinguish_Unset_From_Default_And_Clear_The_Previous_Payload()
+    {
+        var empty = new LayoutModifiers();
+        var sized = empty with
+        {
+            Width = double.NaN, Height = 0, MinWidth = 1, MaxWidth = double.PositiveInfinity,
+            Padding = default(Thickness), RequestedTheme = ElementTheme.Default,
+        };
+        Assert.NotEqual(empty, empty with { Height = 0 });
+        Assert.NotEqual(empty, empty with { Padding = default(Thickness) });
+        Assert.NotEqual(empty, empty with { RequestedTheme = ElementTheme.Default });
+        Assert.Equal(sized, sized.Merge(empty));
+        Assert.True(double.IsNaN(sized.Width!.Value));
+        var partial = sized with { Width = null, Padding = null };
+        Assert.Null(partial.Width);
+        Assert.Null(partial.Padding);
+        Assert.Equal(0, partial.Height);
+        Assert.Equal(ElementTheme.Default, partial.RequestedTheme);
+        Assert.Equal(sized, partial with { Width = double.NaN, Padding = default(Thickness) });
+        var cleared = sized with
+        {
+            Width = null, Height = null, MinWidth = null, MaxWidth = null, Padding = null, RequestedTheme = null,
+        };
+        Assert.Equal(empty, cleared);
+        Assert.Equal(empty.GetHashCode(), cleared.GetHashCode());
+        Assert.Equal(Measure(() => new LayoutModifiers()), Measure(() => new LayoutModifiers
+        {
+            MinWidth = 1, MinHeight = 2, MaxWidth = 3, MaxHeight = 4,
+        }));
+    }
+
+    [Fact]
+    public void TextBlock_Clone_RoundTrips_Explicit_Defaults_Without_Allocating_Options()
+    {
+        var plain = new TextBlockElement("label");
+        var styled = plain with
+        {
+            FontSize = 16, LineHeight = 20, TextTrimming = TextTrimming.WordEllipsis,
+            HorizontalAlignment = HorizontalAlignment.Right, FontStyle = global::Windows.UI.Text.FontStyle.Italic,
+            TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center,
+        };
+        Assert.NotEqual(plain, plain with { FontSize = 0 });
+        Assert.NotEqual(plain, plain with { TextTrimming = default(TextTrimming) });
+        var defaults = styled with { FontSize = 0, TextTrimming = default(TextTrimming) };
+        var copy = defaults with { Content = "copy" };
+        Assert.Equal(0d, copy.FontSize);
+        Assert.Equal(default(TextTrimming), copy.TextTrimming);
+        var cleared = styled with
+        {
+            FontSize = null, LineHeight = null, TextTrimming = null, HorizontalAlignment = null,
+            FontStyle = null, TextWrapping = null, TextAlignment = null,
+        };
+        Assert.Equal(plain, cleared);
+        Assert.Null(cleared.FontSize);
+        Assert.Null(cleared.TextTrimming);
+        Assert.Equal(plain.GetHashCode(), cleared.GetHashCode());
+        Assert.Equal(TextTrimming.WordEllipsis, styled.TextTrimming);
+        Assert.Equal(20, styled.LineHeight);
+        var bytes = Measure(() => plain with { Content = "next" });
+        Assert.InRange(bytes, 1, 128);
+        Assert.Equal(bytes, Measure(() => plain with { MaxLines = 3, TextTrimming = TextTrimming.WordEllipsis }));
+    }
+
+    [Fact]
+    public void Clearing_Unset_Cold_Slots_Allocates_Only_The_Record_Copy()
+    {
+        var source = new LayoutModifiers();
+        var copyBytes = Measure(() => source with { });
+        Assert.True(copyBytes > 0);
+        Assert.Equal(copyBytes, Measure(() => source with { MarginInlineStart = null, PaddingInlineEnd = null }));
+        Assert.Equal(1, (source with { MarginInlineStart = 1 }).MarginInlineStart);
+    }
+
+    [Fact]
+    public void Cold_Fields_Survive_Merge_And_Clear_Back_To_Empty_Record_Equality()
+    {
+        var empty = new ElementModifiers { Layout = new LayoutModifiers(), Visual = new VisualModifiers() };
+        var first = empty with
+        {
+            OnTapped = static (_, _) => { },
+            OnMountAction = static _ => { },
+            ToolTip = "hint",
+            IsDragRegion = false,
+            MarginInlineStart = 0,
+            Rotation = 0,
+            BorderThickness = new Thickness(4),
+        };
+        var second = empty with
+        {
+            OnLostFocus = static (_, _) => { },
+            OnUpdateAction = static _ => { },
+            ToolTipPlacement = Microsoft.UI.Xaml.Controls.Primitives.PlacementMode.Top,
+            ElementSoundMode = ElementSoundMode.Off,
+            PaddingInlineEnd = 12,
+            Scale = new(2),
+            CornerRadius = new CornerRadius(3),
+        };
+        var merged = first.Merge(second);
+        Assert.Equal(first with
+        {
+            OnLostFocus = second.OnLostFocus,
+            OnUpdateAction = second.OnUpdateAction,
+            ToolTipPlacement = second.ToolTipPlacement,
+            ElementSoundMode = second.ElementSoundMode,
+            PaddingInlineEnd = 12,
+            Scale = new(2),
+            CornerRadius = new CornerRadius(3),
+        }, merged);
+        Assert.Null(first.Scale);
+        Assert.Null(second.OnTapped);
+
+        var cleared = merged with
+        {
+            OnTapped = null, OnLostFocus = null,
+            OnMountAction = null, OnUpdateAction = null,
+            ToolTip = null, ToolTipPlacement = null, IsDragRegion = null, ElementSoundMode = null,
+            MarginInlineStart = null, PaddingInlineEnd = null,
+            Rotation = null, Scale = null, BorderThickness = null, CornerRadius = null,
+        };
+        Assert.Equal(empty, cleared);
+        Assert.Equal(empty.GetHashCode(), cleared.GetHashCode());
+        Assert.Same(first.OnTapped, merged.OnTapped);
+    }
+
+    [Fact]
+    public void Repeated_Spacing_Reuses_Only_The_Layout_And_Preserves_Other_Modifiers()
+    {
+        var source = new TestElement("cell") { Modifiers = new TaggedModifiers("custom") { FontSize = 13 } };
+        var first = source.Padding(2, 1);
+        var margin = source.Margin(2, 1);
+        var bare = new TestElement("second");
+        var next = bare.Padding(2, 1, 2, 1);
+        Assert.Same(first.Modifiers!.Layout, next.Modifiers!.Layout);
+        Assert.Same(margin.Modifiers!.Layout, bare.Margin(new Thickness(2, 1, 2, 1)).Modifiers!.Layout);
+        Assert.Null(margin.Modifiers.Padding);
+        Assert.Null(next.Modifiers.Margin);
+        Assert.Null(next.Modifiers.FontSize);
+        Assert.Equal(13, Assert.IsType<TaggedModifiers>(first.Modifiers).FontSize);
+        Assert.Equal(new Thickness(2, 1, 2, 1), first.Margin(9).Modifiers!.Padding);
+        Assert.Null(first.Modifiers.Margin);
+        Assert.True(Measure(() => source.Padding(2, 1)) < Measure(() => source with
+        {
+            Modifiers = source.Modifiers with { Layout = new LayoutModifiers { Padding = new Thickness(2, 1, 2, 1) } },
+        }));
+    }
+
+    [Fact]
+    public void Spacing_Caches_Are_Isolated_Per_Thread()
+    {
+        var source = new TestElement("cell");
+        var margin = source.Margin(3).Modifiers!.Layout;
+        var padding = source.Padding(4).Modifiers!.Layout;
+        LayoutModifiers? workerMargin = null, workerPadding = null;
+        Exception? error = null;
+        var worker = new Thread(() => error = Record.Exception(() =>
+        {
+            workerMargin = source.Margin(3).Modifiers!.Layout;
+            workerPadding = source.Padding(4).Modifiers!.Layout;
+            _ = source.Margin(5);
+            _ = source.Padding(6);
+        }));
+        worker.Start();
+        Assert.True(worker.Join(TimeSpan.FromSeconds(10)));
+        Assert.Null(error);
+        Assert.NotSame(margin, workerMargin);
+        Assert.NotSame(padding, workerPadding);
+        Assert.Same(margin, source.Margin(3).Modifiers!.Layout);
+        Assert.Same(padding, source.Padding(4).Modifiers!.Layout);
+    }
+
+    [Fact]
+    public void Spacing_Cache_Preserves_The_Exact_Requested_Values()
+    {
+        var source = new TestElement("cell");
+        var prior = source.Margin(0);
+        var negative = source.Margin(bottom: -0.0);
+        Assert.True(double.IsNegative(negative.Modifiers!.Margin!.Value.Bottom));
+        Assert.False(double.IsNegative(prior.Modifiers!.Margin!.Value.Bottom));
+        Assert.Equal(new Thickness(1, 2, 3, 4), source.Padding(1, 2, 3, 4).Modifiers!.Padding);
+        Assert.Equal(new Thickness(1, 2, 5, 4), source.Padding(1, 2, 5, 4).Modifiers!.Padding);
+        Assert.Equal(new Thickness(6, 2, 5, 4), source.Padding(6, 2, 5, 4).Modifiers!.Padding);
+
+        const long firstNaN = 0x7ff8_0000_0000_0001;
+        const long secondNaN = 0x7ff8_0000_0000_0002;
+        var first = source.Padding(6, BitConverter.Int64BitsToDouble(firstNaN), 5, 4);
+        var second = source.Padding(6, BitConverter.Int64BitsToDouble(secondNaN), 5, 4);
+        Assert.Equal(firstNaN, BitConverter.DoubleToInt64Bits(first.Modifiers!.Padding!.Value.Top));
+        Assert.Equal(secondNaN, BitConverter.DoubleToInt64Bits(second.Modifiers!.Padding!.Value.Top));
+    }
+
+    [Fact]
     public void Fluent_Layout_Updates_Allocate_Only_The_Returned_Records()
     {
         var source = new TestElement("cell")
@@ -219,9 +443,9 @@ public class LayoutModifiersTests
     // reads high. Issue #1704 reproduced this with background allocating threads, and no
     // pass ever read low. So take the minimum of a few passes. An extra allocation in the
     // code under test shows in every pass and still fails the check.
-    private static long Measure(Func<TestElement> build)
+    private static double Measure<T>(Func<T> build) where T : class
     {
-        var sink = new TestElement[256];
+        var sink = new T[256];
         for (var i = 0; i < sink.Length; i++)
             sink[i] = build();
         var min = long.MaxValue;
@@ -233,7 +457,7 @@ public class LayoutModifiersTests
             min = Math.Min(min, GC.GetAllocatedBytesForCurrentThread() - before);
         }
         GC.KeepAlive(sink);
-        return min;
+        return min / (double)sink.Length;
     }
 
     private sealed record TestElement(string Label) : Element;

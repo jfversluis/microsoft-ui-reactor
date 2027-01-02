@@ -8,9 +8,9 @@ namespace Microsoft.UI.Reactor.Tests;
 /// <summary>
 /// Spec 901 §10: the memory-pressure signal is a seam the renderer installs as
 /// <c>ApplicationPersistedScope.MemoryPressureSource</c>. These tests swap that process-wide source,
-/// so they share the non-parallel <c>PersistedStateCache</c> collection and restore it afterwards.
+/// so they share the non-parallel <c>ApplicationPersistedScope</c> collection and restore it afterwards.
 /// </summary>
-[Collection("PersistedStateCache")]
+[Collection("ApplicationPersistedScope")]
 public class PersistedMemoryPressureSourceTests
 {
     private sealed class FakeSource

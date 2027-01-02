@@ -31,7 +31,9 @@ public sealed partial class ReactorRoot
     // from its ancestor providers just for that call, so the core's UseContext and skip gate read them.
     private readonly ContextScope _contextScope = new();
     private readonly List<Node> _dirty = [];
-    private readonly List<Node> _effectQueue = [];
+    // Components whose effects run after the commit, in the order they rendered: the core's queue, WinUI's too
+    // (spec 901 §13.8).
+    private readonly EffectQueue<QueuedEffect> _effectQueue = new();
     private readonly List<Node> _restoreQueue = [];
 
     // The top-most natives of the subtrees unmounted in this pass, released once their hosts have
@@ -847,7 +849,7 @@ public sealed partial class ReactorRoot
 
     /// <summary>
     /// Renders a component, function or memo node through the core's render kernel (spec 901 §13)
-    /// and reconciles what it rendered. Its effects run after the commit, deepest first.
+    /// and reconciles what it rendered. Its effects run after the commit, in render order (spec 901 §13.8).
     /// </summary>
     private void RenderNode(Node node, ComponentRenderMode mode = ComponentRenderMode.Update)
     {
@@ -860,9 +862,12 @@ public sealed partial class ReactorRoot
         var pushed = PushProviders(node);
         var outer = _owner.Rendering;
         _owner.Rendering = node;
+        // The core's thread-static render scope, which BeginRender sets: restored, so a render entered from
+        // another one (another root, or another renderer) doesn't leave this root's scope behind.
+        var outerScope = ContextScope.Current;
         try
         {
-            var host = new KernelHost();
+            var host = new KernelHost { Node = node, Effects = _effectQueue };
             ComponentRenderKernel.TryRender(ref host, node, node.Element, mode, node.Rerender!, _contextScope, _owner, out rendered);
         }
         catch
@@ -874,6 +879,7 @@ public sealed partial class ReactorRoot
         finally
         {
             _owner.Rendering = outer;
+            ContextScope.Current = outerScope;
             if (pushed > 0) _contextScope.Pop(pushed);
         }
 
@@ -888,7 +894,12 @@ public sealed partial class ReactorRoot
         if (node.Element is MemoElement memo) node.MemoDependencies = memo.Dependencies;
         node.RenderedElement = rendered;
         ReconcileChildren(node, (Element?[])[(Element?)rendered]);
-        if (context.HasPendingEffects) _effectQueue.Add(node);
+    }
+
+    /// <summary>A component whose effects wait for the commit, and the render that queued them.</summary>
+    private readonly record struct QueuedEffect(Node Node, int Render) : IQueuedEffect
+    {
+        ComponentNode IQueuedEffect.Node => Node;
     }
 
     /// <summary>The core's skip gate for a component or memo node, with its context values in scope.</summary>
@@ -949,6 +960,11 @@ public sealed partial class ReactorRoot
     /// </summary>
     private struct KernelHost : IComponentRenderHost
     {
+        internal Node Node;
+        internal EffectQueue<QueuedEffect> Effects;
+        /// <summary>What <see cref="EffectQueue{TEntry}.BeginRender"/> returned for the attempt under way.</summary>
+        private int _render;
+
         public readonly ReactorElement? Render(ReactorComponent? component, IRenderFunctionElement? function, RenderContext context)
         {
             var rendered = component is not null ? component.Render() : function!.Render(context);
@@ -956,7 +972,20 @@ public sealed partial class ReactorRoot
             return rendered;
         }
 
-        public readonly void FlushEffects(RenderContext context) { }
+        // Each attempt (the hot-reload retry is a second one) is a render of its own: the effects an earlier
+        // one queued don't run any more.
+        public void BeginAttempt() => _render = EffectQueue<QueuedEffect>.BeginRender(Node);
+
+        // Upstream sync 2 (issue #1918, WinUI's rule): the built-in hooks' UseRenderEffect subscriptions run
+        // right after the render, so a change raised while the children render and mount isn't missed, and
+        // what a render acquired is released even when the render is discarded. The component's own effects
+        // are queued here, before its output is reconciled, and run after the commit in that order: a parent
+        // before its children (RunEffects).
+        public readonly void FlushEffects(RenderContext context)
+        {
+            context.FlushRenderEffects();
+            Effects.TryAdd(new(Node, _render));
+        }
         public readonly bool UnderBoundary => true;
         public readonly bool IsPropagating(Exception error) => false;
         public readonly void OnRethrow(Exception error) { }
@@ -1047,11 +1076,14 @@ public sealed partial class ReactorRoot
             ReferenceEquals(oldElement, newElement) && !root.CrossesControlsSlotEdge(parent, oldElement, newElement);
         public bool ForceFullRenderActive => false;
         public bool ForceRenderThroughWrapper(Element newElement) => false;
-        public bool HasActiveContextValues => false;
+        public bool MayHaveChangedContext => false;
         public bool ShouldDeclineSkip(Node control) => false;
+        public bool ShouldDeclineSkip(Node control, Element skipped) => false;
+        public bool NeedsFullWalkWhenSkipped(Element child) => false;
         public bool NeedsRefreshOnSkip(Element oldElement, Element newElement) => false;
         public void RefreshSkippedChildState(Node control, Element oldElement, Element newElement) { }
         public void CountSkipped(int count) { }
+        public void CountDirtyOnlyPass() { }
 
         public bool TryGetChangedIndices(Element[] oldChildren, Element[] newChildren, out int[] changedIndices)
         {
@@ -1941,35 +1973,54 @@ public sealed partial class ReactorRoot
                 return;
             }
 
-            // Deepest first, so a child's effects run before any ancestor's, even when the two
-            // rendered separately because a memoized component between them was skipped.
-            var batch = _effectQueue.OrderByDescending(static node => node.Depth).ToArray();
+            // In the order the components rendered, a parent before its children, as on WinUI (spec 901
+            // §13.8). A component that rendered again since it was queued runs at its latest render's place.
+            var batch = new QueuedEffect[_effectQueue.Count];
+            var count = 0;
+            for (var i = 0; i < _effectQueue.Count; i++)
+                if (_effectQueue.IsCurrent(i)) batch[count++] = _effectQueue[i];
             _effectQueue.Clear();
-            foreach (var node in batch)
+            // Every effect of the batch runs before any failure is delivered, as on WinUI (Reconciler.Effects.cs,
+            // spec 901 §13.7): a parent's effect that throws doesn't keep its descendants' effects from running.
+            // Delivering it then shows the boundary's fallback, which unmounts them and runs their cleanups.
+            List<(QueuedEffect Effect, Exception Error)>? failures = null;
+            foreach (var effect in batch.AsSpan(0, count))
             {
-                if (node.Unmounted) continue;
+                var node = effect.Node;
+                // Rendered again since it was queued (an earlier effect rendered the root synchronously): its
+                // effects belong to that render, which queued it again.
+                if (node.Unmounted || node.Renders != effect.Render) continue;
                 try
                 {
                     node.HookContext!.FlushEffects();
                 }
                 catch (Exception ex)
                 {
-                    try
-                    {
-                        var boundary = RouteToBoundary(node, ex);
-                        var hosts = new HashSet<Node>();
-                        var syncRoot = false;
-                        if (NearestHost(boundary) is { } host) hosts.Add(host);
-                        else syncRoot = true;
-                        SyncHosts(hosts, ref syncRoot);
-                        if (syncRoot) SyncRoot();
-                        ReleaseRemoved();
-                    }
-                    catch (Exception unhandled)
-                    {
-                        FailRoot(unhandled);
-                        return;
-                    }
+                    (failures ??= []).Add((effect, ex));
+                }
+            }
+            if (failures is null) continue;
+            foreach (var ((node, render), error) in failures)
+            {
+                // A failure below a boundary an earlier one already replaced is gone with its subtree; one whose
+                // component has rendered again since (a later effect rendered the root) is superseded by that
+                // render, as on WinUI: neither is shown.
+                if (node.Unmounted || node.Renders != render) continue;
+                try
+                {
+                    var boundary = RouteToBoundary(node, error);
+                    var hosts = new HashSet<Node>();
+                    var syncRoot = false;
+                    if (NearestHost(boundary) is { } host) hosts.Add(host);
+                    else syncRoot = true;
+                    SyncHosts(hosts, ref syncRoot);
+                    if (syncRoot) SyncRoot();
+                    ReleaseRemoved();
+                }
+                catch (Exception unhandled)
+                {
+                    FailRoot(unhandled);
+                    return;
                 }
             }
         }

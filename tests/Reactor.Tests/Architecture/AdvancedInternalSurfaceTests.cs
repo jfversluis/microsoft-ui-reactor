@@ -103,9 +103,23 @@ public class AdvancedInternalSurfaceTests
         // ── Framework-level operations ────────────────────────────────────────
         // (ReactorEventSource, DiagnosticLog/LogCategory and the component Context moved to the
         // neutral core in spec 901; they are pinned in ApprovedNeutralCoreSurface below.)
+        // The DataGrid's default load-error placeholder reads ErrorFallback.ShowsDetails so it
+        // shows exception text under the same Debug-or-debugger rule as the built-in render-error
+        // fallback (issue #1291); there is no public "show error details" query. Only that read:
+        // RenderErrorFallbackCallSiteTests fails if Advanced calls a detailed builder or
+        // OverrideDetails.
+        "type: Microsoft.UI.Reactor.Core.ErrorFallback",
         "member: Microsoft.UI.Reactor.Controls.ReflectionTypeMetadataProvider::BuildInitOnlySetter",
         "member: Microsoft.UI.Reactor.Controls.Validation.ValidationContext::ClearInternal",
         "member: Microsoft.UI.Reactor.ReactorApp::OpenWindowCore",
+        // DataGridState.LoadDataAsync pages a grid state that no rendered DataGrid owns
+        // (headless tests, issue #1819) through the same hook state UseDataSource drives, with no
+        // QueryCache. There is no render context to call the public hook from.
+        "type: Microsoft.UI.Reactor.Data.DetachedDataSourceResource`1",
+        // DataGridState tells loaded rows from placeholders by page occupancy, which a null
+        // check can't do for value-type rows, and scans only loaded rows for a key (#1819).
+        "member: Microsoft.UI.Reactor.Core.InfiniteResource`1::IsRowLoaded",
+        "member: Microsoft.UI.Reactor.Core.InfiniteResource`1::LoadedRows",
 
         // ── Performance hooks ─────────────────────────────────────────────────
         "member: Microsoft.UI.Reactor.Core.ElementFactory`1::ShouldSkipRefresh",
@@ -158,7 +172,12 @@ public class AdvancedInternalSurfaceTests
         // helper and DEBUG mirror; there is no public warning-emission API.
         "type: Microsoft.UI.Reactor.Core.Diagnostics.DiagnosticLog",
         "type: Microsoft.UI.Reactor.Core.Diagnostics.LogCategory",
-        "member: Microsoft.UI.Reactor.Core.ReactorComponent::get_Context");
+        "member: Microsoft.UI.Reactor.Core.ReactorComponent::get_Context",
+        // The DataGrid and Win2D hooks acquire while rendering (cached pages, draw state) or subscribe
+        // to a source outside the tree, so their cleanup and subscription can't wait for the commit
+        // like UseEffect's (issue #1918). App code has no equivalent; UseEffect covers its needs.
+        // RenderContext lives in the neutral core (spec 901), so the entry is here, not in ApprovedSurface.
+        "member: Microsoft.UI.Reactor.Core.RenderContext::UseRenderEffect");
 
     /// <summary>
     /// Spec 901: the framework-neutral core grants Reactor.Advanced internals too (it mirrors

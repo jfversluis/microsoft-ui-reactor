@@ -137,7 +137,8 @@
         { "file": "testing.md", "label": "Testing" },
         { "file": "performance.md", "label": "Performance" },
         { "file": "packaging.md", "label": "Packaging" },
-        { "file": "native-aot.md", "label": "Native AOT" }
+        { "file": "native-aot.md", "label": "Native AOT" },
+        { "file": "security.md", "label": "Security" }
       ]
     },
     {
@@ -355,7 +356,12 @@
       ]
     },
     {
-      "dir": "reference/01-hooks/09-(focus)",
+      "dir": "reference/01-hooks/09-(animation)",
+      "title": "Animation",
+      "pages": [{ "file": "reference/hooks/UseAnimatedValue.md", "label": "UseAnimatedValue" }]
+    },
+    {
+      "dir": "reference/01-hooks/10-(focus)",
       "title": "Focus and element refs",
       "pages": [
         { "file": "reference/hooks/UseElementFocus.md", "label": "UseElementFocus" },
@@ -365,18 +371,13 @@
       ]
     },
     {
-      "dir": "reference/01-hooks/10-(navigation)",
+      "dir": "reference/01-hooks/11-(navigation)",
       "title": "Navigation",
       "pages": [
         { "file": "reference/hooks/UseNavigation.md", "label": "UseNavigation" },
         { "file": "reference/hooks/UseNavigationLifecycle.md", "label": "UseNavigationLifecycle" },
         { "file": "reference/hooks/UseSystemBackButton.md", "label": "UseSystemBackButton" }
       ]
-    },
-    {
-      "dir": "reference/01-hooks/11-(tools)",
-      "title": "Developer tools",
-      "pages": [{ "file": "reference/hooks/UseDevtools.md", "label": "UseDevtools" }]
     },
     {
       "dir": "reference/01-hooks/12-(docking)",
@@ -546,6 +547,7 @@
       "pages": [
         { "file": "reference/layout/index.md", "label": "Overview" },
         { "file": "reference/layout/attached.md", "label": "Attached layout properties" },
+        { "file": "reference/layout/fit-parent.md", "label": "FitParent options" },
         { "file": "reference/layout/flex-enums.md", "label": "Flex enums" }
       ],
       "glob": "reference/layout/*.md"

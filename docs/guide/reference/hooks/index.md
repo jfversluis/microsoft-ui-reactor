@@ -29,7 +29,7 @@ Hooks that run side effects or cache values between renders.
 | Hook | Description |
 | --- | --- |
 | [`UseCallback`](UseCallback.md) | Returns a stable callback reference that doesn't change between renders. |
-| [`UseEffect`](UseEffect.md) | Runs a side effect after render. |
+| [`UseEffect`](UseEffect.md) | Runs a side effect after render, once the whole render pass is applied to WinUI. |
 | [`UseMemo`](UseMemo.md) | Memoizes a computed value, recomputing only when dependencies change. |
 | [`UseMemoCells`](UseMemoCells.md) | Memoize cell construction for `items`. |
 | [`UseMemoCellsByIndex`](UseMemoCellsByIndex.md) | Memoize cell construction when the data source already knows which indices changed. |
@@ -108,6 +108,14 @@ Hooks that follow the system theme and accessibility settings.
 | [`UseIsDarkTheme`](UseIsDarkTheme.md) | Convenience wrapper — returns `true` when the app-global color scheme is `ColorScheme.Dark`. |
 | [`UseReducedMotion`](UseReducedMotion.md) | Returns `true` when the user or system prefers reduced motion (e.g., Windows "Show animations" is off, or `SPI_GETCLIENTAREAANIMATION` returns false). |
 
+## Animation
+
+Hooks that animate a value from one render to the next.
+
+| Hook | Description |
+| --- | --- |
+| [`UseAnimatedValue`](UseAnimatedValue.md) | Returns a value that eases toward `target` once per rendered frame, and re-renders the component on each step until the value lands on the target. |
+
 ## Focus and element refs
 
 Hooks that move focus or reach a mounted control.
@@ -128,14 +136,6 @@ Hooks for page navigation and the system back button.
 | [`UseNavigation`](UseNavigation.md) | Child mode: retrieves an ancestor's `NavigationHandle<TRoute>` from context. |
 | [`UseNavigationLifecycle`](UseNavigationLifecycle.md) | Registers lifecycle callbacks that fire during navigation events. |
 | [`UseSystemBackButton`](UseSystemBackButton.md) | Subscribes to Alt+Left and VirtualKey.GoBack keyboard events on the given window's content to call `NavigationHandle.GoBack`. |
-
-## Developer tools
-
-Hooks for the Reactor developer tools.
-
-| Hook | Description |
-| --- | --- |
-| [`UseDevtools`](UseDevtools.md) | Returns `true` when the current process is running with the in-app devtools UI enabled. |
 
 ## Docking
 
