@@ -612,6 +612,43 @@ public static class DesktopPlatform
     }
 
     /// <summary>
+    /// The premise of keys sent in process (<see cref="MacKey"/>): AppKit delivers them to the key window of an active
+    /// app. A locked screen keeps <see cref="MacActivate"/> from activating it, and every key then goes nowhere
+    /// (Desktop_TabOrder_Apple read "e4 e4 e4 e4 e4" on a locked Mac: the flake ledger, round 4). Waits up to 2 s for the
+    /// app to be active, then skips the fixture as inconclusive, naming the session's lock state, if it isn't.
+    /// </summary>
+    public static async Task RequireMacActive(FixtureContext c, string what)
+    {
+#if MACCATALYST
+        for (var i = 0; i < 20 && MsgBool(NSApp, Sel("isActive")) == 0; i++) await c.Settle(100);
+        if (MsgBool(NSApp, Sel("isActive")) != 0) return;
+        throw new SkipException($"inconclusive: the app isn't active ({MacSessionState()}), so {what} would reach no window");
+#else
+        await Task.CompletedTask;
+#endif
+    }
+
+#if MACCATALYST
+    [DllImport(CG)] private static extern IntPtr CGSessionCopyCurrentDictionary();
+
+    /// <summary>The login session's lock state, as Quartz reports it (CGSSessionScreenIsLocked).</summary>
+    public static string MacSessionState()
+    {
+        var session = CGSessionCopyCurrentDictionary();
+        if (session == IntPtr.Zero) return "no login session";
+        try
+        {
+            var dictionary = ObjCRuntime.Runtime.GetNSObject<Foundation.NSDictionary>(session);
+            return dictionary?["CGSSessionScreenIsLocked"] is Foundation.NSNumber { BoolValue: true } ? "the screen is locked" : "the screen isn't locked";
+        }
+        finally
+        {
+            CFRelease(session);
+        }
+    }
+#endif
+
+    /// <summary>
     /// Makes this app inactive (I15: a menu-bar change while inactive): hides it, so another application becomes frontmost.
     /// <see cref="MacActivate"/> brings it back.
     /// </summary>

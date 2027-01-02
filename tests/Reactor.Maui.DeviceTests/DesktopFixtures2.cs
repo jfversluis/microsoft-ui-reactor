@@ -710,6 +710,7 @@ public static partial class Fixtures
             var restore = DesktopPlatform.MacActivate();
             try
             {
+                await DesktopPlatform.RequireMacActive(c, "the Tab keys");
                 var rtl = false;
                 var showE2 = true;
                 var shadow = false;
