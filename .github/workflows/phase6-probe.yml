@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [calculator, weathertwentyone]
+        app: [developerbalance]
     env:
       APP: ${{ matrix.app }}
     steps:
@@ -17,24 +17,31 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 11.0.x
-      - name: The pinned original, patched
+      - name: The pinned original (unpatched; DeveloperBalance has no patch yet)
         shell: bash
-        run: source parity/ci/app-env.sh $APP && parity/ci/fetch-original.sh parity/originals/maui-samples "$SUBTREE" parity/apps/$APP/original.patch "$PROJ_DIR" "$(cygpath -u "$RUNNER_TEMP")/orig/maui-samples"
+        run: |
+          T="$(cygpath -u "$RUNNER_TEMP")"; sha=$(git ls-tree HEAD parity/originals/maui-samples | awk '{print $3}')
+          git clone -q --filter=blob:none --no-checkout "$(git config -f .gitmodules submodule.parity/originals/maui-samples.url)" "$T/orig/maui-samples"
+          git -C "$T/orig/maui-samples" sparse-checkout set --cone 11.0/Apps/DeveloperBalance; git -C "$T/orig/maui-samples" checkout -q $sha
       - name: Install the maui workload
         shell: bash
         run: for i in 1 2 3; do dotnet workload install maui && exit 0; sleep 120; done; exit 1
       - name: Build (Release, unpackaged, self-contained)
         shell: bash
         run: |
-          source parity/ci/app-env.sh $APP; T="$(cygpath -u "$RUNNER_TEMP")"
-          dotnet build "$T/orig/maui-samples/$CSPROJ" -f net11.0-windows10.0.19041.0 -c Release -p:TargetFrameworks=net11.0-windows10.0.19041.0 -p:MauiVersion=11.0.0 -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -p:GenerateAppxPackageOnBuild=false -nologo -v:q
+          T="$(cygpath -u "$RUNNER_TEMP")"
+          dotnet build "$T/orig/maui-samples/11.0/Apps/DeveloperBalance/DeveloperBalance.csproj" -f net11.0-windows10.0.19041.0 -c Release -p:TargetFrameworks=net11.0-windows10.0.19041.0 -p:MauiVersion=11.0.0 -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -p:GenerateAppxPackageOnBuild=false -nologo -v:q
       - name: Probe
         shell: powershell
         run: |
-          $asm = if ($env:APP -eq 'calculator') { 'Calculator' } else { 'WeatherTwentyOne' }
-          $first = if ($env:APP -eq 'calculator') { 'calc_equals' } else { 'w21_current_temp' }
-          $exe = (Get-ChildItem "$env:RUNNER_TEMP/orig/maui-samples" -Recurse -Filter "$asm.exe" | Where-Object FullName -like '*bin*Release*' | Select-Object -First 1).FullName
-          & parity/ci/phase6-win-probe.ps1 -Exe $exe -FirstId $first -Out "$env:GITHUB_WORKSPACE\out" -Runs 6
+          $exe = (Get-ChildItem "$env:RUNNER_TEMP/orig/maui-samples" -Recurse -Filter "DeveloperBalance.exe" | Where-Object FullName -like '*bin*Release*' | Select-Object -First 1).FullName
+          New-Item -ItemType Directory -Force out | Out-Null
+          for ($r = 1; $r -le 3; $r++) {
+            $p = Start-Process $exe -PassThru; Start-Sleep 15; $p.Refresh()
+            "run $r exited $($p.HasExited) exitcode $(if ($p.HasExited) { $p.ExitCode }) window '$($p.MainWindowTitle)' handle $($p.MainWindowHandle) private $([math]::Round($p.PrivateMemorySize64/1MB,1)) MB" | Tee-Object -Append out/summary.txt
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }; Start-Sleep 2
+          }
+          Get-WinEvent -LogName Application -MaxEvents 30 -ErrorAction SilentlyContinue | Where-Object { $_.Message -like '*DeveloperBalance*' } | Select-Object -First 5 | ForEach-Object { $_.Message } | Out-File out/events.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
