@@ -48,6 +48,18 @@ public static class FlowEvaluation
         return f;
     }
 
+    /// <summary>Rev 3.7: what makes a calibration session unusable — the original must run clean there as in a run (PF7):
+    /// an error, **every failed expectation**, an unsettled capture, a skipped step.</summary>
+    public static IReadOnlyList<string> CalibrationErrors(string flow, int session, SideOutcome o)
+    {
+        var e = new List<string>();
+        if (o.Error is not null) e.Add($"{flow} #{session}: {o.Error}");
+        e.AddRange(o.FailedExpectations.Select(x => $"{flow} #{session}: expectation failed: {x}"));
+        e.AddRange(o.Unsettled.Select(u => $"{flow} #{session}: {u} unsettled (PF5)"));
+        e.AddRange(o.Skipped.Select(sk => $"{flow} #{session}: step {sk} skipped (PF3)"));
+        return e;
+    }
+
     /// <summary>J2: does any enabled oracle fail on the checkpoints both sides completed — the exact oracles after the
     /// known-missing excuse, and pixels judged with the run's thresholds when pixels are enabled?</summary>
     public static bool AnyOracleFails(IEnumerable<CapturePair> pairs, ManifestFile manifest, IReadOnlySet<Oracle> enabled, Thresholds? thresholds,

@@ -47,7 +47,8 @@ public sealed class FixtureRoot : Component
             Button(FixtureData.TargetText(f), () => { }).IsEnabled(!f).AutomationId("fx_target"),
             Button("Flip", Flip).AutomationId("fx_flip"),
             Button("Next tab", () => setTab(1)).AutomationId("fx_flip_tab"),
-            Button("Identity", () => setTab(2)).AutomationId("fx_go_identity")).Padding(12))) with { AutomationId = "fx_page_fields" };
+            Button("Identity", () => setTab(2)).AutomationId("fx_go_identity"),
+            Label("").Semantics(description: FixtureData.LaunchDescription()).AutomationId("fx_launch")).Padding(12))) with { AutomationId = "fx_page_fields" };
 
         // The same layout as the XAML variant (a star row), so the list virtualizes and recycles (V-3); item ids are bound
         // keys (spec 909 PI4.1), one per item: fx_item_00, fx_item_01, …

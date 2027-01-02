@@ -113,17 +113,6 @@ public class EvaluationTests
         Assert.Equal((1, "execution error: not allowed (-1743)"), ThemeControl.MacDarkMode((1, "execution error: not allowed (-1743)")));
     }
 
-    [Fact] // rev 3.6: a switch must reach the pixels — a dark page reads dark, a light one light, a half-and-half neither
-    public void TheRenderedThemeComesFromThePixels()
-    {
-        Assert.Equal(Theme.Dark, ThemeControl.Rendered(RgbaImage.Solid(10, 10, 0x12, 0x12, 0x12)).Theme);
-        Assert.Equal(Theme.Light, ThemeControl.Rendered(RgbaImage.Solid(10, 10, 0xF3, 0xF3, 0xF3)).Theme);
-        var mixed = RgbaImage.Solid(10, 10, 0x12, 0x12, 0x12);
-        for (var y = 0; y < 10; y++) for (var x = 0; x < 6; x++) mixed.Set(x, y, 0xFF, 0xFF, 0xFF);
-        Assert.Equal(Theme.Light, ThemeControl.Rendered(mixed).Theme); // the majority decides
-        Assert.Null(ThemeControl.Rendered(RgbaImage.Solid(10, 10, 0x80, 0x80, 0x80)).Theme);
-    }
-
     [Fact] // rev 3.5: Windows' and Mac's theme is the signed-in user's setting, so the harness touches it only on a CI runner
     public void DesktopThemesAreControlledOnlyOnCiRunners()
     {

@@ -24,6 +24,8 @@
             <Button AutomationId="fx_flip" Text="Flip" Clicked="OnFlip" />
             <Button AutomationId="fx_flip_tab" Text="Next tab" Clicked="OnNextTab" />
             <Button AutomationId="fx_go_identity" Text="Identity" Clicked="OnIdentity" />
+            <!-- rev 3.7: the launch configuration for the harness to verify (no text, so nothing drawn; not in the manifest) -->
+            <Label x:Name="Launch" AutomationId="fx_launch" />
         </VerticalStackLayout>
     </ScrollView>
 </ContentPage>

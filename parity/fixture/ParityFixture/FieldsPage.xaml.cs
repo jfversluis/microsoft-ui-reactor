@@ -7,6 +7,7 @@ public partial class FieldsPage : ContentPage
     public FieldsPage()
     {
         InitializeComponent();
+        SemanticProperties.SetDescription(Launch, FixtureData.LaunchDescription());
         ApplyMutant();
     }
 

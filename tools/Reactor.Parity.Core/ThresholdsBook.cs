@@ -16,11 +16,70 @@ public sealed record ThresholdsEntry(string Profile, string Platform, string Cal
     /// <summary>Rev 3.6: every pixel-only negative control of the calibration run, re-judged at these thresholds, with its
     /// margin; calibration fails for the profile if one required Caught isn't.</summary>
     public IReadOnlyList<ControlMargin> Controls { get; init; } = [];
+
+    /// <summary>Rev 3.7: each validated theme sentinel (<c>app:id</c>) and its calibrated minimum move.</summary>
+    public IReadOnlyDictionary<string, double> ThemeSentinels { get; init; } = new Dictionary<string, double>();
 }
 
 /// <summary>A pixel-only negative control judged at a profile's calibrated thresholds (rev 3.6): caught or not, and its
 /// margin — the largest ratio of a branch's value to its threshold (above 1 is caught).</summary>
-public sealed record ControlMargin(string App, string Name, bool Caught, double Margin, string Detail);
+public sealed record ControlMargin(string App, string Name, bool Caught, double Margin, string Detail)
+{
+    /// <summary>Rev 3.7: caught, but by less than the mutant ladder's 4× (§4.5) — reported and flagged, not failed.</summary>
+    public bool BelowLadder => Caught && Margin < 4;
+}
+
+/// <summary>§4.3a (rev 3.7): the pixel-only negative controls a profile's calibration must re-judge — exactly the set the
+/// registries declare for the platform — and their judgement from the calibration run's own reports.</summary>
+public static class PixelControls
+{
+    /// <summary>Every mandatory app's control that applies to the platform, is required Caught there and is caught by
+    /// pixels there (its alias included).</summary>
+    public static IReadOnlyList<(string App, string Name)> Expected(IReadOnlyDictionary<string, IReadOnlyList<MutantSpec>> registries, string platform) =>
+        registries.OrderBy(r => r.Key, StringComparer.Ordinal)
+            .SelectMany(r => r.Value.Where(m => m.AppliesTo(platform) && m.Required(platform) == "Caught" && m.OracleFor(platform) == Oracle.Pixels)
+                .Select(m => (r.Key, m.Name)))
+            .ToList();
+
+    /// <summary>A control run found in the calibration run: its app, name, report and a loader for its images (by the
+    /// report's relative path; null when missing).</summary>
+    public sealed record Found(string App, string Name, Report Report, Func<string, RgbaImage?> Image);
+
+    /// <summary>Each expected control must be present exactly once, of this profile, with every checkpoint reached and
+    /// settled and pixel evidence whose images load, and caught at the thresholds. Anything else is a problem.</summary>
+    public static (IReadOnlyList<ControlMargin> Margins, IReadOnlyList<string> Problems) Judge(
+        IReadOnlyList<(string App, string Name)> expected, IReadOnlyList<Found> found, string profile, Thresholds t)
+    {
+        var margins = new List<ControlMargin>();
+        var problems = new List<string>();
+        foreach (var (app, name) in expected)
+        {
+            var at = $"{app}/{name}";
+            var runs = found.Where(f => f.App == app && f.Name == name).ToList();
+            if (runs.Count != 1) { problems.Add($"{at}: {(runs.Count == 0 ? "missing" : $"present {runs.Count} times")}"); continue; }
+            var r = runs[0].Report;
+            if (r.Header.ProfileHash != profile) { problems.Add($"{at}: of profile {r.Header.ProfileHash}, not {profile}"); continue; }
+            var unclean = r.Checkpoints.Where(c => !c.Reached || c.Unsettled).Select(c => $"{c.Flow}/{c.Checkpoint}").ToList();
+            if (unclean.Count > 0) { problems.Add($"{at}: unreached or unsettled evidence at {string.Join(", ", unclean)}"); continue; }
+            var withPixels = r.Checkpoints.Where(c => c.Pixels is not null).ToList();
+            if (withPixels.Count == 0) { problems.Add($"{at}: no pixel evidence"); continue; }
+            var cps = new List<(string, double?)>();
+            var missingImage = false;
+            foreach (var c in withPixels)
+            {
+                var o = runs[0].Image(c.Pixels!.Original);
+                var p = runs[0].Image(c.Pixels.Port);
+                if (o is null || p is null) { missingImage = true; break; }
+                cps.Add(($"{c.Flow}/{c.Checkpoint}", ControlMargins.Margin(o, p, t)));
+            }
+            if (missingImage) { problems.Add($"{at}: its evidence's images are missing"); continue; }
+            var m = ControlMargins.Judge(app, name, cps);
+            margins.Add(m);
+            if (!m.Caught) problems.Add($"{at}: not caught at tol {t.Tol} ({m.Detail})");
+        }
+        return (margins, problems);
+    }
+}
 
 public static class ControlMargins
 {

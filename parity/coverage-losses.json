@@ -41,9 +41,9 @@
   },
   {
     "id": "loss:runtime-theme-switch",
-    "platforms": ["ios", "android"],
+    "platforms": ["ios", "android", "macCatalyst", "windows"],
     "what": "an app's appearance after a runtime theme switch without a relaunch",
-    "why": "SetTheme relaunches the app in the target theme on Android and iOS (rev 3.5), so both apps are compared as launched in that theme; a runtime switch is not exercised. Android's runtime night switch leaves plain MAUI's page background stale (a runtime-switch artifact); Reactor's behaviour there is fixed in the renderer by impl-4f3, with device fixtures",
+    "why": "SetTheme relaunches the app in the target theme on every platform (Android and iOS rev 3.5; Windows and Mac Catalyst on CI runners, rev 3.6), so both apps are compared as launched in that theme; a runtime switch is not exercised. Android's runtime night switch leaves plain MAUI's page background stale (a runtime-switch artifact); Reactor's behaviour there is fixed in the renderer by impl-4f3, with device fixtures",
     "evidence": "impl-4f3's V-15 Android characterization (2027-01-01); spec 909 §0.17",
     "control": "none in the harness (not exercised); the renderer's device fixtures cover the runtime switch"
   },

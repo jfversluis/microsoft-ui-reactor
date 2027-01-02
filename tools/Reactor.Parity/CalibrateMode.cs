@@ -18,6 +18,8 @@ public static class CalibrateMode
         // V-14: a calibration counts only when every flow finished in every session; a flow that failed is listed and
         // fails the calibration (5-1: WeatherTwentyOne's favorites failed 10/10 and calibration still exited 0).
         var errors = new List<string>();
+        var themeReadings = new List<ThemeReading>();
+        IReadOnlyList<string> sentinels = [];
         void Fail(string e) { errors.Add(e); Console.Error.WriteLine(e); }
         if (a.Optional("captures") is null)
         {
@@ -31,7 +33,9 @@ public static class CalibrateMode
             var manifest = RunMode.LoadManifest(a.Get("manifest"));
             var matrix = a.Optional("observability") is { } o ? ObservabilityMatrix.Load(File.ReadAllText(o)) : ObservabilityMatrix.Empty;
             var idiom = Enum.Parse<Idiom>(a.Get("idiom", platform is PlatformKind.Windows or PlatformKind.MacCatalyst ? "Desktop" : "Phone"), ignoreCase: true);
-            var flows = FlowDiscovery.Discover(Assembly.LoadFrom(Path.GetFullPath(a.Get("flows"))));
+            var flowsAssembly = Assembly.LoadFrom(Path.GetFullPath(a.Get("flows")));
+            var flows = FlowDiscovery.Discover(flowsAssembly);
+            sentinels = FlowDiscovery.ThemeSentinels(flowsAssembly);
             StatusBar.Normalize(platform, a.Optional("udid"));
             for (int i = 1; i <= n; i++)
                 foreach (var (name, build) in FlowDiscovery.Select(flows, null, platform.ToString()))
@@ -40,20 +44,23 @@ public static class CalibrateMode
                     // PR1 (J4): light before every launch, verified
                     try { DeviceTheme.EnsureLaunchTheme(platform, a.Optional("udid")); }
                     catch (ThemeException ex) { Fail($"{name} #{i}: theme: {ex.Message}"); continue; }
-                    var env = clock.Before(baseEnv);
+                    IReadOnlyDictionary<string, string> env;
+                    try { env = clock.Before(baseEnv); }
+                    catch (ClockException ex) { Fail($"{name} #{i}: {ex.Message}"); continue; }
                     try { d = Sessions.Create(platform, target, env, maximize: true); }
                     catch (Exception ex) { Fail($"{name} #{i}: session: {ex.Message.Split('\n')[0]}"); continue; }
                     var runner = new FlowRunner(d, platform, manifest, matrix, bundle, Path.Combine(capturesRoot, name, $"{i:00}"))
                     {
-                        LaunchEnv = env, NewSession = old => Sessions.Recreate(old, platform, target, env),
+                        LaunchEnv = env, ThemeSentinelIds = sentinels,
+                        PrepareLaunch = () => clock.Before(baseEnv),
+                        NewSession = old => Sessions.Recreate(old, platform, target, clock.Before(baseEnv)),
                     };
                     try
                     {
                         d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
                         var r = runner.Run(name, build(new FlowBuilder(idiom)));
-                        if (r.Error is not null) Fail($"{name} #{i}: {r.Error}");
-                        foreach (var u in r.Unsettled) Fail($"{name} #{i}: {u} unsettled (PF5)");
-                        foreach (var sk in r.Skipped) Fail($"{name} #{i}: step {sk} skipped (PF3)");
+                        foreach (var e in FlowEvaluation.CalibrationErrors(name, i, r.Outcome)) Fail(e);
+                        themeReadings.AddRange(r.ThemeReadings);
                     }
                     finally { Sessions.Close(runner.Driver); }
                 }
@@ -89,6 +96,8 @@ public static class CalibrateMode
             unstable = result.Unstable,
             failure = result.Failure,
             flowErrors = errors,
+            themeSentinels = sentinels,
+            themeReadings,
             noiseAtTol0 = noise,
         }, ReportWriter.Json));
         Console.WriteLine(result.Failure is null ? $"thresholds {result.Thresholds}; unstable: {string.Join(", ", result.Unstable)}" : $"calibration failed: {result.Failure}");

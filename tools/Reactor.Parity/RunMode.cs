@@ -55,7 +55,9 @@ public static class RunMode
         var known = a.Optional("known-missing") is { } kmPath ? KnownMissing.Load(File.ReadAllText(kmPath)) : [];
         var skipsPath = a.Get("skips", "parity/skip-inventory.json");
         var skipInventory = File.Exists(skipsPath) ? GateChecks.LoadSkips(File.ReadAllText(skipsPath)) : [];
-        var flows = FlowDiscovery.Discover(Assembly.LoadFrom(Path.GetFullPath(a.Get("flows"))));
+        var flowsAssembly = Assembly.LoadFrom(Path.GetFullPath(a.Get("flows")));
+        var flows = FlowDiscovery.Discover(flowsAssembly);
+        var sentinels = FlowDiscovery.ThemeSentinels(flowsAssembly);
         var only = a.Optional("flow");
 
         // PX2, unless --no-status-bar (PC-sb's control: the clock must then make pixels fail across a minute boundary).
@@ -71,12 +73,30 @@ public static class RunMode
         // (step "Flow") with an approver, like a skipped step; then it's listed under coverage
         foreach (var f in FlowDiscovery.NotRunOn(flows, only, platform.ToString()))
             failures.Add(FlowDiscovery.SkippedFlow(appName, platform.ToString(), f));
+        // rev 3.7: the theme oracle — a sentinel's calibrated minimum from the profile's record (the floor, noted, when the
+        // run has no calibrated profile); a post-switch checkpoint with no validated sentinel is named coverage
+        var sentinelApp = appName.StartsWith("fixture", StringComparison.Ordinal) ? "fixture" : appName;
+        double? SentinelMinimum(string id) => pixels.Entry is { } e ? (e.ThemeSentinels.TryGetValue($"{sentinelApp}:{id}", out var m) ? m : null) : ThemeSentinels.Floor;
+        IEnumerable<FlowFailure> ThemeVerdict(string flow, string side, FlowRunner.Result r)
+        {
+            var v = ThemeSentinels.Judge(r.ThemeReadings, r.PostSwitch, SentinelMinimum);
+            if (side == "original")
+            {
+                foreach (var cp in v.Invariant)
+                    coverage.Add(new(platform.ToString(), $"{flow}/{cp}", CoverageKind.Uncovered, "theme-invariant: no validated theme sentinel on this page (rev 3.7)"));
+                if (r.PostSwitch.Count > 0 && pixels.Entry is null) notes.Add($"{flow}: theme sentinels judged at the floor ({ThemeSentinels.Floor}): no calibrated profile");
+            }
+            return v.Failures.Select(f => new FlowFailure(appName, platform.ToString(), flow, side, side == "original" ? "flow-defect" : "expectation", $"theme: {f}"));
+        }
         foreach (var (name, build) in FlowDiscovery.Select(flows, only, platform.ToString()))
         {
             var steps = build(new FlowBuilder(idiom));
             FlowRunner.Result Side(string side, string app, IReadOnlyDictionary<string, string> launchEnv)
             {
-                var env = clock.Before(launchEnv);
+                IReadOnlyDictionary<string, string> env;
+                // rev 3.7: the clock fixture before every launch (and relaunch, below); a bucket it can't keep fails the side
+                try { env = clock.Before(launchEnv); }
+                catch (ClockException ex) { return new(name, [], [], [], $"ClockException: {ex.Message}") { SetupFailure = "clock" }; }
                 var dir = Path.Combine(outRoot, name, side);
                 // PR1 (rev 3.2, J4): light before every launch, applied and read back, so no theme carries over
                 try { DeviceTheme.EnsureLaunchTheme(platform, a.Optional("udid")); }
@@ -84,7 +104,12 @@ public static class RunMode
                 OpenQA.Selenium.Appium.AppiumDriver d;
                 try { d = Sessions.Create(platform, T(app), env, maximize: true); }
                 catch (Exception ex) { return new(name, [], [], [], $"{ex.GetType().Name}: session: {ex.Message.Split('\n')[0]}") { SetupFailure = "session" }; }
-                var runner = new FlowRunner(d, platform, manifest, matrix, bundle, dir) { LaunchEnv = env, NewSession = old => Sessions.Recreate(old, platform, T(app), env) };
+                var runner = new FlowRunner(d, platform, manifest, matrix, bundle, dir)
+                {
+                    LaunchEnv = env, ThemeSentinelIds = sentinels,
+                    PrepareLaunch = () => clock.Before(launchEnv),
+                    NewSession = old => Sessions.Recreate(old, platform, T(app), clock.Before(launchEnv)),
+                };
                 try
                 {
                     d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
@@ -110,8 +135,11 @@ public static class RunMode
                 }
             }
             var original = Retried("original", originalApp, originalEnv, _ => false);
-            // PF7: the original must run clean — a failure there is a flow defect, before any comparison (J1: structured).
-            var originalFailures = FlowEvaluation.SideFailures(appName, platform.ToString(), name, "original", original.Outcome);
+            if (original.Captures.FirstOrDefault() is { } first) { var img = RgbaImage.Load(first.Screenshot); pixels.Resolve(img.Width, img.Height); }
+            // PF7: the original must run clean — a failure there is a flow defect, before any comparison (J1: structured);
+            // rev 3.7: so must its theme switches, judged on the sentinels
+            var originalFailures = FlowEvaluation.SideFailures(appName, platform.ToString(), name, "original", original.Outcome)
+                .Concat(ThemeVerdict(name, "original", original)).ToList();
             failures.AddRange(originalFailures);
             if (originalFailures.Any(f => f.Kind != "skipped-step"))
             {
@@ -125,12 +153,12 @@ public static class RunMode
                     .Where(x => x.oc is not null)
                     .Select(x => new CapturePair(x.oc!.Observation, x.pc.Observation, () => RgbaImage.Load(x.oc.Screenshot), () => RgbaImage.Load(x.pc.Screenshot))),
                 manifest, enabled, pixels.Thresholds, platform.ToString(), known);
-            if (original.Captures.FirstOrDefault() is { } first) { var img = RgbaImage.Load(first.Screenshot); pixels.Resolve(img.Width, img.Height); }
             var port = Retried("port", portApp, portEnv, OraclesFail);
             if (port.Error is not null) notes.Add($"{name}: port: {port.Error}");
             // J1: every port failure is structured — an intermediate failed expectation fails the flow even when every
             // checkpoint afterwards matches
             failures.AddRange(FlowEvaluation.SideFailures(appName, platform.ToString(), name, "port", port.Outcome));
+            failures.AddRange(ThemeVerdict(name, "port", port));
             notes.AddRange(original.Notes.Select(n => $"{name}/original: {n}"));
             notes.AddRange(port.Notes.Select(n => $"{name}/port: {n}"));
             foreach (var oc in original.Captures)

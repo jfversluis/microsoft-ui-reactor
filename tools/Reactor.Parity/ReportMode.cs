@@ -13,7 +13,7 @@ namespace Microsoft.UI.Reactor.Parity;
 public static class ReportMode
 {
     // legs named <app>-<platform> (artifacts) or <app>-windows/…: the app is the directory's first segment before '-'
-    static string AppFromPath(string controlsJson)
+    internal static string AppFromPath(string controlsJson)
     {
         var parts = Path.GetFullPath(controlsJson).Replace('\\', '/').Split('/');
         var i = Array.FindLastIndex(parts, p => p == "controls" || p.EndsWith("-controls", StringComparison.Ordinal));

@@ -34,6 +34,10 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
         public string? FailedStep { get; init; }
         public string? SetupFailure { get; init; }
 
+        /// <summary>Rev 3.7: the theme sentinels' readings, and every checkpoint taken after a SetTheme.</summary>
+        public IReadOnlyList<ThemeReading> ThemeReadings { get; init; } = [];
+        public IReadOnlyList<string> PostSwitch { get; init; } = [];
+
         public SideOutcome Outcome => new(Error, FailedExpectations, Unsettled, Skipped, Diverged) { FailedStep = FailedStep, SetupFailure = SetupFailure };
     }
 
@@ -46,6 +50,8 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
         var failed = new List<string>();
         var unsettled = new List<string>();
         var skipped = new List<string>();
+        var readings = new List<ThemeReading>();
+        var postSwitch = new List<string>();
         var at = 0;
         try
         {
@@ -54,7 +60,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                 var step = steps[at];
                 switch (step)
                 {
-                    case LaunchStep: break; // the session launched the app (PF6)
+                    case LaunchStep: VerifyLaunch(); break; // the session launched the app (PF6)
                     case TapStep t: _pagesBefore = Pages(); Find(t.Id).Click(); if (p == PlatformKind.Windows) WindowsInput.Park(); break;
                     case WaitForPageStep w: WaitForPage(w.PageId); break;
                     case TypeStep t: Find(t.Id).SendKeys(t.Text); break;
@@ -74,8 +80,10 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                     case SetThemeStep th when ThemeControl.Controlled(p):
                     {
                         // PF3 (rev 3.2, J4): the switch must succeed and read back, else the step fails
+                        var before = ReadSentinels(); // rev 3.7: the pre-switch capture the sentinels are judged against
                         ThemeControl.Apply(p, th.Theme, DeviceTheme.Ops(p, Foreign.DeviceUdid)!);
                         _theme = th.Theme;
+                        _before = before;
                         // relaunched on both platforms (rev 3.5), so the app starts in that theme: the harness never
                         // exercises a runtime switch (named coverage loss loss:runtime-theme-switch)
                         if (p == PlatformKind.Windows)
@@ -84,8 +92,10 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                             d = (NewSession ?? throw new InvalidOperationException("no session factory for a Windows relaunch"))(d);
                             d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
                         }
-                        else Sessions.Relaunch(d, p, appPackage, LaunchEnv);
+                        // rev 3.7: the clock fixture recomputed for the relaunch too (PrepareLaunch)
+                        else Sessions.Relaunch(d, p, appPackage, PrepareLaunch?.Invoke() ?? LaunchEnv);
                         Thread.Sleep(1500);
+                        VerifyLaunch();
                         break;
                     }
                     case ExpectStep x:
@@ -106,12 +116,14 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                             if (settle.Changed is { } ch && Directory.CreateDirectory(dir) is not null) File.WriteAllText(Path.Combine(dir, $"{c.Name}.unsettled.txt"), $"{settle.Phase}: " + ch.Replace(" ‖ ", "\n") + "\n");
                             if (settle.Frames is { } fr) { fr.A.SavePng(Path.Combine(dir, $"{c.Name}.unsettled-a.png")); fr.B.SavePng(Path.Combine(dir, $"{c.Name}.unsettled-b.png")); }
                         }
-                        var cap = Observer.Observe(d, p, c.Name, manifest, matrix, appPackage, dir);
-                        captures.Add(cap);
-                        // rev 3.6: after a SetTheme the capture must have rendered in that theme, else the switch never
-                        // reached the app (a failed expectation: a flow defect on the original)
-                        if (_theme is { } want && ThemeControl.Rendered(RgbaImage.Load(cap.Screenshot)) is var (got, median) && got != want)
-                            failed.Add($"{c.Name}: SetTheme({want}) but the capture rendered {(got?.ToString() ?? "neither")} (median luminance {median})");
+                        captures.Add(Observer.Observe(d, p, c.Name, manifest, matrix, appPackage, dir));
+                        // rev 3.7: after a SetTheme, the sentinels on this page, against their pre-switch readings
+                        if (_theme is { } want)
+                        {
+                            postSwitch.Add(c.Name);
+                            foreach (var (id, after) in ReadSentinels())
+                                if (_before.TryGetValue(id, out var b)) readings.Add(new(c.Name, id, want, b, after));
+                        }
                         break;
                     }
                     default:
@@ -121,7 +133,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                         break;
                 }
             }
-            return new(flow, captures, notes, failed, null) { Unsettled = unsettled, Skipped = skipped };
+            return new(flow, captures, notes, failed, null) { Unsettled = unsettled, Skipped = skipped, ThemeReadings = readings, PostSwitch = postSwitch };
         }
         catch (Exception ex)
         {
@@ -145,6 +157,9 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
             {
                 Unsettled = unsettled, Skipped = skipped, Diverged = diverged, AppAlive = Sessions.AppAlive(d, p, appPackage),
                 FailedStep = at < steps.Count ? Steps.Label(at, steps[at]) : null,
+                // rev 3.7: a fixture that failed (theme, clock, launch configuration) is its own kind, never a port error
+                SetupFailure = ex switch { ThemeException => "theme", ClockException => "clock", LaunchConfigException => "launch", _ => null },
+                ThemeReadings = readings, PostSwitch = postSwitch,
             };
         }
     }
@@ -155,6 +170,45 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
 
     /// <summary>The session in use now (a Windows relaunch replaces it); the caller closes this one.</summary>
     public AppiumDriver Driver => d;
+
+    /// <summary>Rev 3.7: the launch environment for a relaunch, recomputed (the clock fixture's zone); null keeps LaunchEnv.</summary>
+    public Func<IReadOnlyDictionary<string, string>>? PrepareLaunch { get; init; }
+
+    /// <summary>Rev 3.7: the app's theme sentinels (its flows assembly's <see cref="ThemeSentinelsAttribute"/>).</summary>
+    public IReadOnlyList<string> ThemeSentinelIds { get; init; } = [];
+
+    Dictionary<string, double> _before = [];
+
+    /// <summary>Each sentinel on the current page: its element screenshot's median luminance. A sentinel that isn't on the
+    /// page, or whose screenshot the driver can't take, has no reading (its checkpoint may then be theme-invariant).</summary>
+    Dictionary<string, double> ReadSentinels()
+    {
+        var r = new Dictionary<string, double>(StringComparer.Ordinal);
+        foreach (var id in ThemeSentinelIds)
+        {
+            try
+            {
+                if (d.FindElements(Sessions.ById(p, id)).FirstOrDefault() is ITakesScreenshot el)
+                    r[id] = ThemeSentinels.MedianLuminance(RgbaImage.FromPng(el.GetScreenshot().AsByteArray));
+            }
+            catch (WebDriverException) { }
+        }
+        return r;
+    }
+
+    /// <summary>Rev 3.7: ParityFixture reports the variant and mutant it launched with on a hidden element
+    /// (<c>fx_launch</c>); after every launch and relaunch it must match the launch configuration — a relaunch that dropped
+    /// it (run 53220181446) fails, never compares. Not applicable to an original app (no variant in its configuration).</summary>
+    void VerifyLaunch()
+    {
+        if (!LaunchEnv.TryGetValue("PARITY_VARIANT", out var variant)) return;
+        var expected = LaunchConfig.Describe(variant, LaunchEnv.GetValueOrDefault("PARITY_MUTANT"));
+        var el = Find(LaunchConfig.Id, 30);
+        var attribute = p switch { PlatformKind.Android => "content-desc", PlatformKind.Windows => "Name", _ => "label" };
+        var actual = el.GetAttribute(attribute);
+        if (!string.Equals(actual, expected, StringComparison.Ordinal))
+            throw new LaunchConfigException($"the app launched as '{actual ?? "∅"}', the configuration is '{expected}'");
+    }
 
     /// <summary>The launch configuration (variant, mutant) the session started the app with; a relaunch keeps it.</summary>
     public IReadOnlyDictionary<string, string> LaunchEnv { get; init; } = new Dictionary<string, string>();

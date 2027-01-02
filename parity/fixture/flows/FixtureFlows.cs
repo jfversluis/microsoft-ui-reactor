@@ -1,6 +1,9 @@
 using Microsoft.UI.Reactor.Parity;
 using static Microsoft.UI.Reactor.Parity.Expectations;
 
+// rev 3.7: the theme sentinel — fx_status spans the fields page's width, so its region is the page surface
+[assembly: ThemeSentinels("fx_status")]
+
 namespace ParityFixture.Flows;
 
 public static class FixtureFlows

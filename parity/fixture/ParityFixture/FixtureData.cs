@@ -17,6 +17,10 @@ public static class FixtureData
 
     public sealed record Item(string Key, string Title);
 
+    /// <summary>Rev 3.7: the configuration this process launched with, as the harness's LaunchConfig.Describe writes it.</summary>
+    public static string LaunchDescription() =>
+        $"variant={Variant.Current.ToString().ToLowerInvariant()};mutant={(string.IsNullOrWhiteSpace(Mutant.Current) ? "none" : Mutant.Current)}";
+
     /// <summary>An item's bound-key id (spec 909 PI4.1), as the XAML variant's binding formats it.</summary>
     public static string ItemId(Item i) => "fx_" + i.Key;
 

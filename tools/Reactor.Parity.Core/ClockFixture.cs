@@ -51,3 +51,66 @@ public static class ClockFixture
         _ => throw new ArgumentOutOfRangeException(nameof(offsetHours)),
     };
 }
+
+public sealed class ClockException(string message) : Exception(message);
+
+/// <summary>A device whose time zone the fixture sets (Android's <c>persist.sys.timezone</c>, Windows' <c>tzutil</c>): the
+/// zone id for an offset, the current zone, and a set.</summary>
+public interface IZoneDevice
+{
+    string ZoneFor(int offsetHours);
+    string Current();
+    void Set(string zone);
+}
+
+/// <summary>V-12's fixture per launch (rev 3.6, 3.7): before every launch **and relaunch** the zone is recomputed so the app's
+/// local **date and hour** land in the run's bucket — the hour is the target, the date the one the first launch saw
+/// (UTC 19:59 → −9 and 20:01 → +14 reach the same hour on different dates, so the offset is picked among every one that
+/// reaches the target hour, for the bucket's date). When no offset in −12…+14 reaches the bucket, the launch fails (the
+/// run outlived its bucket). On a device the zone is set at every change and read back; the first zone found is restored
+/// at the end. Where the zone travels with the launch (<c>TZ</c> on iOS and Mac Catalyst) there is no device.</summary>
+public sealed class ClockSession(int targetHour, Func<DateTime> utcNow, IZoneDevice? device)
+{
+    string? _restore;
+    string? _current;
+    public (DateOnly Date, int Hour)? Bucket { get; private set; }
+    public List<string> Notes { get; } = [];
+
+    /// <summary>The offsets in −12…+14 that put <paramref name="utc"/> on the target hour (one or two).</summary>
+    public static IEnumerable<int> Candidates(DateTime utc, int targetHour)
+    {
+        var o = ClockFixture.OffsetHours(utc, targetHour);
+        return new[] { o - 24, o, o + 24 }.Where(x => x is >= -12 and <= 14);
+    }
+
+    /// <summary>The zone for this launch (the <c>TZ</c> value where it travels with the launch), set on the device if any.</summary>
+    public string Before()
+    {
+        var now = utcNow();
+        var choices = Candidates(now, targetHour).Select(o => (Offset: o, Local: now.AddHours(o))).ToList();
+        var pick = Bucket is { } b ? choices.Where(c => DateOnly.FromDateTime(c.Local) == b.Date).Select(c => ((int, DateTime)?)c).FirstOrDefault()
+            : choices.Where(c => c.Offset == ClockFixture.OffsetHours(now, targetHour)).Select(c => ((int, DateTime)?)c).First();
+        if (pick is not { } p)
+            throw new ClockException($"clock: at {now:yyyy-MM-dd HH:mm} UTC no offset in −12…+14 puts the local clock on {Bucket!.Value.Date:yyyy-MM-dd} {targetHour:00}h (the run outlived its date and hour bucket)");
+        Bucket ??= (DateOnly.FromDateTime(p.Item2), targetHour);
+        var zone = device?.ZoneFor(p.Item1) ?? ClockFixture.IanaZone(p.Item1);
+        if (zone != _current)
+        {
+            if (device is not null)
+            {
+                _restore ??= device.Current();
+                device.Set(zone);
+                var read = device.Current();
+                if (read != zone) throw new ClockException($"clock: set the zone to {zone}, the device reads '{read}'");
+            }
+            Notes.Add($"clock: local {Bucket.Value.Date:yyyy-MM-dd} {targetHour:00}h via {zone} (offset {p.Item1:+0;-0;0} h) at {now:HH:mm} UTC");
+            _current = zone;
+        }
+        return zone;
+    }
+
+    public void Restore()
+    {
+        if (device is not null && _restore is { Length: > 0 } z && z != _current) device.Set(z);
+    }
+}

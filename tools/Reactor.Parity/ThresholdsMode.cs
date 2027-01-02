@@ -14,6 +14,8 @@ public static class ThresholdsMode
         var required = a.Get("require-apps", string.Join(",", GateChecks.MandatoryApps)).Split(',', StringSplitOptions.RemoveEmptyEntries);
         var failed = false;
         var roots = a.Get("in").Split(',', StringSplitOptions.RemoveEmptyEntries);
+        var registries = GateChecks.MandatoryApps.ToDictionary(app => app, app => GateChecks.LoadRegistry(a.Get("repo", "."), app), StringComparer.Ordinal);
+        var found = FoundControls(roots).ToList();
         var calibrations = roots
             .SelectMany(root => Directory.EnumerateFiles(root, "calibration.json", SearchOption.AllDirectories))
             .Select(f => (Dir: Path.GetDirectoryName(Path.GetFullPath(f))!, Doc: JsonDocument.Parse(File.ReadAllText(f))))
@@ -53,18 +55,30 @@ public static class ThresholdsMode
             }
             var hard = docs[0].Doc.RootElement.GetProperty("hard").Deserialize<Dictionary<string, string>>()!;
             var run = docs[0].Doc.RootElement.TryGetProperty("calibrationRun", out var cr) ? cr.GetString() ?? "local" : "local";
-            // rev 3.6: the positive control at the calibrated tolerance — every pixel-only negative control of this profile,
-            // required Caught, must still be caught at these thresholds; one that isn't fails the profile
-            var margins = PixelControls(roots, group.Key, result.Thresholds).ToList();
-            var lost = margins.Where(m => !m.Caught).ToList();
-            foreach (var m in margins) Console.WriteLine($"  control {m.App}/{m.Name}: {(m.Caught ? "caught" : "NOT caught")} ({m.Detail})");
-            if (margins.Count == 0 || lost.Count > 0)
+            // §4.3a (rev 3.6, 3.7): the positive control at the calibrated tolerance — exactly the pixel-only controls the
+            // registries declare for this platform, each present once, of this profile, reached, settled and still caught
+            var expected = PixelControls.Expected(registries, platforms[0]!);
+            var (margins, controlProblems) = PixelControls.Judge(expected, found, group.Key, result.Thresholds);
+            foreach (var m in margins) Console.WriteLine($"  control {m.App}/{m.Name}: {(m.Caught ? "caught" : "NOT caught")} ({m.Detail}){(m.BelowLadder ? " — below the ladder's 4×" : "")}");
+            // rev 3.7: every declared theme sentinel validated on the original's light and dark launches
+            var sentinelMin = new Dictionary<string, double>(StringComparer.Ordinal);
+            foreach (var (dir, doc) in docs)
             {
-                Console.Error.WriteLine($"profile {group.Key} ({platforms[0]}): {(margins.Count == 0 ? "no pixel-only control ran in this profile" : $"{string.Join(", ", lost.Select(m => $"{m.App}/{m.Name}"))} not caught at tol {result.Thresholds.Tol}")}: left out");
+                var app = doc.RootElement.GetProperty("app").GetString()!;
+                var declared = doc.RootElement.TryGetProperty("themeSentinels", out var ts) ? ts.Deserialize<List<string>>()! : [];
+                if (declared.Count == 0) continue;
+                var readings = doc.RootElement.TryGetProperty("themeReadings", out var tr) ? tr.Deserialize<List<ThemeReading>>(ReportWriter.Json)! : [];
+                var (min, sentinelProblems) = ThemeSentinels.Calibrate(declared, readings);
+                controlProblems = [.. controlProblems, .. sentinelProblems.Select(x => $"{app}: {x}")];
+                foreach (var (id, v) in min) sentinelMin[$"{app}:{id}"] = v;
+            }
+            if (expected.Count == 0 || controlProblems.Count > 0)
+            {
+                Console.Error.WriteLine($"profile {group.Key} ({platforms[0]}): {(expected.Count == 0 ? "the registries declare no pixel-only control here" : string.Join("; ", controlProblems))}: left out");
                 failed = true;
                 continue;
             }
-            entries.Add(new(group.Key, platforms[0]!, run, hard, result.Thresholds) { StabilityTol = result.StabilityTol, Absorbed = result.Absorbed, Controls = margins });
+            entries.Add(new(group.Key, platforms[0]!, run, hard, result.Thresholds) { StabilityTol = result.StabilityTol, Absorbed = result.Absorbed, Controls = margins, ThemeSentinels = sentinelMin });
             Console.WriteLine($"profile {group.Key} ({platforms[0]}; {apps}; {corpus.Count} checkpoints): {result.Thresholds}; stability judged at tol {result.StabilityTol}"
                 + (result.Absorbed.Count > 0 ? $"; tol absorbs {string.Join(", ", result.Absorbed.Select(x => $"{x.Checkpoint} {x.Pixels} px at Δ{x.MaxDelta}"))}" : ""));
         }
@@ -72,31 +86,21 @@ public static class ThresholdsMode
         return failed || entries.Count == 0 ? 1 : 0;
     }
 
-    /// <summary>Every pixel-only negative control (oracle Pixels, required Caught) whose report is of this profile, each
-    /// checkpoint re-diffed from its images at the calibrated thresholds.</summary>
-    static IEnumerable<ControlMargin> PixelControls(IEnumerable<string> roots, string profile, Thresholds t)
+    /// <summary>Every control run under the roots: its app (controls.json's, else its path's), name, report and images.</summary>
+    static IEnumerable<PixelControls.Found> FoundControls(IEnumerable<string> roots)
     {
         foreach (var f in roots.SelectMany(r => Directory.EnumerateFiles(r, "controls.json", SearchOption.AllDirectories)).Order(StringComparer.Ordinal))
         {
             using var doc = JsonDocument.Parse(File.ReadAllText(f));
             var dir = Path.GetDirectoryName(Path.GetFullPath(f))!;
+            var app = doc.RootElement.TryGetProperty("app", out var ap) ? ap.GetString()! : ReportMode.AppFromPath(f);
             foreach (var r in doc.RootElement.GetProperty("results").EnumerateArray())
             {
-                if (!string.Equals(r.GetProperty("oracle").GetString(), "Pixels", StringComparison.OrdinalIgnoreCase)) continue;
-                if ((r.TryGetProperty("required", out var req) ? req.GetString() : "Caught") != "Caught") continue;
                 var name = r.GetProperty("Name").GetString()!;
                 var reportPath = Path.Combine(dir, name, "report.json");
                 if (!File.Exists(reportPath)) continue;
-                var report = ReportWriter.Read(reportPath);
-                if (report.Header.ProfileHash != profile) continue;
-                var app = report.Matrix.FirstOrDefault()?.App ?? "?";
-                var cps = report.Checkpoints.Where(c => c.Pixels is not null).Select(c =>
-                {
-                    var o = Path.Combine(dir, name, c.Pixels!.Original);
-                    var p = Path.Combine(dir, name, c.Pixels.Port);
-                    return ($"{c.Flow}/{c.Checkpoint}", File.Exists(o) && File.Exists(p) ? ControlMargins.Margin(RgbaImage.Load(o), RgbaImage.Load(p), t) : null);
-                });
-                yield return ControlMargins.Judge(app, name, cps);
+                var baseDir = Path.Combine(dir, name);
+                yield return new(app, name, ReportWriter.Read(reportPath), rel => File.Exists(Path.Combine(baseDir, rel)) ? RgbaImage.Load(Path.Combine(baseDir, rel)) : null);
             }
         }
     }
