@@ -25,6 +25,14 @@ public class MainActivity : MauiAppCompatActivity
         base.OnCreate(savedInstanceState);
     }
 
+    // Every key event the window dispatches, after the keyboard app (IME) has seen it: whether a key the run script
+    // injected reached the app, and when (the flake ledger, round 4).
+    public override bool DispatchKeyEvent(Android.Views.KeyEvent? e)
+    {
+        if (e is not null) DesktopPlatform.AndroidKeyDispatched(e);
+        return base.DispatchKeyEvent(e);
+    }
+
     protected override void OnNewIntent(Android.Content.Intent? intent)
     {
         System.Console.WriteLine($"REACTOR-ACTIVITY new intent {System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this)}");

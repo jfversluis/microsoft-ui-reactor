@@ -29,7 +29,85 @@ public static partial class Fixtures
         new("Desktop_TabOrder_Apple", DkTabOrderApple, 300),
         new("Desktop_TabOrder_iPad", DkTabOrderPad, 200),
         new("Desktop_TabOrder_Android", DkTabOrderAndroid, 400),
+        new("Characterize_SearchBar_HardwareKeys_Android", CharacterizeSearchBarHardwareKeys, 120, OnDemand: true),
     ];
+
+    /// <summary>
+    /// Plain MAUI (no Reactor): a SearchBar typed into with hardware keys, as Desktop_TabOrder_Android's search views are
+    /// (the flake ledger, round 4). AppCompat's SearchView submits on Enter's press and again on its release, so MAUI
+    /// raises SearchButtonPressed twice when both reach the editor in order, and once when the keyboard app (IME) took the
+    /// press and sent it on after the release. Run it on a freshly booted emulator to see the keyboard app do that.
+    /// </summary>
+    private static async Task CharacterizeSearchBarHardwareKeys(FixtureContext c)
+    {
+#if ANDROID
+        var acks = System.IO.Path.Combine(Android.App.Application.Context.FilesDir!.AbsolutePath, "reactor-acks");
+        if (System.IO.File.Exists(acks)) System.IO.File.Delete(acks);
+        var inOrder = 0;
+        for (var round = 0; round < 3; round++)
+        {
+            var typed = new List<string>();
+            var submitted = new List<string>();
+            var bar = new Microsoft.Maui.Controls.SearchBar { WidthRequest = 220 };
+            bar.TextChanged += (_, e) => typed.Add(e.NewTextValue ?? "");
+            bar.SearchButtonPressed += (_, _) => submitted.Add(bar.Text ?? "");
+            var page = new Microsoft.Maui.Controls.ContentPage { Content = new Microsoft.Maui.Controls.VerticalStackLayout { Padding = 20, Children = { bar } } };
+            c.Pages.Set(page);
+            await c.WaitFor(() => c.Window.Page == page && page.IsLoaded && bar.Handler?.PlatformView is not null, "the plain page");
+            await c.Settle(800);
+            static Android.Widget.EditText? Editor(Android.Views.View v)
+            {
+                if (v is Android.Widget.EditText e) return e;
+                if (v is Android.Views.ViewGroup g)
+                    for (var i = 0; i < g.ChildCount; i++)
+                        if (g.GetChildAt(i) is { } child && Editor(child) is { } found) return found;
+                return null;
+            }
+            var editor = Editor((Android.Views.View)bar.Handler!.PlatformView!)!;
+            editor.RequestFocus();
+            await c.Settle(400);
+            async Task<bool> Type(int code, string expect)
+            {
+                await DesktopPlatform.AndroidKey("KEY", code);
+                for (var waited = 0; editor.Text != expect && waited < 5000; waited += 50) await c.Settle(50);
+                return editor.Text == expect;
+            }
+            if (!await Type(29, "a") || !await Type(30, "ab"))
+            {
+                Note($"round {round}: the keyboard app hadn't committed the letters 5 s after their keys: query '{editor.Text}', typed [{string.Join(", ", typed)}]");
+                continue;
+            }
+            await c.Settle(500);
+            string? atPress = null;
+            DesktopPlatform.AndroidKeyObserver = e =>
+            {
+                if (e.KeyCode == Android.Views.Keycode.Enter && e.Action == Android.Views.KeyEventActions.Down) atPress ??= editor.Text;
+            };
+            AndroidKeyDelivery enter;
+            try
+            {
+                enter = await DesktopPlatform.AndroidKey("KEY", 66);
+            }
+            finally
+            {
+                DesktopPlatform.AndroidKeyObserver = null;
+            }
+            await c.Settle(600);
+            var ordered = enter.Reached && !enter.ReleaseFirst && atPress == "ab";
+            if (ordered) inOrder++;
+            Note($"round {round}: Enter reached {enter.Reached}, release first {enter.ReleaseFirst}, "
+                + $"+{enter.LateMs:0} ms, query at the press '{atPress}'; typed [{string.Join(", ", typed)}]; submitted [{string.Join(", ", submitted)}]");
+            if (ordered)
+                Check(submitted.Count == 2 && submitted.All(q => q == "ab"), $"round {round}: Enter's press and release in order submit 'ab' twice (AppCompat submits on both)");
+            else if (enter.Reached && enter.ReleaseFirst)
+                Check(submitted.Count == 1, $"round {round}: a press sent on after its release submits once");
+        }
+        Note($"rounds with Enter passed straight through: {inOrder} of 3");
+#else
+        await Task.CompletedTask;
+        throw new SkipException("Android's keyboard app");
+#endif
+    }
 
     // ── Context menus on Apple (CX1–CX4, CX6) ──────────────────────────────
 
@@ -901,6 +979,22 @@ public static partial class Fixtures
             var acks = System.IO.Path.Combine(Android.App.Application.Context.FilesDir!.AbsolutePath, "reactor-acks");
             if (System.IO.File.Exists(acks)) System.IO.File.Delete(acks);
             async Task<bool> Ack(string op, params int[] args) => await DesktopPlatform.AndroidAcked(op, 20000, args);
+            // A key waits until it reached the window, not only for the run script's acknowledgement: the keyboard app (IME)
+            // can take a hardware key and send it on seconds later, or not within 5 s (Gboard, in the first minutes after the
+            // emulator boots; the flake ledger, round 4). A key that never reached the window is the premise unmet: nothing
+            // in the app (Reactor's views included) sees a key before the window dispatches it.
+            var heldByIme = new List<string>();
+            async Task<string> Key(string op, params int[] args)
+            {
+                var delivery = await DesktopPlatform.AndroidKey(op, args);
+                if (delivery.HeldByTheIme) heldByIme.Add($"{op} {string.Join(' ', args)} +{delivery.LateMs:0} ms");
+                if (delivery.Acked && !delivery.Reached)
+                {
+                    log.Add($"keys the keyboard app took and sent on later: [{string.Join(", ", heldByIme)}]");
+                    throw new SkipException($"inconclusive: the keyboard app took {op} {string.Join(' ', args)} and hadn't sent it on to the window 5 s later (the flake ledger, round 4)");
+                }
+                return delivery.Suffix;
+            }
             var tapOnExcluded = true;
             var showGhost = true;
             var declared = false;
@@ -952,9 +1046,9 @@ public static partial class Fixtures
                 for (var i = 0; i < tabs + back; i++)
                 {
                     focusChanges = 0;
-                    var acked = i >= tabs ? await Ack("COMBO", 59, 61) : await Ack("KEY", 61);
+                    var delivered = i >= tabs ? await Key("COMBO", 59, 61) : await Key("KEY", 61);
                     await c.Settle(500);
-                    seq.Add($"{Focused()}{(focusChanges > 1 ? $"({focusChanges} changes)" : "")}{(acked ? "" : "(no ack)")}");
+                    seq.Add($"{Focused()}{(focusChanges > 1 ? $"({focusChanges} changes)" : "")}{delivered}");
                 }
                 return string.Join(" ", seq);
             }
@@ -1064,9 +1158,9 @@ public static partial class Fixtures
                 for (var i = 0; i < tabs + back; i++)
                 {
                     focusChanges = 0;
-                    var acked = i >= tabs ? await Ack("COMBO", 59, 61) : await Ack("KEY", 61);
+                    var delivered = i >= tabs ? await Key("COMBO", 59, 61) : await Key("KEY", 61);
                     await c.Settle(500);
-                    seq.Add($"{DesktopPlatform.Focused(c.Window, searchNamed.Select(n => (n, c.ById<IView>(n))))}{(focusChanges > 1 ? $"({focusChanges} changes)" : "")}{(acked ? "" : "(no ack)")}");
+                    seq.Add($"{DesktopPlatform.Focused(c.Window, searchNamed.Select(n => (n, c.ById<IView>(n))))}{(focusChanges > 1 ? $"({focusChanges} changes)" : "")}{delivered}");
                 }
                 return string.Join(" ", seq);
             }
@@ -1112,9 +1206,9 @@ public static partial class Fixtures
                 var seq = new List<string> { DesktopPlatform.Focused(c.Window, twoNamed.Select(n => (n, c.ById<IView>(n)))) };
                 for (var i = 0; i < tabs + back; i++)
                 {
-                    var acked = i >= tabs ? await Ack("COMBO", 59, 61) : await Ack("KEY", 61);
+                    var delivered = i >= tabs ? await Key("COMBO", 59, 61) : await Key("KEY", 61);
                     await c.Settle(500);
-                    seq.Add($"{DesktopPlatform.Focused(c.Window, twoNamed.Select(n => (n, c.ById<IView>(n))))}{(acked ? "" : "(no ack)")}");
+                    seq.Add($"{DesktopPlatform.Focused(c.Window, twoNamed.Select(n => (n, c.ById<IView>(n))))}{delivered}");
                 }
                 return string.Join(" ", seq);
             }
@@ -1132,11 +1226,49 @@ public static partial class Fixtures
                 var editor = (Android.Widget.EditText)QueryEditor(N(id))!;
                 editor.RequestFocus();
                 await c.Settle(400);
-                await Ack("KEY", 29); // a
+                // A letter reaches the editor as the keyboard app's commit, not as a key event: up to 5 s for it. No change at
+                // all by then is the keyboard app holding it (the premise); any other text is the search view's.
+                async Task Type(int code, string expect)
+                {
+                    var before = typed[id].Count;
+                    await Key("KEY", code);
+                    for (var waited = 0; editor.Text != expect && waited < 5000; waited += 50) await c.Settle(50);
+                    if (editor.Text != expect && typed[id].Count == before && editor.Text == expect[..^1])
+                    {
+                        log.Add($"keys the keyboard app took and sent on later: [{string.Join(", ", heldByIme)}]");
+                        throw new SkipException($"inconclusive: the keyboard app hadn't committed '{expect[^1]}' into {id}'s query 5 s after its key (the flake ledger, round 4)");
+                    }
+                    Check(editor.Text == expect, $"{id}'s query reads '{expect}' after its key (it reads '{editor.Text}'; typed [{string.Join(", ", typed[id])}])");
+                }
+                await Type(29, "a");
                 await c.Settle(300);
-                await Ack("KEY", 30); // b
+                await Type(30, "ab");
                 await c.Settle(500);
-                await Ack("KEY", 66); // Enter
+                // The premise of the submission count: Enter's press, then its release, reach the editor with the typed
+                // query. The keyboard app can take the press and send it on after the release (AppCompat's SearchView then
+                // submits once, not on both), or rewrite the query first ('ab' → '' → 'b'); it does both to a plain MAUI
+                // SearchBar too (Characterize_SearchBar_HardwareKeys_Android).
+                string? atPress = null;
+                DesktopPlatform.AndroidKeyObserver = e =>
+                {
+                    if (e.KeyCode == Android.Views.Keycode.Enter && e.Action == Android.Views.KeyEventActions.Down) atPress ??= editor.Text;
+                };
+                AndroidKeyDelivery enter;
+                try
+                {
+                    enter = await DesktopPlatform.AndroidKey("KEY", 66);
+                }
+                finally
+                {
+                    DesktopPlatform.AndroidKeyObserver = null;
+                }
+                if (!enter.Reached || enter.ReleaseFirst || atPress != "ab")
+                {
+                    log.Add($"keys the keyboard app took and sent on later: [{string.Join(", ", heldByIme)}]");
+                    throw new SkipException($"inconclusive: the keyboard app didn't pass {id}'s Enter straight to the app (reached {enter.Reached}, "
+                        + $"release first {enter.ReleaseFirst}, {enter.LateMs:0} ms after the acknowledgement, query at the press '{atPress}'), "
+                        + "as it doesn't for a plain MAUI SearchBar either (Characterize_SearchBar_HardwareKeys_Android; the flake ledger, round 4)");
+                }
                 await c.Settle(600);
                 var closeId = N(id).Context!.Resources!.GetIdentifier("search_close_btn", "id", N(id).Context!.PackageName);
                 var close = N(id).FindViewById(closeId);
@@ -1182,6 +1314,7 @@ public static partial class Fixtures
             log.Add($"a stock page ({stockPage?.Handler?.GetType().Name}): writes {TabOrder.Writes}; hp next {hp.NextFocusForwardId} (its own {hqId}); owned {(stockPage is null ? "-" : TabOrder.OrderOf(stockPage)?.Owned.ToString())}");
             Check(stockPage is { Handler: not ReactorPageHandler and not null }, "the views are on a page Reactor's handler doesn't host (positive control)");
             Check(TabOrder.Writes == 0 && hp.NextFocusForwardId == hqId, "an unhosted page keeps its own links: nothing written (H4)");
+            log.Add($"keys the keyboard app took and sent on later: [{string.Join(", ", heldByIme)}]");
             PendingManual("Android: TalkBack with the order");
 #else
             throw new SkipException("Android's keyboard order");

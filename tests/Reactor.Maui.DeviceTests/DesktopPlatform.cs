@@ -975,6 +975,53 @@ public static class DesktopPlatform
 #endif
     }
 
+    /// <summary>
+    /// Android: a KEY or COMBO through <see cref="AndroidAcked"/>, then until the window has dispatched the key's release
+    /// (its last code), at most 5 s. The run script's <c>input keyevent</c> returns once the app has finished each event,
+    /// so a key the window dispatched arrives before the acknowledgement; one that arrives after it was taken by the
+    /// keyboard app (IME), which sent it on later (the flake ledger, round 4: Gboard does this to hardware keys for a
+    /// minute or two after the emulator boots, up to 3 s late, and may send a press after its release).
+    /// </summary>
+    public static async Task<AndroidKeyDelivery> AndroidKey(string op, params int[] args)
+    {
+#if ANDROID
+        var code = args[^1];
+        int mark;
+        lock (s_keysGate) mark = s_keys.Count;
+        var acked = await AndroidAcked(op, 20000, args);
+        var ackAt = global::System.Diagnostics.Stopwatch.GetTimestamp();
+        (int Code, bool Down, long At)[] Since()
+        {
+            lock (s_keysGate) return [.. s_keys.Skip(mark).Where(k => k.Code == code)];
+        }
+        var clock = global::System.Diagnostics.Stopwatch.StartNew();
+        while (!Since().Any(k => !k.Down) && clock.ElapsedMilliseconds < 5000) await Task.Delay(20);
+        var seen = Since();
+        var up = Array.FindIndex(seen, k => !k.Down);
+        var down = Array.FindIndex(seen, k => k.Down);
+        var late = up >= 0 && seen[up].At > ackAt ? global::System.Diagnostics.Stopwatch.GetElapsedTime(ackAt, seen[up].At).TotalMilliseconds : 0;
+        return new AndroidKeyDelivery(acked, up >= 0, up >= 0 && (down < 0 || down > up), late);
+#else
+        await Task.CompletedTask;
+        return new AndroidKeyDelivery(false, false, false, 0);
+#endif
+    }
+
+#if ANDROID
+    private static readonly Lock s_keysGate = new();
+    private static readonly List<(int Code, bool Down, long At)> s_keys = [];
+
+    /// <summary>Called for each key event the window dispatches, with the event (the fixture's own reading of it).</summary>
+    public static Action<Android.Views.KeyEvent>? AndroidKeyObserver { get; set; }
+
+    /// <summary>The test host's activity reports each key event its window dispatches.</summary>
+    public static void AndroidKeyDispatched(Android.Views.KeyEvent e)
+    {
+        lock (s_keysGate) s_keys.Add(((int)e.KeyCode, e.Action == Android.Views.KeyEventActions.Down, global::System.Diagnostics.Stopwatch.GetTimestamp()));
+        AndroidKeyObserver?.Invoke(e);
+    }
+#endif
+
     /// <summary>Screen pixels for a window point (Android), for <see cref="AndroidAcked"/>.</summary>
     public static (int X, int Y) ScreenPoint(IView anyView, Point windowPoint) => HostPoint(anyView, windowPoint);
 
@@ -1044,4 +1091,18 @@ public static class DesktopPlatform
     public static string DragPackageFormats(global::Windows.ApplicationModel.DataTransfer.DataPackage package) =>
         $"formats [{string.Join(",", package.GetView().AvailableFormats.ToArray())}]";
 #endif
+}
+
+/// <summary>
+/// How an injected key reached the app's window: <paramref name="Reached"/> its release was dispatched;
+/// <paramref name="ReleaseFirst"/> the release came before the press (or without it); <paramref name="LateMs"/> how
+/// long after the run script's acknowledgement the release came (0: before it, as the window dispatches a key).
+/// </summary>
+public sealed record AndroidKeyDelivery(bool Acked, bool Reached, bool ReleaseFirst, double LateMs)
+{
+    /// <summary>Taken by the keyboard app (IME) and sent on later: it reached the window after the acknowledgement.</summary>
+    public bool HeldByTheIme => Reached && LateMs > 0;
+
+    /// <summary>The seq suffix the TabOrder fixtures use: none when the key reached the window.</summary>
+    public string Suffix => !Acked ? "(no ack)" : !Reached ? "(never reached the window)" : "";
 }
