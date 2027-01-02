@@ -148,8 +148,10 @@ jobs:
           npm init -y >/dev/null && npm install --no-audit --no-fund appium@4.0.2
           APPIUM_HOME=$RUNNER_TEMP/appium/home npx appium driver install uiautomator2@10.5.0
       - name: Emulator runs
-        # the runs take ~3 min after boot; the runner's own shutdown can hang (a known hazard), so the step is capped
-        timeout-minutes: 150
+        # the runs and controls take ~30 min after boot (calibration about as long again); the runner's own shutdown hangs
+        # until the cap on most runs (53244691588, 53265746394, 53271997980: the work done by ~35 min, the step killed at
+        # 150), so the cap is what the work needs, not more
+        timeout-minutes: 100
         continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         with:
