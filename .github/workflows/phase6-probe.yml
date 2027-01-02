@@ -1,0 +1,42 @@
+name: Phase 6 Windows perf probe (scratch)
+on:
+  push:
+    branches: ['scratch/phase6-*']
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [calculator, weathertwentyone]
+    env:
+      APP: ${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - name: The pinned original, patched
+        shell: bash
+        run: source parity/ci/app-env.sh $APP && parity/ci/fetch-original.sh parity/originals/maui-samples "$SUBTREE" parity/apps/$APP/original.patch "$PROJ_DIR" "$(cygpath -u "$RUNNER_TEMP")/orig/maui-samples"
+      - name: Install the maui workload
+        shell: bash
+        run: for i in 1 2 3; do dotnet workload install maui && exit 0; sleep 120; done; exit 1
+      - name: Build (Release, unpackaged, self-contained)
+        shell: bash
+        run: |
+          source parity/ci/app-env.sh $APP; T="$(cygpath -u "$RUNNER_TEMP")"
+          dotnet build "$T/orig/maui-samples/$CSPROJ" -f net11.0-windows10.0.19041.0 -c Release -p:TargetFrameworks=net11.0-windows10.0.19041.0 -p:MauiVersion=11.0.0 -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -p:GenerateAppxPackageOnBuild=false -nologo -v:q
+      - name: Probe
+        shell: powershell
+        run: |
+          $asm = if ($env:APP -eq 'calculator') { 'Calculator' } else { 'WeatherTwentyOne' }
+          $first = if ($env:APP -eq 'calculator') { 'calc_equals' } else { 'w21_current_temp' }
+          $exe = (Get-ChildItem "$env:RUNNER_TEMP/orig/maui-samples" -Recurse -Filter "$asm.exe" | Where-Object FullName -like '*bin*Release*' | Select-Object -First 1).FullName
+          & parity/ci/phase6-win-probe.ps1 -Exe $exe -FirstId $first -Out "$env:GITHUB_WORKSPACE\out" -Runs 6
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-${{ matrix.app }}
+          path: out
