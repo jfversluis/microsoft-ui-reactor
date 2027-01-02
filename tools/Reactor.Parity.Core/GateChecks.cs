@@ -151,6 +151,24 @@ public static class GateChecks
         return problems;
     }
 
+    /// <summary>§4.6 (rev 2.3): the `parity-calibration` branch is authoritative. For every profile a gated leg judged with,
+    /// the reviewed book's entry (<c>parity/thresholds.json</c>) must equal the branch's (<c>thresholds/&lt;profile&gt;.json</c>):
+    /// the same calibration run, hard fields and thresholds; a profile missing on either side fails.</summary>
+    public static IReadOnlyList<string> BookMatchesBranch(IReadOnlyDictionary<string, ThresholdsEntry> book, Func<string, ThresholdsEntry?> branch, IEnumerable<string> usedProfiles)
+    {
+        var problems = new List<string>();
+        foreach (var p in usedProfiles.Where(p => p.Length > 0).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+        {
+            var b = branch(p);
+            if (b is null) { problems.Add($"profile {p}: not on the parity-calibration branch, which is authoritative (§4.6)"); continue; }
+            if (!book.TryGetValue(p, out var r)) { problems.Add($"profile {p}: missing from parity/thresholds.json (§4.6)"); continue; }
+            if (r.CalibrationRun != b.CalibrationRun || r.Thresholds != b.Thresholds || r.Platform != b.Platform
+                || r.Hard.Count != b.Hard.Count || r.Hard.Any(kv => b.Hard.GetValueOrDefault(kv.Key) != kv.Value))
+                problems.Add($"profile {p}: parity/thresholds.json (run {r.CalibrationRun}, {r.Thresholds}) differs from the parity-calibration branch (run {b.CalibrationRun}, {b.Thresholds}) (§4.6)");
+        }
+        return problems;
+    }
+
     /// <summary>H6: the build configuration an app came from, by its output path (…/bin/Release/… or …/bin/Debug/…).</summary>
     public static string ConfigurationOf(string appPath)
     {

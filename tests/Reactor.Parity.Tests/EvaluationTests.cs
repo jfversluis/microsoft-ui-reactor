@@ -206,6 +206,22 @@ public class EvaluationTests
         Assert.Equal("42", book[p1.HardHash].CalibrationRun);
     }
 
+    [Fact] // §4.6: the reviewed book must equal the authoritative branch for every profile used. Mutants: the check skipped;
+           // a field left out of the comparison (each case below differs in exactly one)
+    public void TheReviewedBookMustEqualTheBranch()
+    {
+        var hard = new Dictionary<string, string> { ["device"] = "pixel_7" };
+        var e = new ThresholdsEntry("P1", "Android", "42", hard, new Thresholds(0, 0.02, 6, 0.05));
+        var book = ThresholdsBook.Load(ThresholdsBook.Save([e]));
+        ThresholdsEntry? Branch(ThresholdsEntry? x, string p) => p == "P1" ? x : null;
+        Assert.Empty(GateChecks.BookMatchesBranch(book, p => Branch(e, p), ["P1", "P1", ""]));
+        Assert.NotEmpty(GateChecks.BookMatchesBranch(book, p => Branch(e with { CalibrationRun = "43" }, p), ["P1"]));
+        Assert.NotEmpty(GateChecks.BookMatchesBranch(book, p => Branch(e with { Thresholds = e.Thresholds with { MaxBlob = 7 } }, p), ["P1"]));
+        Assert.NotEmpty(GateChecks.BookMatchesBranch(book, p => Branch(e with { Hard = new Dictionary<string, string> { ["device"] = "pixel_8" } }, p), ["P1"]));
+        Assert.NotEmpty(GateChecks.BookMatchesBranch(book, p => Branch(e, p), ["P2"]));           // not on the branch
+        Assert.NotEmpty(GateChecks.BookMatchesBranch(ThresholdsBook.Load("[]"), p => Branch(e, p), ["P1"])); // not in the book
+    }
+
     [Fact] // G4 (rev 3.5): with a book, the thresholds are resolved from the original's first capture, so the port's first
            // retry decision already judges pixels. Mutant: resolving only at comparison time (the control: before Resolve
            // there are no thresholds and a pixel-only mismatch would have allowed the retry).

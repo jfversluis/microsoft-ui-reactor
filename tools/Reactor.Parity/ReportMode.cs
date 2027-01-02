@@ -96,6 +96,20 @@ public static class ReportMode
         extra.AddRange(GateChecks.Controls(expectedControls, controls));
         if (!File.Exists(lossesPath)) extra.Add($"{lossesPath} is missing: the named coverage losses are part of the gate (H4)");
         extra.AddRange(GateChecks.Pixels(legs.Where(l => l.Report.Matrix.Any(m => apps.Contains(m.App))).Select(l => (l.Dir, l.Report))));
+        // §4.6: the reviewed book must equal the authoritative parity-calibration branch (--calibration <dir of thresholds/*.json>)
+        var gatedLegs = legs.Where(l => l.Report.Matrix.Any(m => apps.Contains(m.App))).ToList();
+        var used = gatedLegs.Select(l => l.Report.Header.Environment.GetValueOrDefault("thresholdsProfile") ?? "").ToList();
+        if (a.Optional("calibration") is not { } calDir) extra.Add("--calibration (the parity-calibration branch's thresholds) is required in a gate (§4.6)");
+        else
+        {
+            var bookPath = a.Get("thresholds-book", "parity/thresholds.json");
+            var book = File.Exists(bookPath) ? ThresholdsBook.Load(File.ReadAllText(bookPath)) : new Dictionary<string, ThresholdsEntry>();
+            extra.AddRange(GateChecks.BookMatchesBranch(book, p =>
+            {
+                var f = Path.Combine(calDir, $"{p}.json");
+                return File.Exists(f) ? JsonSerializer.Deserialize<ThresholdsEntry>(File.ReadAllText(f), ReportWriter.Json) : null;
+            }, used));
+        }
         extra.AddRange(GateChecks.Configurations(legs.Where(l => l.Report.Matrix.Any(m => apps.Contains(m.App))).Select(l => (l.Dir, l.Report.Header.Environment))));
         extra.AddRange(legs.Where(l => l.Report.Header.Environment.GetValueOrDefault("winInput") == "keyboard").Select(l => $"leg {l.Dir}: PARITY_WIN_INPUT=keyboard is measurement-only (PR4a)"));
         if (extra.Count > 0) verdict = new(false, [.. verdict.Problems, .. extra]);

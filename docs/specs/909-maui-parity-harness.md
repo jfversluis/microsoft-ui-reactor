@@ -914,7 +914,8 @@ a field whose cell says **read**.
    commit to the fork's append-only `parity-calibration` branch (`thresholds/<profile-hash>.json`; the repo's
    `parity/thresholds.json` is a reviewed copy for the profiles a gate uses). **The branch is authoritative**; the
    `report` job checks that `parity/thresholds.json` equals the branch's entry for every profile the run used, and a
-   mismatch fails the run (rev 2.3). A run looks its profile up there; when a
+   mismatch fails the run (rev 2.3; implemented in rev 3.5: `report --gate --calibration <the branch's thresholds/>`
+   compares calibration run, platform, hard fields and thresholds; a profile missing on either side fails). A run looks its profile up there; when a
    calibration is pending, the run's pixel comparisons wait for the `calibrate` job, which runs first in the same
    workflow (a run never compares with another profile's thresholds), and its non-pixel oracles follow U2 (PX7). A **hard-field**
    change needs a new calibration before any comparison in that profile. A **soft-field** change starts the automatic

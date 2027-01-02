@@ -404,7 +404,9 @@ jobs:
             # rev 3.2: the renderer-variant legs (xaml vs direct / Controls) are characterization, not gate evidence
             worst=$(grep -rhE 'exit -?[0-9]+' legs --include=summary.txt | grep -vE 'vs (direct|controls)' | grep -oE 'exit -?[0-9]+' | awk '{print ($2<0?-$2:$2)}' | sort -n | tail -1)
             # H1: the gate's verdict is the job's
-            dotnet $H report --in legs --out merged --gate --expect "${expect#,}" --exit "${worst:-0}"
+            # §4.6: the parity-calibration branch is authoritative; parity/thresholds.json must equal it per profile used
+            git fetch -q --depth 1 origin parity-calibration && git worktree add -q ../cal FETCH_HEAD
+            dotnet $H report --in legs --out merged --gate --expect "${expect#,}" --exit "${worst:-0}" --calibration ../cal/thresholds
           else
             dotnet $H report --in legs --out merged
           fi
