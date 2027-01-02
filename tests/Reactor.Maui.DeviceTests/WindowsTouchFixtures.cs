@@ -33,8 +33,9 @@ public static partial class Fixtures
     /// did (7 of its last 13 failures, the driver's own gap check; 300-900 ms each there). A ballast of small objects
     /// makes a collection that long here. The frames come from another process, so the pinch is one (began once, ended
     /// once) and the driver's largest gap stays under its 300 ms premise. Positive control: that collection's pause, 400 ms
-    /// or more. With REACTOR_TOUCH_INJECTOR=inprocess (the mutant) the injecting thread is paused too, and the driver
-    /// fails its premise.
+    /// or more, begun between the press and the release. With REACTOR_TOUCH_INJECTOR=inprocess (the mutant) the injecting
+    /// thread is paused too, and the driver fails its premise. A machine whose collections the ballast can't make that
+    /// long (at most 40 M objects) skips it as inconclusive (PR #43 review, M11): the control can't be set up there.
     /// </summary>
     private static async Task PinchCollectionsMidGesture(FixtureContext c, ElementHandlerRegistry registry)
     {
@@ -58,7 +59,15 @@ public static partial class Fixtures
             GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
             collectMs = timed.Elapsed.TotalMilliseconds;
         }
+        if (collectMs < 400)
+        {
+            var made = ballast.Count;
+            ballast.Clear();
+            GC.Collect();
+            throw new SkipException($"inconclusive: a ballast of {made * 2} M objects made a full collection of only {collectMs:0} ms (the control needs 400 ms or more)");
+        }
         var pause = 0.0;
+        var collectedAt = 0L;
         var gesture = WinTouch.Gestures;
         using var observing = new CancellationTokenSource();
         var token = observing.Token;
@@ -70,6 +79,7 @@ public static partial class Fixtures
                 await Task.Delay(1);
             }
             var before = GC.GetTotalPauseDuration();
+            collectedAt = Clock.GetTimestamp();
             GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
             pause = (GC.GetTotalPauseDuration() - before).TotalMilliseconds;
         });
@@ -96,7 +106,10 @@ public static partial class Fixtures
         await c.Settle(300);
         var phases = string.Join("", updates.Select(u => u.Phase.ToString()[0]));
         Note($"a ballast of {chunks * 2} M objects, a collection {collectMs:0} ms before the gesture; one {pause:0} ms inside it; frames at most {WinTouch.LastMaxGapMs:0} ms apart, injected {WinTouch.LastInjector}; phases {phases}");
-        Check(pause >= 400, $"a collection paused the app {pause:0} ms inside the gesture (positive control)");
+        if (pause < 400) throw new SkipException($"inconclusive: the collection inside the gesture paused the app only {pause:0} ms (the control needs 400 ms or more)");
+        var (pressedAt, releasedAt) = WinTouch.LastFrames;
+        Check(collectedAt > pressedAt && collectedAt < releasedAt,
+            $"the collection began between the press and the release (positive control): {Clock.GetElapsedTime(pressedAt, collectedAt).TotalMilliseconds:0} ms after the press, the release {Clock.GetElapsedTime(pressedAt, releasedAt).TotalMilliseconds:0} ms after it");
         Check(driver is null, driver ?? "");
         Check(updates.Count(u => u.Phase == GesturePhase.Began) == 1 && updates.Count(u => u.Phase == GesturePhase.Ended) == 1,
             $"one pinch, began once and ended once: phases {phases}");

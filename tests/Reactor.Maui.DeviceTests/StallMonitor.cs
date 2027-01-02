@@ -14,6 +14,7 @@ internal sealed class StallMonitor : IDisposable
     private readonly Thread _ui;
     private readonly Thread _ticker;
     private volatile bool _stop;
+    private readonly ManualResetEventSlim _stopped = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly Lock _gate = new();
     private Stall _worstUi;
@@ -54,8 +55,10 @@ internal sealed class StallMonitor : IDisposable
             var before = Gc();
             var at = _clock.Elapsed.TotalMilliseconds;
             Microsoft.Maui.ApplicationModel.MainThread.BeginInvokeOnMainThread(done.Set);
-            // Bounded: a main thread that never answers is the supervisor's hang, not this witness's.
-            done.Wait(30_000);
+            // Bounded: a main thread that never answers is the supervisor's hang, not this witness's. A stop ends the wait: the
+            // runner disposes this monitor on the main thread, which can't answer the probe meanwhile (PR #43 review, M9).
+            WaitHandle.WaitAny([done.WaitHandle, _stopped.WaitHandle], 30_000);
+            if (_stop) return;
             var ms = _clock.Elapsed.TotalMilliseconds - at;
             var stall = Measure(at, ms, before);
             lock (_gate)
@@ -63,7 +66,7 @@ internal sealed class StallMonitor : IDisposable
                 if (ms >= StallMs) _uiStalls++;
                 if (ms > _worstUi.Ms) _worstUi = stall;
             }
-            Thread.Sleep(16);
+            _stopped.Wait(16);
         }
     }
 
@@ -105,11 +108,11 @@ internal sealed class StallMonitor : IDisposable
         return $"{main}; {background}; {gc}; {GcEvents.Describe(_gcEventsAtStart, _startedAt)}";
     }
 
+    /// <summary>Stops both probes without waiting for them: each ends at its next check (background threads, never joined).</summary>
     public void Dispose()
     {
         _stop = true;
-        _ui.Join(1000);
-        _ticker.Join(1000);
+        _stopped.Set();
     }
 }
 

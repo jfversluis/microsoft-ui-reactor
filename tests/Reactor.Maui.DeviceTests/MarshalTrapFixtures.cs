@@ -1,9 +1,11 @@
 namespace Reactor.Maui.DeviceTests;
 
 // The test host's marshal handler (MauiProgram), its positive control: a managed exception thrown from a layout
-// callback during Core Animation's commit. With the handler, run.sh reports a crash with this exception within seconds;
-// with AppKit's trap kept (REACTOR_MARSHALED_EXCEPTION_TRAP=1), the app spins and run.sh reports a hang. On demand: it
-// never ends on its own.
+// callback during Core Animation's commit. With the handler, run.sh reports a crash with this exception within seconds.
+// Not a discriminating control: with AppKit's trap kept (REACTOR_MARSHALED_EXCEPTION_TRAP=1) the app crashed too on
+// macOS 27, locally and on CI, even under a display link (flake ledger, round 3), so a synthetic throw doesn't reach the
+// commit observer's trap the CI hangs were in. It shows the handler reports such an exception; the nested-list fixture's
+// real cases show it turns a hang into a crash. On demand: it never ends on its own.
 public static partial class Fixtures
 {
     private static IEnumerable<Fixture> MarshalTrapFixtures() =>

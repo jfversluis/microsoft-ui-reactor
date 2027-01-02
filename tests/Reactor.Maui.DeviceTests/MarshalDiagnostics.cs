@@ -54,6 +54,16 @@ internal static partial class MarshalDiagnostics
     [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
     private static extern IntPtr SendIndex(IntPtr receiver, IntPtr selector, nuint index);
 
+    [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
+    [return: MarshalAs(UnmanagedType.I1)]
+    private static extern bool SendIsKind(IntPtr receiver, IntPtr selector, IntPtr cls);
+
+    private static readonly IntPtr s_isKindOfClass = ObjCRuntime.Selector.GetHandle("isKindOfClass:");
+    private static readonly IntPtr s_viewClass = ObjCRuntime.Class.GetHandle("UIView");
+
+    // Only a view answers superview, subviews and window (PR #43 review, L6): the failed object may be any NSObject.
+    private static bool IsView(IntPtr handle) => handle != IntPtr.Zero && SendIsKind(handle, s_isKindOfClass, s_viewClass);
+
     [GeneratedRegex(@"Objective-C object (0x[0-9a-fA-F]+)")]
     private static partial Regex Handle();
 
@@ -73,6 +83,7 @@ internal static partial class MarshalDiagnostics
 
     private static void Subtree(IntPtr handle, int depth, List<string> into)
     {
+        if (!IsView(handle)) return;
         var subviews = Send(handle, s_subviews);
         var count = subviews == IntPtr.Zero ? 0 : (nint)Send(subviews, s_count);
         for (nuint i = 0; i < (nuint)count && i < 6 && into.Count < 24; i++)
@@ -87,9 +98,11 @@ internal static partial class MarshalDiagnostics
     {
         if (Handle().Match(error.Message) is not { Success: true } match) return null;
         var handle = (IntPtr)Convert.ToInt64(match.Groups[1].Value, 16);
-        var parts = new List<string> { "dead: " + Describe(handle), $"in a window {Send(handle, s_window) != IntPtr.Zero}" };
+        var parts = new List<string> { "dead: " + Describe(handle) };
+        if (!IsView(handle)) return string.Join("; ", [.. parts, "not a view"]);
+        parts.Add($"in a window {Send(handle, s_window) != IntPtr.Zero}");
         var chain = new List<string>();
-        for (var up = Send(handle, s_superview); up != IntPtr.Zero && chain.Count < 30; up = Send(up, s_superview)) chain.Add(Describe(up));
+        for (var up = Send(handle, s_superview); IsView(up) && chain.Count < 30; up = Send(up, s_superview)) chain.Add(Describe(up));
         parts.Add("up: " + (chain.Count == 0 ? "none" : string.Join(" < ", chain)));
         var tree = new List<string>();
         Subtree(handle, 1, tree);

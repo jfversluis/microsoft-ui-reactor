@@ -761,6 +761,15 @@ Conventions for contributors:
   cell, its header and footer included, and only its own cells (never an outer list's). It takes its empty view out of
   the wrapper MAUI disposes.
 
+- **MAUI renderer, iOS and Mac Catalyst removed views.** A Mac Catalyst app could also hang (and an iOS app throw) in
+  the layout pass that Core Animation's commit runs after Reactor removed a view. That pass can still reach a detached
+  native whose managed objects were already collected: a direct view's host `Grid`, whose native could no longer be
+  marshaled, or a removed `CollectionView`, which MAUI's items controller reaches only through a weak reference and then
+  throws a `NullReferenceException` from `ViewWillLayoutSubviews`. A removed view now keeps its native, the native it sat
+  in, and the view and its visual-tree descendants alive for at least two main-queue dispatches after its removal. The
+  removals of one turn share a batch; a later removal starts its own. The two dispatches spanned the commit in every
+  measured run, but no API ties them to it, so this is not a commit-boundary guarantee (spec 905 §4.12.3 deviation 19).
+
 - **MAUI renderer (spec 907 OW1, OW2, N7).** A control a handler returned again (a `ControlDescriptor` whose `create`
   returns a cached view) and moved between parents in one render was disconnected while it was still shown (on Apple
   at the next cover, on Android at the move), and a later removal threw. Reactor now owns natives by object: a move

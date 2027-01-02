@@ -127,9 +127,15 @@ if (-not $NoBuild) {
     if ($Interop) { $interopArgs += '-p:ReactorInterop=true' }
     & dotnet build (Join-Path $here 'Reactor.Maui.DeviceTests.csproj') -f $tfm -c $Configuration -nologo -v:m $interopArgs
     if ($LASTEXITCODE -ne 0) { throw "The build failed ($LASTEXITCODE)." }
-    # The touch injector's own process (the flake ledger, round 3): the app finds its build next to its project.
+    # The touch injector's own process (the flake ledger, round 3; spec 908 §2.2).
     & dotnet build (Join-Path $root 'tests\Reactor.Maui.DeviceTests.Injector\Reactor.Maui.DeviceTests.Injector.csproj') -c $Configuration -nologo -v:m
     if ($LASTEXITCODE -ne 0) { throw "The touch injector's build failed ($LASTEXITCODE)." }
+}
+# The app injects touch from this build (REACTOR_TOUCH_INJECTOR, unless set: 'inprocess' is the mutant); without one it
+# injects in process (WinTouch.LastInjector, in the touch fixtures' notes and premise messages, names which).
+if (-not $env:REACTOR_TOUCH_INJECTOR) {
+    $injector = Join-Path $root "tests\Reactor.Maui.DeviceTests.Injector\bin\$Configuration\net11.0-windows10.0.19041.0\Reactor.Maui.DeviceTests.Injector.exe"
+    if (Test-Path $injector) { $env:REACTOR_TOUCH_INJECTOR = $injector }
 }
 $app = Find-App
 if (-not $app) { throw "No Reactor.Maui.DeviceTests.exe under bin\$Configuration\$tfm; build first." }
