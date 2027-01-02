@@ -15,15 +15,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: 'jit-stocks-a upstream 3cc7e955 vs int4', legs: 'Headline,SkipFloor,RowMemo', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7bd2f74ee070cc1fec0eb9ef91ba6de4a47d9d8e' }
-          - { name: 'jit-stocks-b upstream 3cc7e955 vs int4', legs: 'Headline,SkipFloor,RowMemo', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7bd2f74ee070cc1fec0eb9ef91ba6de4a47d9d8e' }
-          - { name: 'aot-stocks-a upstream 3cc7e955 vs int4', legs: 'Headline,SkipFloor', mode: aot, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7bd2f74ee070cc1fec0eb9ef91ba6de4a47d9d8e' }
-          - { name: 'aot-stocks-b upstream 3cc7e955 vs int4', legs: 'Headline,SkipFloor', mode: aot, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7bd2f74ee070cc1fec0eb9ef91ba6de4a47d9d8e' }
-          - { name: 'jit-workloads upstream 3cc7e955 vs int4', legs: 'KeyedList,Flex,DataGrid', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7bd2f74ee070cc1fec0eb9ef91ba6de4a47d9d8e' }
-          - { name: 'aot-keyed upstream 3cc7e955 vs int4', legs: 'KeyedList', mode: aot, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7bd2f74ee070cc1fec0eb9ef91ba6de4a47d9d8e' }
-          - { name: 'aot-flex upstream 3cc7e955 vs int4', legs: 'Flex', mode: aot, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7bd2f74ee070cc1fec0eb9ef91ba6de4a47d9d8e' }
-          - { name: 'aot-datagrid upstream 3cc7e955 vs int4', legs: 'DataGrid', mode: aot, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7bd2f74ee070cc1fec0eb9ef91ba6de4a47d9d8e' }
-          - { name: 'jit-micro upstream 3cc7e955 vs int4', legs: 'Micro', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: '7bd2f74ee070cc1fec0eb9ef91ba6de4a47d9d8e' }
+          - { name: 'jit-stocks-c upstream 3cc7e955 vs int4', legs: 'Headline,SkipFloor,RowMemo', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: 'bb67d1368522b1235c1f574946d145b171102b9e' }
+          - { name: 'jit-stocks-d upstream 3cc7e955 vs int4', legs: 'Headline,SkipFloor,RowMemo', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: 'bb67d1368522b1235c1f574946d145b171102b9e' }
+          - { name: 'jit-stocks-e upstream 3cc7e955 vs int4', legs: 'Headline,SkipFloor,RowMemo', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: 'bb67d1368522b1235c1f574946d145b171102b9e' }
+          - { name: 'aot-stocks-c upstream 3cc7e955 vs int4', legs: 'Headline,SkipFloor', mode: aot, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: 'bb67d1368522b1235c1f574946d145b171102b9e' }
+          - { name: 'jit-workloads-b upstream 3cc7e955 vs int4', legs: 'KeyedList,Flex,DataGrid', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: 'bb67d1368522b1235c1f574946d145b171102b9e' }
+          - { name: 'jit-workloads-c upstream 3cc7e955 vs int4', legs: 'KeyedList,Flex,DataGrid', mode: jit, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: 'bb67d1368522b1235c1f574946d145b171102b9e' }
+          - { name: 'aot-flex-b upstream 3cc7e955 vs int4', legs: 'Flex', mode: aot, base: '3cc7e955f2d06a07188959367a0e2ba5de83353e', head: 'bb67d1368522b1235c1f574946d145b171102b9e' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
