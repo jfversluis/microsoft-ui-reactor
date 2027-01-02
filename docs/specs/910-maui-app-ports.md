@@ -1,62 +1,86 @@
 # Spec 910: App ports, wave 1 (phase 6)
 
 Phase 6 ports real .NET MAUI apps to Reactor and proves, with the phase-5 parity harness (spec 909), that each port
-behaves and looks like its original on iOS, Android, Mac Catalyst and Windows, performs no worse, and is smaller and
-easier to read. Wave 1 is spec 909 §10.4's four apps: **Calculator, WordPuzzle, DeveloperBalance and
-WeatherTwentyOne**. This spec decides where ports live and how they reuse the originals, how a port is written, how
-startup, memory and scrolling are compared (spec 909 §10.3 left that to phase 6), how code size and readability are
-measured, what happens when a port exposes a renderer gap, each app's determinism inventory, and the order and PR
-structure of the wave. It stacks on `maui/phase-05-parity` (spec 909 rev 3.11, `055bf0efc`) and rebases as it moves.
+behaves and looks like its original on iOS, Android, Mac Catalyst and Windows, performs no worse, and how its code
+compares in size and readability. Wave 1 is spec 909 §10.4's four apps: **Calculator, WordPuzzle, DeveloperBalance
+and WeatherTwentyOne**. This spec decides where ports live and in what build closure, how they reuse the originals
+without crossing the UI boundary, how a port is written, how startup, memory and scrolling are compared (spec 909
+§10.3 left that to phase 6), how code size and readability are reported, what happens when a port exposes a renderer
+gap, each app's determinism and interaction inventories, the spec 909 amendments the wave needs, and the order and
+branches of the wave. It stacks on `maui/phase-05-parity` (`0e6492f17`) and rebases as it moves.
 
-**Status: revision 0, the design (step 1). No port exists; nothing here is built until the design is approved.**
+**Status: revision 1** — the design review of revision 0 (`761e96773`; both families requested changes) answered
+with the orchestrator's decisions, §0.2. No port exists; nothing here is built until the design is approved.
 §2 is the characterization: each original built (Release, the fork's MAUI) and run on this Mac's Mac Catalyst and on
-`emulator-5560` under the device lock, Calculator, WeatherTwentyOne and DeveloperBalance on the iPhone simulator too,
-and Calculator, WeatherTwentyOne and DeveloperBalance on a hosted Windows runner, so the inventories (§7) and the
-performance instruments (§5) are measured, not guessed. It found one blocker the owner must decide: DeveloperBalance's
-original doesn't start on Android (D-8).
+`emulator-5560` under the device lock, three on the iPhone simulator, three on a hosted Windows runner, and
+DeveloperBalance again on its Syncfusion 1.0.13 baseline with its seeding race measured, so the inventories (§7) and
+the performance instruments (§5) are measured, not guessed.
 
 **How claims are marked.** **⟨Cn⟩** is a characterization row (§2); **⟨909 Xn⟩** cites spec 909; **⟨P6-n⟩** is a
-premise the pilot must pass before what depends on it is built (§9).
+premise proven before what depends on it is built (§9); **⟨A909-n⟩** is a spec 909 amendment (§12).
 
 | Decision | Topic | Where |
 |---|---|---|
-| D-1 | A port lives at spec 909's reserved `parity/apps/<app>/port/`, one MAUI project per app, built in this repository against `src/Reactor.Maui`; it **links** the original's non-UI sources, platform folder and identity assets from the pinned submodule — never copies them | §3 PL1–PL8 |
-| D-2 | Porting conventions: one component per original page or view, state in hooks, the original's navigation shape kept (Shell stays Shell), services through `UseService`, resources as checked C# tokens, the direct registry | §4 PC1–PC13 |
-| D-3 | Performance is compared like pixels: **paired, interleaved, calibrated against the original's own A/A noise**, per platform, on three measures — cold start, memory, scrolling — each from the platform's own instrument where one exists | §5 PP1–PP9 |
-| D-4 | Code size and readability: a token-based SLOC count of UI code only, per a reviewed classification, plus structural measures (files per screen, bindings and converters, indirections) and a rubric the cross-model review scores | §6 LC1–LC5 |
-| D-5 | A gap a port exposes is fixed in the renderer, on its own branch and PR, with a fixture that fails without the fix; the port records it as a *pending gap* (it fails until the fix lands) and never works around it | §8 PG1–PG6 |
-| D-6 | Order: **Calculator (the pilot) → WeatherTwentyOne → DeveloperBalance → WordPuzzle**; one PR for the shared machinery, one per app stacked on it, gap PRs to the integration branch | §10 |
-| D-7 | WordPuzzle needs three spec 909 amendments the owner decides now: a literal **seed seam** patch kind, **code-created repeated ids**, and an **elapsed-timer oracle** | §7.3, §11 |
-| D-8 | **DeveloperBalance's original crashes at launch on Android** (Syncfusion's segmented control, with either MAUI version; measured, ⟨C2, C2a⟩): gated on iOS, Mac Catalyst and Windows, Android an approved skip until a pinned original runs there (recommended; the owner decides) | §7.4, §11 Q7 |
+| D-1 | A port lives at spec 909's reserved `parity/apps/<app>/port/`, in **its own build closure**: `parity/apps/`'s `Directory.*` files stop this repository's import chain for ports and import the original's own props instead; Reactor.Maui is referenced explicitly. It **links** the original's non-UI sources, platform folder and identity assets from the pinned submodule — never copies them | §3 PL1–PL12 |
+| D-2 | `port-check` proves the boundary on **evaluated** MSBuild state per TFM and the resolved package graph, and enforces the UI-boundary rules (no original XAML, code-behind, bindable types, XAML loading, name collisions or near-copies in the port) | §3 PL11 |
+| D-3 | Porting conventions: components and hooks, the original's navigation shape (Shell stays Shell), services through `UseService`, resources as checked C# tokens, the **direct registry for every port's gate**, third-party controls only through `XamlHost`, an **escape-hatch inventory** in which every imperative or platform-specific line cites the original line it mirrors, and bugs handled in three classes | §4 PC1–PC13 |
+| D-4 | Performance can't pass vacuously: **O–P–O′ triplets in one session**, the A/A noise measured inside them and used only to decide *judged* or *unjudged*, **fixed margins** (start and memory 5 %, floors 20 ms and 2 MB; scroll CPU 10 %), paired Hodges–Lehmann with a signed-rank interval, startup judged at a per-app **ready id** and a driver-free **visually ready** time, scrolling judged only on equivalent work, smoothness only with presentation evidence, controls at 2× each margin, and *unjudged* never a pass | §5 PP1–PP12 |
+| D-5 | Code size and readability are **reported, not required**: every non-generated compile input counted, per language, shipped and reachable; both original and port scored on an anchored rubric; a worse score needs an explanation and the owner's approval | §6 LC1–LC6 |
+| D-6 | A gap is fixed in the renderer on `maui/gap-<topic>` (to `maui/integration-4` or its successor) with a fixture that fails without the fix; the port fails visibly (*pending gap*) until the fix is in its base, which fails its gate; every checkpoint that turns green is classified in a **flip ledger** the cross-model review audits | §8 PG1–PG7 |
+| D-7 | Order and branches: **Calculator (the pilot) → WeatherTwentyOne → DeveloperBalance → WordPuzzle**; `maui/phase-06-ports` on `maui/phase-05-parity`, `maui/port-<app>` on it; gate evidence only from a head rebased onto a base containing its gap fixes, with the dependency DAG and SHAs recorded | §10 |
+| D-8 | WordPuzzle's spec 909 amendments A1–A3 (a literal seed seam, ids assigned in `GameSquare`'s constructor, an anchored elapsed-timer oracle) are **approved**, with narrow rules; they and PA4's "linked" wording are spec 909 **rev 3.12**, text in §12 | §7.3, §12 |
+| D-9 | DeveloperBalance takes a **named baseline change**: Syncfusion.Maui.Toolkit 1.0.12 → 1.0.13 (syncfusion/maui-toolkit#436, its Android launch crash), applied identically to the original and the port's closure; with it the original runs on Android ⟨C17⟩, so Android is in scope. Its **seeding race is real on Windows** (1 fresh start in 11 lost rows ⟨C20⟩): the owner decides a second baseline change (O3) | §7.4, §11 O3, §12 A909-4 |
 
 ## 0. What changed and why
 
-Revision 0. The orchestrator's assignment (phase 6, wave 1): design first (this spec), a two-family design review,
-then the Calculator pilot through spec 909 §10.2's full path on four platforms.
+### 0.1 Revision 0 (`761e96773`)
+
+The design, characterized on four platforms, with seven questions (Q1–Q7).
+
+### 0.2 Revision 1: the design review of revision 0
+
+Both families requested changes (the review log: gpt B1–B3, M4–M10, m11–m12; Claude B1–B2, M1–M8). The
+orchestrator's decisions, and where each is answered:
+
+| # | Decision | Answered in |
+|---|---|---|
+| 1 | **Build closure and UI boundary** (Claude B1, M1; gpt B1): `parity/apps/`'s own `Directory.Build.props`, `.targets` and `Directory.Packages.props` stop the repository's import chain for ports (no central package management, no Reactor implicit usings or `Element` alias, no AOT/trim/analyzer/warnings-as-errors settings, no SDK pin) and import the original's parent props; Reactor.Maui referenced explicitly; `port-check` on evaluated properties and items per TFM and on the resolved package graph minus a declared drop list; the UI-boundary rules; linked files with UI reach listed; the view-model exception enumerated with its members and its UI commands prohibited; mappings on ported types re-targeted with a justification; P6-1 requires the original's own global usings | §3 PL3, PL5–PL8, PL11; §9 P6-1 |
+| 2 | **Perf can't pass vacuously** (Claude B2 a–g; gpt B2, B3, M4, M5): install and reset per switch, fresh-install versus process-cold separated, the binary hash recorded; ready id and visually ready judged, the platform metric reported only; fixed margins and floors, noise decides judgeability only; paired Hodges–Lehmann with a signed-rank interval, A/A inside the session as O–P–O′; unjudged needs a record and every app needs judged start, memory and scroll somewhere; scroll work equivalence, ≥ 300 frames, presentation evidence for smoothness, emulator and simulator labels; controls at 2×; the scroll premises on WeatherTwentyOne; the job budget; hosted runners when precise, this Mac per measure for Apple, the Dev Box or unjudged for Windows | §5 |
+| 3 | **Anti-workaround mechanics** (Claude M2; gpt m11): the flip ledger; the escape-hatch inventory with `// original: file:line` tags; `XamlHost` for third-party types only; `PARITY_REGISTRY` forbidden in gate mode; a pending gap fails the gate | §4 PC8, PC10, PC12; §8 PG2, PG4 |
+| 4 | **Stacking** (Claude M3; gpt m11): the branches named; gap PRs to `maui/integration-4`; temporary gap merges for CI feedback only; gate evidence from a rebased head; the DAG and SHAs recorded; rebased onto `maui/phase-05-parity` (`0e6492f17`) | §8 PG5, §10 |
+| 5 | **PC13 bounded** (Claude M8; gpt m12): app-logic quirks reproduced; MAUI framework defects Reactor doesn't have are approved differences citing the MAUI issue; crashes and data loss are skips with an expiry, never reproduced; the known quirks listed per app | §4 PC13, §7 |
+| 6 | **Interaction inventory** (gpt M8; Claude M5; Q5): a reviewed interaction → flow inventory per app, the wind widget's tap included; toasts and snackbars **observed** (Android's toast capture, Apple's in-app view, Windows asserting none), waited out only for pixels, a coverage record only where observation is impossible, with omission mutants | §7 |
+| 7 | **WordPuzzle** (Q1): A1–A3 approved with narrow rules; they are spec 909 rev 3.12 with PA4's "linked" wording | §7.3, §12 |
+| 8 | **DeveloperBalance**: the seeding race characterized (Android fresh and reset-after-write 10/10, Mac and iOS fresh 10/10, **Windows 1 in 11 fresh starts lost rows**), not fixed in the port, and taken to the owner (O3); Q7 answered by the Syncfusion 1.0.13 baseline amendment, verified on `emulator-5560`; the upstream bump on the owner's pending-approval list | §7.4, §2 C17–C20, §11 O3 |
+| 9 | **LOC and readability** (both): every non-generated compile input; shipped and reachable counts, bytes and per-language tokens apart; both apps scored on an anchored rubric; Q6's headline is the original's used subset; improvement is not required, a worse score needs an explanation and approval; several components per file allowed | §6, §4 PC1 |
+| Q2 | The direct registry gates, one registry for all ports; Controls nightly as characterization, its findings labelled separately | §4 PC8 |
+| m1, m4, m5 | implicit styles' setters in the token check; the memory figures named correctly; iOS labelled as simulator JIT | §4 PC6, §5 PP2, PP5 |
 
 ## 1. The phase
 
 ### 1.1 Scope
 
-- **In:** the port's project layout and build closure; porting conventions; the performance comparison (the
-  harness's §10.3 hooks made real, a `perf` mode, its calibration and thresholds); the LOC and readability
-  measure; the gap process; the determinism inventory and fixtures of each wave-1 app; the four ports, their flows
-  (every screen, the main interactions, theme, rotation or resize, back navigation), their reports; the manual
-  VoiceOver and TalkBack check per app (spec 909 PO9).
+- **In:** the port's project layout and build closure; `port-check`; porting conventions; the performance comparison
+  (the harness's §10.3 hooks made real, a `perf` mode, its statistics and controls); the size and readability
+  report; the gap process and its ledgers; each wave-1 app's determinism and interaction inventories; the spec 909
+  amendments of §12; the four ports, their flows (every screen, the main interactions, theme, rotation or resize,
+  back navigation), their reports; the manual VoiceOver and TalkBack check per app (spec 909 PO9).
 - **Out:** wave 2 (PointOfSale, BaristaNotes) and the eShop capstone; any change to an original beyond spec 909's
-  patch rules (PA2) and the amendments §11 asks for; maui-devflow as evidence (spec 909 PH4).
+  patch rules and §12's amendments; maui-devflow as evidence (spec 909 PH4).
 
 ### 1.2 Principles
 
 1. **The original is the oracle** (909 §1.2), for behaviour, pixels and performance alike.
-2. **Port the UI, keep the rest.** XAML, code-behind and view-model glue are replaced by Reactor components; models,
-   data, services, platform integration code and assets are the original's own files, linked from the pinned
-   submodule, so a difference can only come from the UI code and the renderer.
-3. **A gap is the renderer's to fix** — with a fixture that fails without the fix — **never the app's to hide.**
-4. **Measure, then judge against the original's own noise.** Every performance verdict is a paired comparison whose
-   tolerance comes from running the original against itself, as pixels' thresholds do (909 §4).
-5. **Readable is reviewed, not asserted.** Size is counted mechanically; readability is structural counts plus a
-   rubric two model families score in the port's review.
+2. **Port the UI, keep the rest, in the original's build.** XAML, code-behind and view-model glue are replaced by
+   Reactor components; models, data, services, platform integration code and assets are the original's own files,
+   linked from the pinned submodule, compiled with the original's own build settings, so a difference can only come
+   from the UI code and the renderer.
+3. **A gap is the renderer's to fix** — with a fixture that fails without the fix — **never the app's to hide**, and
+   every checkpoint that turns green says why.
+4. **Fixed margins, measured precision.** A performance verdict holds the port to a fixed "no worse" margin; the
+   original's own noise decides only whether the verdict can be made.
+5. **Size and readability are reported, not required.** Size is counted mechanically; readability is structural facts
+   plus a rubric both families score for the original and the port.
 
 ## 2. Characterization
 
@@ -73,7 +97,7 @@ the scratch branch `scratch/phase6-perf-probe` (`parity/characterization/phase6/
 |---|---|---|
 | C1 | Builds | All four originals build Release for Mac Catalyst, Android and (Calculator, WeatherTwentyOne) the iOS simulator with the fork's MAUI 11.0.0, 0 errors, 132–485 s each at background priority (journal 16:47–17:32) |
 | C2 | **DeveloperBalance crashes at launch on Android** | Release, MAUI 11.0.0, API 35: `NullReferenceException` in Syncfusion.Maui.Toolkit 1.0.12's `SfSegmentedControl` (`SegmentViewHelper.GetEffectiveFlowDirection`, from `InitializeSegment`/`OnItemsSourceChanged`) while `AppShell.InitializeComponent` runs inside `App.CreateWindow`; the process dies before its first frame (`am start` reports no `TotalTime`; logcat `char/android-developerbalance/logcat-1.txt`). On Mac Catalyst the same original runs. ⟨C2a⟩ attributes it |
-| C2a | DeveloperBalance's Android crash, attributed | **The same crash, at the same frame, with the original's own pinned MAUI 11.0.20** and with MAUI 11.0.0 untrimmed (`PublishTrimmed=false`, `AndroidLinkMode=None`) (journal 20:13–20:14): neither the fork's MAUI pin nor trimming causes it; it is Syncfusion.Maui.Toolkit 1.0.12's segmented control on Android under MAUI 11. **The same original runs on the iOS simulator** (alive after 12 s, the dashboard with `Saturday, Jan 2` and the seeded chart and projects, 265 MB) **and on Windows** (hosted, run `53344935661`: three launches, a window titled `DeveloperBalance`, 93–97 MB private) |
+| C2a | DeveloperBalance's Android crash, attributed | **The same crash, at the same frame, with the original's own pinned MAUI 11.0.20** and with MAUI 11.0.0 untrimmed (`PublishTrimmed=false`, `AndroidLinkMode=None`) (journal 20:13–20:14): neither the fork's MAUI pin nor trimming causes it; it is Syncfusion.Maui.Toolkit 1.0.12's segmented control on Android under MAUI 11 — syncfusion/maui-toolkit#436, fixed in 1.0.13 (A909-4, ⟨C17⟩). **The same original runs on the iOS simulator** (alive after 12 s, the dashboard with `Saturday, Jan 2` and the seeded chart and projects, 265 MB) **and on Windows** (hosted, run `53344935661`: three launches, a window titled `DeveloperBalance`, 93–97 MB private) |
 | C3 | What changes by itself (Mac Catalyst) | Each original launched fresh and captured 4 s, 9 s and 14 s after launch (`screencapture -l`, the window's own layer): Calculator 0 px between captures; WeatherTwentyOne, WordPuzzle and DeveloperBalance 24–355 px, **all with a channel delta of 1** and 39–62 % of them in the window's outer 24 px (the translucent window backdrop), none in content. No app content changes at rest on Mac Catalyst |
 | C4 | What changes by itself (Android) | UI dumps and screenshots 5 s apart after launch: Calculator, WeatherTwentyOne and WordPuzzle identical (texts and pixels) |
 | C5 | WeatherTwentyOne's clock on Android | The next-24-hours labels read `8 PM`, `9 PM`, … (`{0:h tt}`) and the daily labels `Sun`, `Mon`, … (`{0:ddd}`); no minutes anywhere — the hour and date class 909 V-12 (1) covers |
@@ -88,393 +112,570 @@ the scratch branch `scratch/phase6-perf-probe` (`parity/characterization/phase6/
 | C14 | Memory | Android TOTAL PSS: Calculator 88.3 MB, WeatherTwentyOne 111.7 MB, WordPuzzle 88.0 MB; Mac Catalyst `phys_footprint`: 42, 70, 78 and 243 MB (DeveloperBalance); iOS simulator: Calculator 82 MB, WeatherTwentyOne 231 MB; Windows private bytes over six launches: Calculator 46.9–48.9 MB, WeatherTwentyOne 86.6–90.3 MB (±2 %) |
 | C15 | Scrolling | Android `gfxinfo` across two swipes: WeatherTwentyOne 55 frames, 18 % janky, p50 26 ms, p90 36 ms, p99 48 ms (the emulator renders with SwiftShader, so absolute frame times are the host's, not a phone's); Calculator and WordPuzzle render 0 frames (nothing scrolls). Windows, the process's CPU over 40 wheel steps: Calculator 109 ms (no scroll surface), WeatherTwentyOne 531 ms |
 | C16 | Accessibility from a script on this Mac | `osascript` has no assistive access here (error −1719), so a local accessibility dump of a Mac Catalyst app needs the harness's Mac2 route; window geometry and captures come from CoreGraphics (`tools/wininfo`) |
+| C17 | DeveloperBalance on the **Syncfusion.Maui.Toolkit 1.0.13 baseline** (A909-4) on Android | **Launches**: `TotalTime` 1,627 ms, the process alive, no fatal exception (`emulator-5560`, API 35, journal 20:58); the package graph resolves `Syncfusion.Maui.Toolkit/1.0.13`. It also builds for Mac Catalyst and the iOS simulator and runs there (C19) and on Windows (C20) |
+| C18 | The seeding race, Android (`emulator-5560`, 1.0.13, the database pulled with its WAL as root — the emulator's `google_apis` image allows `adb root`) — 10 fresh starts (`pm clear`) and 10 reset-after-write (a tag added in Manage Meta through the UI, then *Reset App*) | **Fresh 10/10 full seed** (Category 4, Project 4, Task 12, Tag 5, ProjectsTags 5). **Reset-after-write 10/10**: the write took (Manage Meta showed 20 entries against 18), and after *Reset App* the database held the exact seed again and the page 4 categories and 5 tags (journal 21:11; `char/db-race/android.json`) |
+| C19 | The seeding race, Mac Catalyst and iOS simulator — 10 fresh starts each (909 PR1's resets), the database read 10 s after launch | **Mac 10/10 and iOS 10/10 full seed** (journal 21:13, 21:16). Reset-after-write wasn't driven on Apple (no accessibility route from a script here, C16); it runs through the harness (P6-14) |
+| C20 | The seeding race, Windows (hosted, run `53347310936`) — 11 fresh starts (the first, then 10 with the app's `%LOCALAPPDATA%\User Name` folder removed), the database read 12 s after launch | **The race is real: 10 of 11 full seed, and run 8 kept only Category 1, Project 1, Task 1, with no `Tag` or `ProjectsTags` table** — the unawaited `DROP`s landed after the first inserts. A data-loss defect of the original (PC13 class 3): the owner's baseline decision, O3 |
 
-## 3. Where ports live (PL)
+## 3. Where ports live and how they build (PL)
 
 - **PL1. Layout.** A port is `parity/apps/<app>/port/<Original>.Port.csproj` with its sources beside it (909 §10.1
-  reserves `port/`). `parity/apps/<app>/` already holds the app's `app.json`, patch, manifest, flows, mutants and
-  `differences.md`; phase 6 adds `port/`, `loc.json` (§6) and `gaps.md` (§8). Ports are not samples: they exist to be
-  compared, they reference the pinned original, and they are built only by the parity workflow, the port's own PR
+  reserves `port/`). `parity/apps/<app>/` already holds `app.json`, the patch, manifest, flows, mutants and
+  `differences.md`; phase 6 adds `port/`, `port/port.json` (PL4, PL6, PL7, PC12), `loc.json` (§6), `gaps.md` (§8) and,
+  where an app needs one, `baseline.patch` (§12 A909-4). Ports are built only by the parity workflow, the port's PR
   checks and the local tooling — never by `Reactor.Maui.slnx` (whose builds don't initialize submodules, 909 PA1).
-- **PL2. The original's root.** The port project resolves the original through one property,
-  `ParityOriginalRoot`, defaulting to the submodule (`parity/originals/maui-samples` under the repository's root) and set by CI to the
-  sparse copy `parity/ci/fetch-original.sh` makes outside the repository (909 PA5). `ParityOriginalProject` (the
-  original's project directory, from `app.json`'s `projectDir`) is derived from it. A missing original fails the
-  build with one error naming both properties, never a silent empty glob.
-- **PL3. Linked, never copied.** Every original file the port reuses is an MSBuild item pointing into
-  `$(ParityOriginalProject)` with a `Link` path (`<Compile Include="$(ParityOriginalProject)Calculator.cs"
-  Link="Original/Calculator.cs" />`), so the port compiles the pinned bytes and a submodule move (909 PA8) moves the
-  port with it. What a port links is listed in `port/port.json` (`linked`: globs over the original's project) and is
-  **exactly the non-UI set** of §3 PL4; a reviewer sees the list, and `port-check` (PL8) verifies it.
-- **PL4. What is non-UI (linked) and what is UI (ported).** Linked: models, data access and repositories, services
-  and their interfaces, seed data and raw assets, pure helpers, platform integration code (`Platforms/**`, PL5), and
-  the identity and look assets (PL6). Ported: XAML pages, views and resource dictionaries, their code-behind, view
-  models and page models (the MVVM glue: observable properties, commands, Shell navigation, toasts and alerts),
-  converters, template selectors, behaviours, and `App`/`AppShell`/`MauiProgram`. **A file that mixes the two**
-  (DeveloperBalance's `Category` holds a `Brush`, §7.4) is linked as is when it compiles in the port unchanged; the
-  port never edits or forks an original file. A linked file must be **untouched by the AutomationId patch**
-  (`port-check` fails otherwise): the port compiles the pristine original, the patch only ever touches UI files.
-- **PL5. The original's platform folder.** The port sets `PlatformsProjectFolder` to
-  `$(ParityOriginalProject)Platforms/` (MAUI's single-project property; each platform's `…ProjectFolder` derives from
-  it), so it builds with the original's `AndroidManifest.xml`, `Info.plist`, `Entitlements.plist`,
-  `Package.appxmanifest`, `app.manifest`, `MainActivity` (its `ConfigurationChanges` and theme attributes decide what a
-  rotation does), `AppDelegate`, `Program` and the Windows `App.xaml` host — platform boilerplate, not UI. The port's
-  `MauiProgram` is declared in the original's root namespace, so those entry points compile unchanged. Whether MAUI's
-  globs and each platform SDK accept a folder outside the project directory is premise ⟨P6-1⟩; its fail branch is
-  explicit links of the same files with the platform SDKs' own properties (`AndroidManifest`, `PartialAppManifest`,
-  `CodesignEntitlements`, `AppxManifest`), still never copies.
-- **PL6. One identity (909 PA4).** The port's `ApplicationId`, `ApplicationTitle`, `ApplicationDisplayVersion` and
-  `ApplicationVersion` come from `app.json` and must equal the original csproj's (`port-check`); its `MauiIcon`,
-  `MauiSplashScreen`, `MauiFont`, `MauiImage` and `MauiAsset` items are the original's items with the same metadata
-  (`ForegroundFile`, `Color`, `BaseSize`, `Resize`, `LogicalName`), pointing at the original's files, so Resizetizer
-  produces the same outputs; the window title (`Window.Title`) is the original's. The installed identities are
-  recorded by the harness (909 PA4) and must be equal.
-- **PL7. The same build.** The port builds with 909 PH6's SDK and workload, the original's `TargetFrameworks`,
-  `SupportedOSPlatformVersion`s, RIDs and 909 PA5's build properties (`Release`, `EmbedAssembliesIntoApk`,
-  `WindowsAppSDKSelfContained`, unpackaged). The original's other build properties (e.g. WeatherTwentyOne's
-  `WindowsPackageType`, DeveloperBalance's trimmer roots) are mirrored from its csproj and checked by `port-check`.
-  The original's `PackageReference`s are the port's too, at the same versions, plus `Microsoft.UI.Reactor.Maui` as a
-  project reference; 909 PA5's check — the shared MAUI and Windows App SDK packages resolve to the same versions in
-  both `project.assets.json` — applies to the port as it does to the original.
-- **PL8. `port-check`** (a new harness mode, headless, run in the `headless` job): it reads `app.json`, the
-  original's csproj and the port's, and fails on: an identity property or asset item that differs (PL6); a build
-  property of PL7's list that differs; a package whose version differs, or a UI-toolkit package the original has and
-  the port lacks (a toolkit it needs only for ported UI may be dropped, listed with a reason); a linked file outside
-  `port.json`'s globs, a linked file the patch touches, or a copied original file (a file under `port/` whose bytes
-  equal an original file's); a manifest id the port never declares (a static scan of `.AutomationId("…")`, page
-  `AutomationId =` and bound-key formats, reported, the runtime check being 909 PI1's). Its tests are fixture
-  projects that break each rule once.
+- **PL2. The original's root.** One property, `ParityOriginalRoot`, defaulting to the submodule
+  (`parity/originals/maui-samples` under the repository's root) and set by CI to the sparse copy
+  `parity/ci/fetch-original.sh` makes outside the repository (909 PA5); `ParityOriginalProject` (the original's
+  project directory, `app.json`'s `projectDir`) derives from it. A missing original fails the build with one error
+  naming both properties, never a silent empty glob.
+- **PL3. The port's own build closure.** `parity/apps/` gets its own `Directory.Build.props`,
+  `Directory.Build.targets` and `Directory.Packages.props`. For a **port project** (a project whose directory is a
+  `port/` directory) they **stop this repository's import chain** and import instead the original's own
+  `Directory.Build.props` chain — the files the original's build imports walking up from its project directory inside
+  the submodule (today `11.0/Directory.Build.props`, which sets `MauiVersion` 11.0.20 and `DotNetVersion` 11.0.1 and
+  imports nothing further; 909 PA5's `-p:MauiVersion` overrides the first as it does for the original). So a port gets
+  **no central package management** (`ManagePackageVersionsCentrally` false; the repo's pins — CommunityToolkit.Maui
+  17.0.0 against the original's 12.3.0 — never reach it), **no Reactor implicit usings and no `Element` alias**
+  (`ReactorImplicitUsings` false; the factories and namespaces are per-file `using`s), **no `IsAotCompatible`,
+  `IsTrimmable` or trimming settings**, **no `TreatWarningsAsErrors`**, **no analyzers** (Reactor.Analyzers isn't
+  referenced) and **no SDK pin** beyond 909 PH6's parity `global.json`. Every other project under `parity/apps/` (the
+  flow projects) imports the repository's chain exactly as today, so they don't change. The port references
+  `src/Reactor.Maui/Reactor.Maui.csproj` with one explicit `ProjectReference`, and nothing else of this repository.
+- **PL4. Linked, never copied.** Every original file the port reuses is an MSBuild item pointing into
+  `$(ParityOriginalProject)` with a `Link` path, so the port compiles the pinned bytes and a submodule move (909 PA8)
+  moves the port with it. `port.json`'s `linked` lists the globs; they are exactly PL5's non-UI set.
+- **PL5. The UI boundary.** Linked: models, data access and repositories, services and their interfaces, seed data
+  and raw assets, pure helpers, the original's `GlobalUsings.cs`, platform integration code (`Platforms/**`, PL8),
+  identity and look assets (PL9). Ported: XAML pages, views and resource dictionaries, their code-behind, view and page
+  models (observable properties, commands, Shell navigation, toasts and alerts), converters, template selectors,
+  behaviours, and `App`/`AppShell`/`MauiProgram`. **`port-check` fails on any of:**
+  - an original `MauiXaml`, `EmbeddedResource` or `MauiAsset` item in the port, **except** the Windows app host
+    (`Platforms/Windows/App.xaml`, WinUI's entry point, not MAUI UI);
+  - any `*.xaml.cs` compile item;
+  - any linked type deriving from `BindableObject` (a page, view, cell or behaviour crossing over as "model");
+  - any port type whose fully qualified name equals an original type's (a port `MainPage` lives in the port's
+    namespace, so an unported original type can't be silently replaced);
+  - any call to `LoadFromXaml`;
+  - an original `InitializeComponent` or an original XAML resource id (`*.xaml` manifest resource, XamlC's generated
+    type) in the **built** port assembly (checked on the output, not the sources);
+  - a port file whose Roslyn-normalized token sequence is more than **60 %** similar (the longest common token
+    subsequence over the shorter file, identifiers and literals kept) to an original UI file — a transcribed
+    code-behind, not a port.
+  The threshold and the normalizer are tested on fixture pairs (a renamed copy fails, an independent port of the same
+  page passes).
+- **PL6. The view-model data exception is enumerated.** A view model carrying literal data the port needs (WeatherTwentyOne's
+  `HomeViewModel`, 230 lines of forecast literals) is linked and read as data. `port.json`'s `dataExceptions` names
+  the file, the type and the **allowed members** (`HomeViewModel.Days`, `HomeViewModel.Hours`, the constructor);
+  `port-check` walks the port's semantic model and fails on any other member access of that type — in particular its
+  commands (`QuitCommand`, `RefreshCommand`, …) and anything that navigates, alerts or toasts. The exception counts as
+  linked (§6).
+- **PL7. Linked files with UI reach** are listed in `port.json`'s `uiReach` for review: a linked file that touches
+  `Shell.Current`, `Application.Current` (its `Resources`, `MainPage`, `UserAppTheme`), `DisplayAlert`/`DisplayAlertAsync`,
+  toasts or snackbars (DeveloperBalance's `ModalErrorHandler`), found by a semantic scan; an unlisted one fails.
+  Each entry says what the port's UI provides for it (the Reactor `Shell` builds a MAUI `Shell`, so `Shell.Current`
+  is defined).
+- **PL8. The original's platform folder.** The port sets `PlatformsProjectFolder` to
+  `$(ParityOriginalProject)Platforms/`, so it builds with the original's manifests, entitlements, `MainActivity` (its
+  `ConfigurationChanges` and theme decide what a rotation does), `AppDelegate`, `Program` and the Windows app host;
+  the port's `MauiProgram` is in the original's root namespace so those entry points compile unchanged ⟨P6-1⟩. **A
+  handler mapping or registration in the original that targets a ported type** (a custom view the port replaces) is
+  re-targeted to the port's host of it, listed in `port.json`'s `retargeted` with its justification; mappings on MAUI
+  or third-party types (DeveloperBalance's per-platform `CollectionView` handler and chart mappings) are mirrored
+  unchanged.
+- **PL9. One identity (909 PA4).** The port's `ApplicationId`, `ApplicationTitle`, `ApplicationDisplayVersion`,
+  `ApplicationVersion` and window title equal the original's; its `MauiIcon`, `MauiSplashScreen`, `MauiFont`,
+  `MauiImage` and `MauiAsset` items are the original's items with the same metadata pointing at the original's files.
+  The installed identities and Resizetizer outputs are compared ⟨P6-2⟩.
+- **PL10. The same build.** The original's `TargetFrameworks`, platform versions, RIDs and every build property that
+  changes the code (PL11's list) are the port's; 909 PA5's build properties apply to both. The original's package
+  references are the port's at the same versions, minus the declared **drop list** (`port.json` `dropped`: a package
+  only the ported UI used — CommunityToolkit.Mvvm — each with a reason), plus Reactor.Maui's project reference.
+- **PL11. `port-check`** (a new harness mode, headless, in the `headless` job, on both apps' restored projects):
+  1. **Evaluated properties per TFM**, read with `dotnet msbuild -getProperty:… -getItem:… -p:TargetFramework=<tfm>` on
+     the original (in its 909 PA5 closure) and the port, compared exactly: `TargetFramework(s)`,
+     `SupportedOSPlatformVersion`, `TargetPlatformMinVersion`, `RuntimeIdentifier(s)`, `Optimize`, `Nullable`,
+     `LangVersion`, `ImplicitUsings`, `InvariantGlobalization`, `PublishTrimmed`, `TrimMode`, `IsTrimmable`,
+     `IsAotCompatible`, `EnableTrimAnalyzer`, `PublishAot`, `AndroidLinkMode`, `RunAOTCompilation`,
+     `AndroidEnableProfiledAot`, `AndroidPackageFormat`, `EmbedAssembliesIntoApk`, `UseInterpreter`,
+     `MtouchInterpreter`, `MtouchLink`, `WindowsPackageType`, `WindowsAppSDKSelfContained`, `SelfContained`,
+     `ApplicationId`, `ApplicationTitle`, `ApplicationDisplayVersion`, `ApplicationVersion`, `MauiVersion`; and the items
+     `Using`, `TrimmerRootAssembly`, `TrimmerRootDescriptor`, `RuntimeHostConfigurationOption`, `MauiIcon`,
+     `MauiSplashScreen`, `MauiFont`, `MauiImage`, `MauiAsset` with their metadata. A difference fails, except an
+     entry in `port.json`'s `expectedDifferences` with a reason the review accepts.
+  2. **The resolved package graph**: every `name/version` of every target in both `project.assets.json`, equal except
+     the drop list's closure and Reactor.Maui's own dependencies (listed in the report).
+  3. **The UI boundary** (PL5), **the data exception** (PL6), **UI reach** (PL7), **re-targeted mappings** (PL8),
+     **identity** (PL9), **linked ⊆ `port.json`, linked ∩ patch = ∅, no copies** (a file under `port/` byte-equal to an
+     original file), and the **escape-hatch inventory** (PC12).
+  4. **Manifest ids** the port never declares (a static scan; the runtime check is 909 PI1's).
+  Each rule has a fixture project in `tests/Reactor.Parity.Tests` that breaks it once and must fail.
+- **PL12. The original's baseline.** A named baseline change (§12 A909-4) is applied to the original's closure before
+  it builds and, being a package version, reaches the port through PL10; it is listed in every report's header.
 
 ## 4. Porting conventions (PC)
 
-- **PC1. One component per page and per custom view.** The original's `MainPage.xaml` + `MainPage.xaml.cs` (+ its
-  page model) become `MainPage.cs`, a `Component`; `Views/CurrentWidget.xaml` becomes `CurrentWidget.cs`. Names
-  follow the original's so the comparison (§6) maps file to file. A repeated piece of markup the original wrote twice
-  may become one function; a page never becomes several files unless the original's was.
-- **PC2. State.** A code-behind field or an observable property that drives rendering is `UseState` (or `UseReducer`
-  when several change together, as Calculator's entry state machine does); a field that doesn't render is `UseRef`.
-  Derived values are computed in `Render` (or `UseMemo` when costly), never stored. Side effects on mount or on a key
-  (a page model's `OnAppearing` load, a timer) are `UseEffect` with their cleanup. Thread-affine updates from a
-  background task use `threadSafe: true`. Hooks follow Reactor's rules (no conditional hooks).
-- **PC3. Page models become hooks over the linked data layer.** A page model's data calls (repositories, services)
-  are called unchanged from the port's components or from a small app-level store the components reach through
-  `UseService`; its MVVM mechanics (`ObservableObject`, `RelayCommand`, `INotifyPropertyChanged`, `IQueryAttributable`)
-  are not ported — they are what Reactor replaces. Logic a page model computes for display (DeveloperBalance's chart
-  data, §7.4) is re-expressed in the port next to the component that shows it; the harness is its oracle.
-  **Data exception:** a view model that carries literal data (WeatherTwentyOne's `HomeViewModel`, 230 lines of
-  forecast literals) is linked and read as data — its commands unused — rather than copied, so the two can't drift;
-  it counts as linked (§6).
-- **PC4. Navigation keeps the original's shape**, because the platform chrome is pixel-compared: an `AppShell` becomes
-  Reactor's `Shell` with the same items, tab and flyout structure, behaviours, titles, icons and routes' pages; a
-  `NavigationPage` stack becomes `NavigationStack`; modals stay modals. Shell routes with query parameters become
-  typed route records; a back with a result (`..?refresh=true`) becomes app state the destination reads, then
-  `GoBack()` (Reactor's documented pattern). Idiom-dependent shells (WeatherTwentyOne: tabs on phone, a flyout on
-  desktop) branch on the same `DeviceInfo.Idiom` test in the port.
-- **PC5. Services.** The port's `MauiProgram` registers the same linked services, with the same lifetimes and the same
-  platform implementations, that the original registers (DI is setup, not UI); components get them with
-  `UseService<T>()`. Pages and page models are not registered (they are ported). Everything else the original's
-  `MauiProgram` does — fonts, handler mappings (DeveloperBalance's per-platform `CollectionView` handler choice), a
-  toolkit's `Use…()`/`Configure…()` — is mirrored line for line, and the review checks it against the original.
-- **PC6. Resources and styles as checked C# tokens.** A `Colors.xaml`/`Styles.xaml` resource dictionary becomes a
-  static `Tokens` class (colours, brushes, sizes, thicknesses, font sizes and families by the original's key names)
-  and `ElementStyles` for its implicit and keyed styles; `AppThemeBinding` becomes `AppThemeValue.Of(light, dark)`;
-  `OnPlatform`/`OnIdiom` become the same branch in C#. A **token parity test** per app (headless, in
-  `tests/Reactor.Parity.Tests`) parses the original's resource dictionaries and asserts that every key the port
-  names resolves to the same value (a colour to the same RGBA, a thickness to the same four numbers), so a mistyped
-  token fails before any device run. Keys the port doesn't use are listed, not failed.
-- **PC7. Fonts, images and icons** are the original's files through PL6's items, referenced by the same aliases
-  (`"OpenSansRegular"`) and file names (`"dotnet_bot.png"`); icon-font glyph classes (WeatherTwentyOne's
-  `IconFont.cs`, DeveloperBalance's `FluentUI.cs`) are linked source.
-- **PC8. The registry.** Ports run on the **direct registry** (`UseReactorDirectViews()` and
-  `DirectHandlers.CreateRegistry()`), Reactor's recommended and fastest path: the gate compares it. The Controls
-  registry is a launch switch of the same port (`PARITY_REGISTRY=controls`, as ParityFixture's variant) run by the
-  nightly workflow as characterization; its differences are renderer findings (909 §11), not verdicts.
-- **PC9. AutomationIds.** The port declares every manifest id (909 PI1) on the same page: `.AutomationId("…")` on
-  views, `with { AutomationId = "…" }` on pages and roots, and template items through the same bound-key rule
-  (909 PI4) with the same key and format. It declares no other id in the manifest's prefix.
-- **PC10. Third-party controls** (DeveloperBalance's Syncfusion chart, shimmer, pull-to-refresh and segmented
-  control; CommunityToolkit toasts) are hosted with `XamlHost` (typed props, `ErrorBoundary` around third-party
-  content), configured as the original configures them, so the same native control draws the same thing. A toolkit
-  the original uses only for MVVM or XAML conveniences (CommunityToolkit.Mvvm, event-to-command behaviours,
-  `InvertedBoolConverter`) is dropped: Reactor replaces it.
-- **PC11. Platform-specific UI code** the original keeps in `Platforms/` or behind `#if` (WeatherTwentyOne's tray and
-  notifications, WordPuzzle's per-platform font multipliers) keeps its condition in the port; linked platform code
-  (PL5) is reused as is.
-- **PC12. No workarounds.** A port never compensates for the renderer: no extra margin where Reactor lays out
-  differently, no `.Set(v => …)` reaching into a native view to fix what the renderer should, no element swapped for
-  another that happens to look right. Where the port can't say what the original says, the renderer has a gap (§8).
-  `.Set`, `XamlHost` and `.OnMount` stay legitimate for what the original itself does imperatively (PC10) or where
-  Reactor's documented API is that route.
-
-- **PC13. Bugs are behaviour.** The port reproduces what the original does, including its quirks (Calculator's
-  `secondNumber == 0` test that re-reads the display, WeatherTwentyOne's wind widget that never starts on Android):
-  the original is the oracle, and a port that "fixes" it fails parity. A quirk worth fixing is an upstream matter,
-  listed as *pending approval*, never filed by the implementer.
+- **PC1. Components.** The original's pages and custom views become `Component`s (or functions returning elements),
+  named after the original (`MainPage`, `CurrentWidget`) so the comparison maps screen to screen; several components
+  may share a file.
+- **PC2. State.** A code-behind field or observable property that drives rendering is `UseState` (or `UseReducer`
+  when several change together, as Calculator's entry state machine does); one that doesn't render is `UseRef`;
+  derived values are computed in `Render` (`UseMemo` when costly); effects on mount or on a key (a page model's
+  appearing load, a timer) are `UseEffect` with their cleanup; background updates use `threadSafe: true`.
+- **PC3. Page models become hooks over the linked data layer.** A page model's data calls are made unchanged from the
+  port's components (or from a small app store they reach through `UseService`); its MVVM mechanics are not ported;
+  display logic it computes (DeveloperBalance's chart data) is re-expressed beside the component that shows it. The
+  one exception is PL6's enumerated data exception.
+- **PC4. Navigation keeps the original's shape**, because the chrome is pixel-compared: `AppShell` becomes Reactor's
+  `Shell` with the same items, structure, behaviours, titles, icons and route pages; a `NavigationPage` stack becomes
+  `NavigationStack`; modals stay modals. Query-parameter routes become typed route records; a back with a result
+  (`..?refresh=true`) becomes app state the destination reads, then `GoBack()`. Idiom-dependent shells branch on the
+  same `DeviceInfo.Idiom` test.
+- **PC5. Services.** The port's `MauiProgram` registers the same linked services with the same lifetimes and platform
+  implementations, and mirrors line for line everything else the original's does (fonts, toolkit `Use…()`/`Configure…()`,
+  handler mappings, PL8); components use `UseService<T>()`.
+- **PC6. Resources as checked C# tokens.** A resource dictionary becomes a static `Tokens` class by the original's key
+  names and `ElementStyles` for its implicit and keyed styles; `AppThemeBinding` becomes `AppThemeValue.Of`;
+  `OnPlatform`/`OnIdiom` become the same C# branch. The **token parity test** per app (headless) parses the original's
+  dictionaries and checks that every key the port names resolves to the same value **and that every implicit or keyed
+  style the port ports has the same setters** (property and value, per theme branch and visual state) as the original's
+  style for that type (m1); keys and styles the port doesn't use are listed, not failed.
+- **PC7. Fonts, images and icons** are the original's files through PL9's items, by the same aliases and names; glyph
+  classes (`IconFont.cs`, `FluentUI.cs`) are linked.
+- **PC8. One registry: direct.** Every port runs on the direct registry (`UseReactorDirectViews()`,
+  `DirectHandlers.CreateRegistry()`) and **only the direct registry gates** (Q2). The Controls registry is a launch
+  switch of the same port (`PARITY_REGISTRY=controls`) run nightly as characterization; its findings are filed as
+  *renderer findings (Controls)*, labelled apart from the gate's. **`PARITY_REGISTRY` is forbidden in gate mode**: the
+  port reports its registry on a hidden launch element as ParityFixture does (909 rev 3.11's launch check), and a gate
+  run whose port isn't `direct` fails as a `launch` failure.
+- **PC9. AutomationIds**: every manifest id on the same page, through `.AutomationId(…)`, page `AutomationId` and the
+  same bound-key rules (909 PI4; §12 A909-2 for code-created ids); no other id in the manifest's prefix.
+- **PC10. `XamlHost` for third-party types only.** Syncfusion's chart, shimmer, pull-to-refresh and segmented control
+  and CommunityToolkit's views are hosted with `XamlHost` (typed props, under an `ErrorBoundary`), configured as the
+  original configures them; `port-check` fails a `XamlHost` whose created type is a MAUI or an original type. A toolkit
+  the original uses only for MVVM or XAML conveniences is dropped (PL10).
+- **PC11. Platform-specific UI code** keeps the original's condition (`#if`, `DeviceInfo`, `OperatingSystem`); linked
+  platform code is reused as is.
+- **PC12. No workarounds, and an inventory of every escape hatch.** A port never compensates for the renderer. The
+  escape hatches — `.Set(…)`, `.OnMount(…)`/`.OnUnmount(…)`, `XamlHost`, `#if`, `OperatingSystem.Is…`/`DeviceInfo`
+  branches, any access to `Handler`/`PlatformView`, and **numeric literals that appear nowhere in the original's UI
+  sources** (XAML attribute values, code-behind, styles, resource dictionaries) — are inventoried by `port-check` from
+  the port's syntax trees; **each needs a `// original: <file>:<line>` tag** naming the original line it mirrors, the
+  tag's target is checked to exist at the pinned SHA, and an **untagged entry fails**. The inventory is in the report
+  and the cross-model review reads every entry.
+- **PC13. Bugs, in three classes** (the known ones per app are in §7):
+  1. **App-logic quirks are reproduced**: the original is the oracle, and a port that "fixes" one fails parity.
+  2. **A MAUI framework defect the renderer doesn't have** (MAUI draws or behaves wrongly, Reactor doesn't) is an
+     approved difference (909 PO10) citing the MAUI issue; the renderer isn't made worse to match it.
+  3. **Crashes and data loss are never reproduced**: the affected flows are skips with an **expiry** (a date or a
+     pinned-original move) and an owner's approval, or a baseline change (§12 A909-4) where one exists upstream.
+  A quirk worth fixing upstream is listed as *pending approval*, never filed by the implementer.
 
 ## 5. Performance (PP)
 
-Spec 909 §10.3's hooks become real: the harness records, per flow, **launch-to-first-id**, each step's latency, and
-the platform's memory figure. Phase 6 adds a `perf` mode and three compared measures. The rules mirror pixels': the
-instrument is the same for both apps, its noise is measured on the original against itself, and the verdict is
-judged against that noise.
+Spec 909 §10.3's hooks become real (launch-to-first-id, step latency, memory) and a `perf` mode compares startup,
+memory and scrolling. **A fixed "no worse" margin judges the port; the original's own noise, measured in the same
+session, decides only whether that judgement can be made.**
 
-- **PP1. Cold start**, two readings per launch:
-  1. *Launch-to-first-id* (all platforms): from the harness's launch command (after 909 PR1's reset, so a cold, fresh
-     launch) to the first manifest id of the start page found, polled at a fixed interval (50 ms; Mac Catalyst's
-     lookups cost 0.5–1.4 s ⟨909 K7⟩, so there the poll is the driver's own implicit wait and its resolution is
-     recorded). It includes the driver's overhead, identically for both apps.
-  2. *The platform's own start metric* where one exists, with no driver in the loop: **Android** `am start -W -S`
-     `TotalTime` (to the first drawn frame of the launch activity) ⟨C7⟩; **Mac Catalyst** `xctrace` *App Launch*'s
-     `life-cycle-period` phases (process start to the first frame) ⟨C11, P6-3⟩; **iOS simulator** none — its App Launch
-     trace has no phases ⟨C11⟩ — so launch-to-first-id only; **Windows** the process's creation to its main window's
-     handle, visibility and uncloaking (the launch-and-attach poll of 909 PR4, at 10 ms instead of 250 ms) and its first
-     id through UI Automation ⟨C9, P6-4⟩.
-- **PP2. Memory:** the app's resident footprint, read at two points of the main flow — **settled after launch** (the
-  first checkpoint) and **at the flow's end** — by the platform's own figure: Android `dumpsys meminfo <pkg>` TOTAL PSS
-  (and Java and native heaps, reported); iOS simulator and Mac Catalyst `footprint` `phys_footprint` of the app's
-  process (the simulator app is a host process); Windows the private working set of the process
-  (`PrivateMemorySize64`, and the working set, reported).
-- **PP3. Scrolling.** Each app names its longest scrolling surface in `app.json` (`perf.scroll`: the container id, a
-  gesture script — e.g. 10 flings down and 10 up at a fixed speed through the driver's `mobile:`/`windows:` gesture
-  commands, the same for both apps) and the harness reads, per platform, the measures it can trust:
-  - **Android:** `dumpsys gfxinfo <pkg> reset` before, `framestats` after — janky-frame percentage and the 50th, 90th
-    and 99th percentile frame times;
-  - **Mac Catalyst:** `xctrace` *Animation Hitches* (hitch time ratio, displayed surfaces per second) ⟨C12, P6-5⟩;
-  - **iOS simulator:** none — `xctrace` reports hitches unsupported there ⟨C12⟩ and the simulator renders on the
-    host's GPU through a shim — so the universal measure only;
-  - **Windows:** PresentMon sees no frames of a WinUI 3 app's process ⟨C13⟩; the compositor's own ETW events are the
-    remaining candidate ⟨P6-6⟩, else the universal measure only;
-  - **Everywhere (the universal measure):** the **CPU time the app process spent during the gesture script**
-    (Android `/proc/<pid>/stat` utime+stime, Apple `proc_pid_rusage` through `ps -o time`, Windows
-    `TotalProcessorTime`), divided by the number of gestures. A port that does more work per frame costs more CPU
-    even on a host fast enough to hold 60 fps, so this is the regression detector where frame timing isn't.
-- **PP4. The protocol: paired and interleaved.** One session per platform builds both apps (Release, 909 PA5), installs
-  each once, discards each app's first launch (first-launch compilation and caches: Android's dex and JIT profile,
-  Apple's dyld closure), then runs **N = 10 pairs** in alternating order (O P, P O, O P, …) so drift and thermal state
-  affect both; every launch is cold (909 PR1's reset, the process killed). Animations stay as 909 sets them (off on
-  Android). The readings, their order and the device fingerprint (909 PR3) go into `report.json`'s `perf` section.
-- **PP5. Noise is measured, not assumed (A/A calibration).** `calibrate` gains a perf leg: the original against itself
-  under PP4's protocol, N = 10 pairs, per platform and capture profile (909 PX7's hard fields). For each measure it
-  records the distribution of the A/A paired difference and its **noise bound**: the 95th percentile of
-  |median(A₁) − median(A₂)| over bootstrap resamples, floored at the instrument's resolution (the poll interval for
-  launch-to-first-id; 1 ms for frame times; 1 MB for memory).
-- **PP6. The verdict per measure.** With `Δ` the port's median minus the original's (memory and time: lower is better)
-  and its bootstrap 95% interval `[Δlo, Δhi]`:
-  - **pass** when `Δhi ≤ max(noise bound, relative allowance × original median)`;
-  - **better** (reported, explained) when `Δhi < −max(noise bound, allowance × median)`;
-  - **worse** otherwise — a gate failure, fixed in the renderer (§8) or an owner-approved difference with its
-    explanation (909 PO10's format).
-
-  Relative allowances (the "no worse" band, owner-approved here): **start 5 %, memory 5 %, scroll CPU 10 %,
-  janky-frame share +1 point, p90 and p99 frame time +1 ms and +2 ms, hitch ratio +1 ms/s.** A measure whose A/A noise
-  bound exceeds **3×** its allowance on a platform is too noisy to judge there: it is reported as *unjudged* with its
-  numbers, never as a pass, and ⟨P6-7⟩ decides the fallback.
-- **PP7. Where perf runs.** On the same hosted runners as parity (909 §6), in the same jobs after the flows (the
-  builds are shared). Hosted runners are shared virtual machines; if ⟨P6-7⟩ finds a platform's noise unusable there,
-  that platform's perf evidence comes from this Mac under the lock with 909 PR6's provenance contract (head SHA,
-  fingerprint, calibration keyed to the device, both apps in one session, the lock's journal line) — the owner
-  decides per platform, as for Android's parity fallback.
-- **PP8. Every difference is explained.** The report's perf table lists each measure's original and port medians,
-  `Δ` and its interval, the noise bound and the verdict; every *better* and *worse* carries a one-line cause in the
-  app's `differences.md` (e.g. "Reactor's assembly load, +18 ms, measured with `DOTNET_` startup tracing"), and a
-  *worse* carries its fix PR or its approval.
-- **PP9. Tests.** Headless: the statistics (the bootstrap interval, the noise bound, the verdict's three branches at,
-  under and over each limit, *unjudged*) with the mutants "verdict on means", "noise bound not floored", "allowance
-  ignored"; the parsers of each platform's output (recorded `am start -W`, `meminfo`, `gfxinfo`, `footprint`, xctrace
-  exports) on recorded samples. On devices: a **perf positive control** per platform — the original against a build of
-  itself with a deliberate cost (a 150 ms busy wait before its first page, a 50 MB retained array, a 4 ms busy wait
-  per frame during the scroll, behind a launch switch of a control build) must be *worse* on the matching measure.
+- **PP1. What is judged.**
+  - **Start:** (a) *ready*: from the launch command to the first observation of the app's `perf.readyId` (an id
+    `app.json` names that appears only once the start page's content is loaded — Calculator's display, WeatherTwentyOne's
+    current temperature, DeveloperBalance's first seeded project card), polled at a fixed interval recorded in the
+    report; and (b) *visually ready*: driver-free, the time of the first frame of a **screen recording** started with
+    the launch that matches the run's settled launch capture (the flow's first checkpoint, same session) under that
+    capture profile's PX thresholds (909 PX6–PX7), cropped to 909 PX1's capture region ⟨P6-11⟩. Both are judged.
+    The **platform's own metric** — Android `am start -W` `TotalTime`, Mac Catalyst `xctrace` *App Launch* phases
+    ⟨C11⟩, the Windows window's handle, visibility and uncloaking ⟨C9⟩ — is **reported, never judged**: it stops at a
+    frame the app may not have drawn yet.
+  - **Memory:** the platform's figure, named as the platform names it (m4): Android **TOTAL PSS** (proportional set
+    size, `dumpsys meminfo`); iOS simulator and Mac Catalyst **`phys_footprint`** (`footprint`); Windows **private
+    bytes** (`PrivateMemorySize64`, the process's private commit; the working set reported beside it). Read at the
+    settled first checkpoint and at the main flow's end; both judged.
+  - **Scroll cost:** the app process's CPU time during a scripted scroll, per gesture (Android `/proc/<pid>/stat`
+    utime + stime, Apple `proc_pid_rusage` user + system, Windows `TotalProcessorTime`). Judged.
+  - **Smoothness:** judged **only with presentation evidence** — Android `gfxinfo framestats` (janky share, p90, p99
+    frame time), Mac Catalyst *Animation Hitches* (hitch-time ratio) ⟨C12, P6-5⟩, Windows the compositor's frame
+    events if ⟨P6-6⟩ passes. Where there is none (the iOS simulator ⟨C12⟩; Windows without P6-6), smoothness is
+    **unjudged** (PP6). **CPU time is never a smoothness pass.**
+- **PP2. Install, reset and the binary.** Fresh-install and process-cold starts are different states, separated:
+  - **Switch:** where the two apps share an identity (iOS, Android: 909 PA4, one installed at a time) switching from
+    one app to the other is an uninstall and an install; on Mac Catalyst and Windows it is launching the other build's
+    path. Every switch is followed by **W = 2 warm-up launches**, discarded (first-launch compilation and caches: the
+    first Android launch after an install is 1.2–3.3× the rest ⟨C7⟩; Mac and Windows 1.6–2.3× ⟨C8, C9⟩).
+  - **Perf reset** before every launch, without reinstalling: Android `am force-stop` + `pm clear`; iOS simulator
+    terminate + the data container emptied (`simctl get_app_container … data`: its `Documents`, `Library` and `tmp`
+    contents); Mac Catalyst terminate + 909 PR1's container, defaults and saved state; Windows terminate + 909 PR1's
+    data directories. The same reset for the original and the port, for A/A and O/P alike. ⟨P6-10⟩ proves a perf-reset
+    launch after the warm-ups is **not** a first-launch state (its start distribution equals a plain restart's within
+    the precision, and differs from the first launch after install).
+  - **The binary's hash** (the APK, the app bundle's executable and managed assemblies, the Windows app directory) is
+    recorded at every measured launch and must equal the build's recorded hash; a mismatch fails the run.
+- **PP3. Triplets in one session.** One session on one host runs **N = 10 triplets O–P–O′** (O and O′ the original,
+  P the port; each element a switch, the warm-ups, a perf reset and one measured launch, scroll script included where
+  measured), the order of the two O positions alternating between triplets. Per triplet, `dᵢ = Pᵢ − (Oᵢ + O′ᵢ)/2` (the
+  port against the bracketing originals) and `aᵢ = O′ᵢ − Oᵢ` (A/A). The A/A is never taken from another session or VM.
+- **PP4. Statistics.** For `d` and `a`: the **Hodges–Lehmann** estimate (the median of the Walsh averages) and its
+  **95 % interval from the Wilcoxon signed-rank** distribution (exact for N ≤ 20). The margin `M` is fixed per measure:
+  **start 5 %** of the originals' median **with a 20 ms floor**; **memory 5 % with a 2 MB floor**; **scroll cost 10 %**
+  (floor: the instrument's resolution); smoothness **janky share +1 point, p90 +1 ms, p99 +2 ms, hitch ratio +1 ms/s**.
+  Noise never widens `M`.
+- **PP5. Judged or unjudged; the verdict.**
+  - A measure is **judged** on a platform when its A/A interval's half-width is at most `M/2` (the session can resolve
+    a difference of `M`); else it is **unjudged**. N may be raised once to 20 to reach the precision (recorded).
+  - Judged: **pass** when the upper end of `d`'s interval is ≤ `M`; **worse** otherwise (the port must show it is not
+    worse); **better** is reported when the upper end is < −`M`.
+  - **Unjudged is not a pass.** It needs an owner record per measure and platform (909 PO10's format, the precision
+    reached and why); **each app needs at least one judged start, one judged memory and, if it scrolls, one judged scroll
+    cost** on some platform, or its gate fails.
+  - **Labels:** Android on the emulator is *emulator (SwiftShader, software rendering)* for smoothness; iOS is
+    *simulator (JIT, host GPU)* for every measure (m5); neither is a device claim.
+- **PP6. Scrolling does the same work.** A scroll measurement is valid only when, after `app.json`'s gesture script
+  (`perf.scroll`: the container id and N flings each way at a fixed speed, driven identically), both apps show **the
+  same last-visible keyed id** (909 PI4), the **same number of gestures were delivered**, and the frame counts are
+  within **10 %**; percentile verdicts need **≥ 300 frames** per run (else only the janky share or hitch ratio is
+  judged). An invalid measurement is a harness failure, never a pass.
+- **PP7. Positive controls at 2×.** A control build of the original per app, selected at launch (as ParityFixture's
+  mutants are), adds a cost sized from the calibration at **2 × M** for each judged measure (a busy wait before the
+  first page; a retained allocation; a busy wait per scroll frame). Each must be **worse** on its measure on every
+  platform where it is judged ⟨P6-8⟩; the same build with the cost at **0.5 × M** must **pass** (the margin isn't
+  hair-triggered).
+- **PP8. Hosts.** Hosted runners are used where PP5's precision is reached. **Apple's fallback is this Mac under the
+  lock, per measure** — a perf-only exception to 909 PR6 with its provenance (head SHA, fingerprint, binary hashes,
+  both apps in one session, the lock's journal line); **Windows' fallback is the Dev Box** (spec 908 §2) when available,
+  otherwise unjudged with a record; Android's is 909 PR6's. **Hosts are never mixed within a triplet.**
+- **PP9. Budget.** Start and memory: 10 triplets × 3 switches × (install ≤ 40 s + 3 launches ≈ 25 s) ≈ 33 min; a scroll
+  script adds ≈ 30 s per element (≈ 15 min). Perf is its own job per app and platform (≤ 60 min, split start/memory from
+  scroll if needed), run for an app's gate and nightly, never on every push; the pilot measures it (as 909 V-13).
+- **PP10. The report.** Per measure and platform: the originals' and the port's medians, `d`'s estimate and interval,
+  the A/A half-width, `M`, judged or unjudged, the verdict and its label; every *better* and *worse* carries a one-line
+  cause in `differences.md`, a *worse* its fix PR or approval, an *unjudged* its record.
+- **PP11. Tests.** Headless: Hodges–Lehmann and the signed-rank interval against published tables; the verdict's
+  branches at, under and over `M`; judged/unjudged at the precision edge; the floors; PP6's validity rules; the parsers
+  on recorded samples (`am start -W`, `meminfo`, `gfxinfo`, `footprint`, `xctrace` exports, screen-recording
+  timestamps). Mutants, each caught by a test: an unpaired comparison; noise widening `M`; unjudged counted as a pass;
+  the validity check skipped; the verdict on means; a first-launch run counted.
+- **PP12. What the pilot proves.** Calculator has nothing to scroll, so the pilot proves start and memory (P6-7, P6-8,
+  P6-10, P6-11 for those measures); **the scroll premises (P6-5, P6-6, P6-12) are proven on WeatherTwentyOne**, or on a
+  dedicated scroll page of ParityFixture if WeatherTwentyOne's lists can't meet PP6.
 
 ## 6. Code size and readability (LC)
 
-- **LC1. What is counted.** UI code only: in the original, the files PL4 calls UI (XAML, code-behind, view and page
-  models, converters, selectors, behaviours, resource dictionaries, `App`/`AppShell`/`MauiProgram`); in the port,
-  everything under `port/` that isn't generated. Linked files are identical on both sides and excluded. Generated
-  glyph classes (`FluentUI.cs`, 7,919 lines; `IconFont.cs`, 921) are linked and excluded. `Platforms/**` is linked and
-  excluded. The classification is `parity/apps/<app>/loc.json` (globs → `ui`, `linked`, `generated`, `excluded`),
-  reviewed in the app's PR; `port-check` fails when a file of either project is unclassified.
-- **LC2. How it is counted** (a `loc` harness mode): **SLOC** — non-blank lines that aren't only comments (C# by
-  Roslyn trivia, XAML by the XML reader, comments and blank lines dropped) — and **tokens** — C# syntax tokens, XAML
-  element, attribute and markup-extension tokens — which layout and line breaks don't move. Reported per file and per
-  screen, with the ratio port/original.
-- **LC3. Structural measures**, per screen: the files a reader opens to understand it (XAML, code-behind, view
-  model, converters, styles it uses); bindings and converters (original) against their port equivalents (none: values
-  are plain C#); string-typed indirections (binding paths, `StaticResource` and route strings, `nameof` excluded);
-  the maximum nesting depth. These are facts, not a score.
-- **LC4. Readability rubric**, scored by the gate's cross-model review of the port's code (909 §9 item 7's families)
-  on a fixed five-point scale per criterion: *locality* (a screen reads top to bottom in one place), *state flow*
-  (where state lives and who changes it is visible), *naming and structure* (the original's names kept, components
-  sized sensibly), *idiomatic Reactor* (hooks, factories, modifiers, no workarounds per PC12), *faithfulness* (the same
-  behaviour with no hidden extras). The scores and the reviewers' one-line reasons go into the app's report; a
-  criterion scored below 3 by either family is a review finding to fix.
-- **LC5. The report.** `parity/apps/<app>/port/REPORT.md` (written at the app's gate): the parity verdict, the perf
-  table (PP8), LC2's counts, LC3's facts, LC4's scores, the gaps found (§8) and the spoken-output check (909 PO9).
+Reported, not required: the gate needs the report, not an improvement. **A worse rubric score needs an explanation and
+the owner's approval.**
 
-## 7. Determinism inventories
+- **LC1. What is counted.** For the port, **every non-generated compile input of its compilation, wherever it lives**
+  (port sources, any helper outside `port/`), excluding linked original files (identical on both sides, listed) and
+  generated files (`obj/`, `*.g.cs`, the linked glyph classes). For the original, its UI files by PL5. **DSL additions
+  made during the wave** (factories, modifiers, helpers added to Reactor for a port) are listed separately with their
+  size: they are library code, not app code.
+- **LC2. Units, apart.** SLOC (non-blank, non-comment lines), bytes, and tokens **per language** (C# syntax tokens;
+  XAML elements, attributes and markup extensions), each reported separately with its caveat (a XAML attribute and a C#
+  token aren't the same unit); **tokens are not the headline**.
+- **LC3. Shipped and reachable.** The **headline is the original's used subset** (Q6): the resources its pages reference
+  (`StaticResource`, `DynamicResource`, code lookups by key), the implicit styles whose target types (or subtypes) the
+  app instantiates, their visual states and both theme branches, and the pages, views and converters reachable from
+  its shell. The as-shipped counts (the template's unused styles included) are reported beside it. The reachability
+  analysis uses patch-check's XAML parser and is tested on fixture dictionaries.
+- **LC4. Structural facts per screen:** the files a reader opens to understand it; bindings and converters against
+  their port equivalents; string-typed indirections (binding paths, resource keys, route strings); maximum nesting
+  depth; the escape-hatch count (PC12).
+- **LC5. The rubric, both apps.** Both families score **the original and the port** on five criteria, 1–5, with
+  anchors:
 
-Each source is listed with how it reaches the screen, the fixture or rule that covers it, and the evidence. 909
-§10.2's rules apply: a fixture the harness applies identically to both apps, or a settle rule, or an owner-approved
-coverage record; masking a core feature is not parity.
+  | Criterion | 1 | 3 | 5 |
+  |---|---|---|---|
+  | Locality | a screen's behaviour is spread over four or more files with string links between them | two or three files, some indirection | one place reads top to bottom |
+  | State flow | state is mutated from several places with no visible owner | owners are findable but changes are indirect (events, messaging) | each value's owner and every change are visible where used |
+  | Naming and structure | names don't say what things are; units are far too big or too small | mostly clear | names match the domain and the original; units sized to one idea |
+  | Idiom | the framework is fought (imperative pokes, duplicated logic) | mostly idiomatic, some workarounds | idiomatic throughout (MVVM done well; Reactor's hooks and modifiers), no workarounds |
+  | Faithfulness | behaviour added or lost | small unexplained differences | the same behaviour, nothing hidden |
+
+  Each score carries a one-line reason; a criterion where the port scores below the original needs an explanation and
+  the owner's approval.
+- **LC6. The report** — `parity/apps/<app>/port/REPORT.md` at the app's gate: the parity verdict, PP10's table, LC2–LC4,
+  LC5's scores, the escape-hatch inventory, the gaps and the flip ledger (§8), the spoken-output check (909 PO9).
+
+## 7. Determinism and interaction inventories
+
+Per app: each source of nondeterminism with how it reaches the screen, its fixture or rule and the evidence (909
+§10.2's rules: a fixture applied identically to both apps, a settle rule, or an owner-approved coverage record;
+masking a core feature is not parity); then the **interaction → flow inventory** (reviewed in the app's PR: every
+interaction maps to a flow and an observation, or to a coverage record saying why it can't be observed); then the
+**known quirks** by PC13's class.
+
+**Across apps.** App-raised dialogs (alerts, action sheets) are observed and answered (§12 A909-5). **Toasts and
+snackbars are observed** (decision 6): on Android through UiAutomator2's toast capture (CommunityToolkit's Android
+toast is a system `Toast`), on Apple through the in-app view CommunityToolkit adds (in the page source), and on
+Windows the flow **asserts that none appears**, because the original's path returns early there; their text is
+compared as text, and checkpoints wait them out only for pixels ⟨P6-13⟩. Each app with toasts gets **omission
+mutants** — a port that shows no toast, and on Windows one that shows a toast — which the toast observation must catch.
+A coverage record is used only where observation is impossible on a platform.
 
 ### 7.1 Calculator
 
 | Source | Reaches the screen | Covered by | Evidence |
 |---|---|---|---|
-| Culture | `double.TryParse` and `ToString("N0"/"N2")` format the result (group separators, the decimal point) | the harness's pinned locale (909 PR3's fingerprint) | `MainPage.xaml.cs`, `Calculator.cs`; ⟨C3, C4⟩ (nothing changes at rest) |
-| Button press visuals | the pressed state's colour while a tap lands | checkpoints settle after the tap (909 PF5) | — |
-| Clock, random, network, stored data, timers | none | — | the sources (no use) |
+| Culture | `double.TryParse` and `ToString("N0"/"N2")` format the display (group separators, the decimal point) | the harness's pinned locale (909 PR3) | `MainPage.xaml.cs`, `Calculator.cs`; ⟨C3, C4⟩ (nothing changes at rest) |
+| Button press visuals | the pressed state while a tap lands | checkpoints settle after the tap (909 PF5) | — |
+| Clock, random, network, stored data, timers | none | — | the sources |
 
-No fixture is needed. The model is `Calculator.cs` (38 SLOC, linked); the state machine (entry, operator, state,
-format) is the page's code-behind and is ported (PC2).
+No fixture is needed. The model is `Calculator.cs` (38 SLOC, linked); the state machine is ported (PC2).
+
+**Interactions → flows.**
+
+| Interaction | Flow | Observed |
+|---|---|---|
+| digits 0–9, `.` | `digits` (new), `arithmetic` | the display's text; the history label |
+| `+ − × ÷`, `=` | `arithmetic`, `operators` | display and history texts |
+| `C` | `arithmetic` | display `0` |
+| `+/-`, `%` before an operator (state 1) and after `=` (state −1) | `operators`, `negate-percent` (new) | display text (both the working and the no-op case, PC13) |
+| `÷ 0` | `edge-cases` (new) | the display (`∞` under N0) |
+| consecutive operators, a leading `0`, a leading `.` | `edge-cases` | display and history |
+| theme | `theme` (909 `SetTheme`, Android and iOS launch-in-theme; Mac and Windows on CI runners) | pixels, theme sentinels |
+| rotation (phones), resize (Windows) | `rotate` / `resize` (new) | pixels, layout |
+| back | Android's Back leaves the app (single page): observed as the app no longer foreground, both apps | navigation (`pages` empty) |
+
+**Known quirks (class 1, reproduced):** a leading `0` stays (`0` then `5` shows `05`); a first `.` shows `.` with no
+leading zero; `N2` formatting sticks after a `.` until `C`; `+/-` and `%` do nothing after `=` (they act only in state
+1); `=` re-reads the display when the second operand is 0; the history label shows raw `double` text. None of class 2
+or 3 is known.
 
 ### 7.2 WeatherTwentyOne
 
 | Source | Reaches the screen | Covered by | Evidence |
 |---|---|---|---|
-| Clock: `DateTime.Now.AddHours(1…23)`, `DateTime.Today.AddDays(1…7)` in `HomeViewModel` | the next-24-hours labels (`{0:h tt}`), the daily labels (`{0:ddd}`); never minutes | 909 V-12 (1), the per-launch time-zone offset (`clockHour: 10`), already proven in phase 5 (PC-fx) | `HomeViewModel.cs:51–280`, `Next24HrWidget.xaml:21–23`, `Next7DWidget.xaml:24–27` |
+| Clock: `DateTime.Now.AddHours(1…23)`, `DateTime.Today.AddDays(1…7)` in `HomeViewModel` | the next-24-hours labels (`{0:h tt}`) and daily labels (`{0:ddd}`); never minutes | 909 V-12 (1), the per-launch time-zone offset (`clockHour: 10`), proven in phase 5 (PC-fx) | `HomeViewModel.cs:51–280`; ⟨C5⟩ |
 | `Random` in `WeatherModel` (`ChanceOfPercipitation`) | **nothing**: no binding reads it | inert; the port must not render it either | `WeatherModel.cs:15,57`; no XAML reference |
-| `Random` + `System.Timers.Timer(300)` in `WindLiveWidget` (desktop idiom only) | the wind needle's rotation, **only after a tap on the widget** (never on Android) | flows never tap it; a checkpoint after a tap would be a declared mask (909 PX5) — none is proposed | `WindLiveWidget.xaml.cs:13–47`, `HomePage.xaml:45–57`; ⟨C3, C4⟩ (no change at rest without a tap) |
-| Favorites' entrance animation (300 ms delay, then 800 ms fades 50 ms apart) | the cards' opacity after the page appears | settle (909 PF5) | `FavoritesPage.xaml.cs:14–29` |
-| `WidgetsPanel` fades (desktop) | a panel item's opacity, **only after a tap** on it | flows don't tap it | `WidgetsPanel.xaml.cs:10–20` |
-| The Map tab's `WebView` (`embed.windy.com`) | the Map page | phase 5's approved exclusion (`app.json` `excluded`) | `MapPage.xaml:16–22` |
-| `WeatherService.GetWeather` (`HttpClient`) | nothing: never called by the UI (locations are a literal list) | inert | `WeatherService.cs:26–38`, `FavoritesViewModel.cs:20–26` |
-| Tray icon and notifications (Windows, Mac Catalyst) | a tray or menu-bar icon; a notification only on its click | linked platform code, not exercised by flows; a coverage record | `Platforms/*/TrayService.cs`, `NotificationService.cs` |
-| Culture | `h tt`, `ddd` | the pinned locale | — |
-| Idiom | tabs on phone, a locked flyout elsewhere; many `OnIdiom` layouts | per-idiom flows (909 PF4) | `AppShell.xaml.cs:9–12` |
+| `Random` + `System.Timers.Timer(300)` in `WindLiveWidget` (desktop idiom) | the wind needle's rotation (one of four angles, every 300 ms), **only after a tap** on the widget, never through `OnTapped` on Android | the `wind` flow (below): a **bounded behavioural assertion** (§12 A909-6's region oracle: the needle's region keeps changing after the tap and stops after a second tap) and a **narrow approved mask** on the needle element only | `WindLiveWidget.xaml.cs:13–59`, `HomePage.xaml:45–57`; ⟨C3, C4⟩ |
+| Favorites' entrance animation (300 ms, then 800 ms fades 50 ms apart) | the cards' opacity after the page appears | settle (909 PF5) | `FavoritesPage.xaml.cs:14–29` |
+| `WidgetsPanel` fades (desktop) | a panel item's opacity after a tap (≈ 2.1 s sequence) | the `widgets` flow settles after it | `WidgetsPanel.xaml.cs:10–20` |
+| The Map tab's `WebView` (`embed.windy.com`) | the Map page | phase 5's approved exclusion | `MapPage.xaml:16–22` |
+| `WeatherService.GetWeather` (`HttpClient`) | nothing: never called by the UI | inert | `WeatherService.cs:26–38` |
+| Tray icon and notifications (Windows, Mac Catalyst) | a tray or menu-bar icon; a notification only on its click | linked platform code; the tray's click isn't reachable through the drivers: a coverage record | `Platforms/*/TrayService.cs` |
+| Culture; idiom | `h tt`, `ddd`; tabs on phone, a locked flyout elsewhere | the pinned locale; per-idiom flows (909 PF4) | `AppShell.xaml.cs:9–12` |
 
-The forecast literals live in `HomeViewModel.InitData`: the port **links `HomeViewModel.cs` as a data source** (its
-commands unused; PC3's data exception) rather than copying 230 lines of literals that could drift.
+The forecast literals are PL6's data exception (`HomeViewModel`: `Days`, `Hours`, the constructor).
+
+**Interactions → flows.**
+
+| Interaction | Flow | Observed |
+|---|---|---|
+| tabs (phone) / flyout items (desktop): Home, Favorites, Settings | `navigation` (phase 5's, extended) | navigation (pages, tab, title) |
+| Map tab | — | excluded (network), the approved record |
+| Favorites: search text, a card's tap | `favorites` | the cards' bound-key ids and texts (909 PI4) |
+| Settings: units Imperial / Metric / Hybrid | `settings-units` | the check marks' state, the temperature text |
+| Settings: theme Default / Dark / Light (a runtime switch in the app) | `settings-theme` | radio states; pixels; theme sentinels |
+| Settings: Support → action sheet → a choice → alert | `support` | the sheet's and alert's texts and buttons (A909-5) |
+| Settings: Sign Out → alert | `sign-out` | the alert's texts and buttons |
+| Home: wind widget tap, second tap (desktop) | `wind` | A909-6's region oracle on the needle, the approved mask |
+| Home: widgets panel tap (desktop) | `widgets` | settled pixels after the fade |
+| Home: the next-24-hours list scrolled (phone) | `scroll` | items by viewport slot (909 PI4.2); perf's scroll measure (PP6, P6-12) |
+| theme (`SetTheme`), rotation (phone), resize (Windows) | `theme`, `rotate`, `resize` | pixels, sentinels, layout |
+| back | Shell tabs have no back; Android's Back from a tab leaves the app | navigation |
+
+**Known quirks (class 1):** the wind widget starts on Android through its XAML tap handler though `OnTapped` excludes
+Android (two paths disagree); `GetDirection` never picks the last of the five angles; the daily list repeats the same
+seven days twice; Favorites lists the locations reversed; Home's refresh, location and quit commands do nothing.
 
 ### 7.3 WordPuzzle
 
 | Source | Reaches the screen | Covered by | Evidence |
 |---|---|---|---|
-| `new Random()` (unseeded) in `OnRandomizeButtonClicked`: 100 × two random shifts | the whole board after *Randomize*; whether a win is reachable | **none exists today**: no seam (the `Random` is a local), and 909 PA2 allows only AutomationIds. Amendment **A1** (§11): a literal seed seam | `MainPage.xaml.cs` `OnRandomizeButtonClicked` |
-| `Dispatcher.StartTimer(1 s)` + `DateTime.Now` elapsed time | the time pill's `00:00:00` → `h:mm:ss`, **ticking every second** from *Randomize* until the win | 909 U3: an elapsed timer needs a proven mechanism or an *uncovered timer* record. Amendment **A3** (§11): a timer oracle | ⟨C6⟩ |
-| Tile animations: `TranslateToAsync` 100 ms per tap, 25 ms per shuffle step; the win's scale and rotation (150 ms steps, 1.5 s pause) | tiles mid-move | settle (909 PF5); checkpoints after animations | `MainPage.xaml.cs`, `GameSquare.cs` |
-| `SizeChanged` layout | the stack's orientation (portrait: vertical) and the tile size | rotation/resize flows | `OnStackSizeChanged` |
-| Per-platform font multipliers and number sizes (`#if`) | tile letters | kept in the port (PC11) | `MainPage.xaml.cs`, `GameSquare.cs` |
-| Tiles created in a loop (15 `GameSquare`s) | each tile's letter and position | ids need amendment **A2** (§11): 909 PA2 allows a literal id statement after a creation, and there is one creation site | `MainPage()` |
+| `new Random()` in `OnRandomizeButtonClicked` (100 × two random shifts) | the whole board after *Randomize*; whether a win is reachable | **A909-1, the seed seam** (approved): the one listed site gains `909`; the port uses the same literal and consumes the generator in the same order, so the boards are identical; P6-15's A/A control | `MainPage.xaml.cs` |
+| `Dispatcher.StartTimer(1 s)` + `DateTime.Now` | the time pill: `00:00:00`, then the elapsed `h:mm:ss`, **ticking by the second** from the shuffle's end until the win | **A909-3, the anchored elapsed-timer oracle** (approved) | ⟨C6⟩ |
+| Tile animations (100 ms per tap, 25 ms per shuffle step; the win's scale and rotation, 150 ms steps, 1.5 s pause) | tiles mid-move | settle (909 PF5); checkpoints after animations | `MainPage.xaml.cs`, `GameSquare.cs` |
+| `SizeChanged` layout | portrait: the stack vertical; tile size | `rotate` / `resize` | `OnStackSizeChanged` |
+| Per-platform font multipliers and number sizes (`#if`) | tile letters and numbers | kept, tagged (PC11, PC12) | `MainPage.xaml.cs`, `GameSquare.cs` |
+| 15 tiles created in a loop | each tile's letter, number and position | **A909-2** (approved): ids assigned in `GameSquare`'s constructor from `Index` | `MainPage()`; ⟨C6⟩ (letter and number per tile) |
 
-Without A1 the board after *Randomize* differs between any two launches of the original itself, so the game's core
-(shuffle, solve, win) can't be compared at all — and 909 §10.2 forbids masking a core feature. The flows without A1
-would cover only the solved start board, tile taps (which are deterministic from there), rotation and theme.
+**Interactions → flows.**
+
+| Interaction | Flow | Observed |
+|---|---|---|
+| a tile tap that slides one tile, a row or a column; a tap that slides nothing | `slides` (from the solved start board) | each tile's position (its rectangle by id) and texts; pixels |
+| *Randomize* (the button disabled while shuffling) | `shuffle` | the seeded board (tile positions), the button's enabled state, the timer from `00:00:00` (A909-3) |
+| solving the seeded board (a tap sequence computed offline and replayed at runtime) → the win animation (letters become `CONGRATULATIONS`, then back) | `win` | tile texts at each stage, the timer frozen after the win (A909-3) |
+| theme, rotation, resize | `theme`, `rotate`, `resize` | pixels, layout |
+
+**Known quirks (class 1):** a second *Randomize* while playing starts a second timer and both write the label each
+second (it alternates between two elapsed times) — flows don't press it twice, and it is listed as an uncovered
+interaction with the owner's record; taps during an animation are ignored (`isBusy`); the win is checked only while
+playing.
 
 ### 7.4 DeveloperBalance
 
 | Source | Reaches the screen | Covered by | Evidence |
 |---|---|---|---|
-| Clock: `DateTime.Now.ToString("dddd, MMM d")` in `MainPageModel` | the dashboard's date (weekday, month, day; no time) | 909 V-12 (1), the time-zone offset fixing the date (the date class) | `MainPageModel.cs:36`; ⟨C2a⟩ (`Saturday, Jan 2` in the title, iOS) |
-| SQLite (`AppSQLite.db3` in `FileSystem.AppDataDirectory`) seeded from the packaged `SeedData.json` when the `is_seeded` preference is absent | every project, task, category and tag | **909 PR1's reset** (the app's data and preferences removed) makes every flow start from the same seed through the app's own path; the port links the same repositories, `SeedDataService` and `SeedData.json` | `MainPageModel.cs:86–98`, `SeedDataService.cs`, `Constants.cs`; ⟨C2a⟩ (the seeded chart and projects after a fresh install) |
-| Writes during a flow (add, complete, delete, reset) | later screens | deterministic given the same steps (autoincrement keys, no clock in rows) | the repositories |
-| Syncfusion `SfShimmer` while `IsBusy`, the chart's drawing, `SfPullToRefresh`'s spinner | the chart card while loading; the refresh indicator | settle (909 PF5) after the load; a pull-to-refresh checkpoint after the spinner stops | `CategoryChart.xaml`, `MainPage.xaml`; ⟨C3⟩ (at rest 4 s after launch, nothing changes on Mac) |
-| CommunityToolkit toasts (5 s, not on Windows) after a save, delete or reset | a transient overlay | checkpoints after the toast has gone (a settle minimum of the toast's duration where one was raised); its text is not an id and isn't compared; a coverage record | `AppShell.xaml.cs:36–46` |
-| Theme: the flyout footer's segmented control sets `UserAppTheme` at runtime | the whole app | 909 `SetTheme` relaunches in a theme; the in-app switch is exercised by a flow too (a runtime switch in both apps) | `AppShell.xaml.cs` |
-| Culture | the date's day and month names | the pinned locale | — |
-| Idiom and platform | `OnIdiom`/`OnPlatform` in `ProjectDetailPage.xaml`; per-platform `CollectionView` handler choice in `MauiProgram` | per-idiom flows; the handler choice mirrored (PC5) | `ProjectDetailPage.xaml:121,142,153`, `MauiProgram.cs:18–32` |
-| Errors | `ModalErrorHandler` → an alert | not exercised | — |
-| **Android: the original doesn't start** | the process dies in `AppShell`'s constructor (Syncfusion's `SfSegmentedControl`, ⟨C2, C2a⟩) | **nothing can cover it:** an original that can't launch is no oracle there. Q7 (§11) | ⟨C2, C2a⟩ |
+| Clock: `DateTime.Now.ToString("dddd, MMM d")` in `MainPageModel` | the dashboard's title (weekday, month, day; no time) | 909 V-12 (1), the time-zone offset fixing the date | `MainPageModel.cs:36`; ⟨C2a⟩ (`Saturday, Jan 2`, iOS) |
+| SQLite (`AppSQLite.db3`) seeded from the packaged `SeedData.json` (4 projects, 12 tasks, 4 categories, 5 tags) when the `is_seeded` preference is absent | every project, task, category and tag | **909 PR1's reset** makes every flow start from the same seed through the app's own path; the port links the same repositories, `SeedDataService` and `SeedData.json` | `MainPageModel.cs:86–98`, `SeedDataService.cs`; ⟨C2a, C18–C20⟩ |
+| **The seeding race**: `SeedDataService.ClearTables` is `async void`; `LoadSeedDataAsync` doesn't await its four `DROP TABLE`s, so they run concurrently with the seed's inserts, on a fresh install and on *Reset App* | missing seed rows: **seen on Windows, 1 fresh start in 11** ⟨C20⟩; not in 10 fresh starts on Android, Mac or iOS, nor in 10 resets-after-write on Android ⟨C18, C19⟩ | **not fixed in the port** (linked code, identical in both); **a baseline decision for the owner (O3)** | `SeedDataService.cs` |
+| Writes during a flow (add, complete, delete, reset) | later screens | deterministic given the same steps | the repositories |
+| Syncfusion `SfShimmer` while loading, the chart, `SfPullToRefresh`'s spinner | the chart card while loading; the refresh indicator | settle (909 PF5) | `CategoryChart.xaml`, `MainPage.xaml` |
+| Toasts (CommunityToolkit, 5 s; none on Windows by the original's own early return) after saves, deletes, adds and resets | a toast | **observed** (above); omission mutants | `AppShell.xaml.cs:36–46` |
+| Theme: the flyout footer's segmented control sets `UserAppTheme` | the whole app | 909 `SetTheme` at launch, and the in-app switch in a flow | `AppShell.xaml.cs` |
+| Culture; idiom and platform | the date's names; `OnIdiom`/`OnPlatform` layouts and `MauiProgram`'s handler choices | the pinned locale; per-idiom flows; PL8 | `ProjectDetailPage.xaml:121,142,153`, `MauiProgram.cs:18–32` |
+| **The baseline**: Syncfusion.Maui.Toolkit 1.0.12 crashes at launch on Android (syncfusion/maui-toolkit#436) | — | **A909-4, the named baseline change to 1.0.13**; Android in scope ⟨C17⟩ | ⟨C2, C2a, C17⟩ |
+
+**Interactions → flows.**
+
+| Interaction | Flow | Observed |
+|---|---|---|
+| flyout: Dashboard, Projects, Manage Meta; the theme segmented control | `navigation`, `theme-switch` | navigation; pixels; sentinels |
+| dashboard: pull to refresh | `refresh` | the spinner settled, the seeded rows |
+| dashboard: a project card → project detail; back | `project-detail` | navigation (pages, back), texts |
+| dashboard: a task's check box (complete); *clean tasks* (shown once one is complete) | `complete-clean` | check states, the clean button's visibility, the chart's counts |
+| dashboard: a task → task detail; the add button → a new task | `task-detail` | texts, navigation |
+| project detail: name, description, icon, category, tag chips (toggling persists at once), save, delete, add / complete / clean a task | `project-edit` | texts, chip states, toasts |
+| task detail: title, completed, project picker, save, delete (enabled only for an existing task) | `task-edit` | texts, states, toasts |
+| Manage Meta: edit, add, delete and save categories and tags (title and colour); *Reset App* | `meta-edit`, `reset` | entries' texts, toasts, the reseeded rows |
+| an error alert (`ModalErrorHandler`) | — | not reachable by a flow without a fault: a coverage record |
+| theme (`SetTheme`), rotation, resize | `theme`, `rotate`, `resize` | pixels, layout |
+
+**Known quirks:** class 1 — toasts never show on Windows (`DisplayToastAsync` returns early); the tag chips persist on
+toggle, before *Save*. Class 3 — Syncfusion 1.0.12's Android crash, resolved by A909-4 (not reproduced); the seeding
+race, which lost rows on Windows ⟨C20⟩, goes to the owner as a baseline decision (O3).
 
 ## 8. The gap process (PG)
 
-- **PG1. What a gap is.** A difference the harness shows (or a declaration the port can't make) whose cause is
-  Reactor: the renderer renders, lays out, themes, exposes or behaves differently from MAUI for the declaration that
-  expresses the original's intent, or the DSL can't express it. A difference whose cause is the port's own mistake is
-  fixed in the port. A missing convenience that the port can express another way isn't a gap; it is an ergonomics
-  note in LC5's report, and may become a DSL addition with its own tests.
-- **PG2. Recorded first.** `parity/apps/<app>/gaps.md`: an id (`G-<app>-n`), the failing flow, checkpoint, oracle
-  and platforms, the minimal Reactor declaration against the minimal MAUI one, the suspected cause, and the fix PR
-  once it exists.
-- **PG3. Fixed in the renderer, with a fixture that fails without the fix**, on its own branch from the integration
-  branch the ports stack on (`maui/gap-<topic>`): a headless test where the cause is pure logic, else a device fixture
-  in `tests/Reactor.Maui.DeviceTests` whose oracle is **plain MAUI with the same declaration** (the pattern of #40's
-  `RootAutomationId_*_AsPlainMaui`), with a positive control; the fixture is run on the unfixed renderer and shown to
-  fail (the run cited in the PR), then on the fix; CHANGELOG and spec 902/904 rows as for any renderer change; the
-  usual review. A gap PR never touches a port.
-- **PG4. The port waits, visibly.** Until the fix lands, the port keeps the faithful declaration and its checkpoint
-  keeps failing; the app's `differences.md` carries a **pending-gap** record naming `G-<app>-n` and the PR, which the
-  report shows as *pending gap*, not as a pass, and which fails as *stale* once the checkpoint passes (909 PI3a's
-  known-missing pattern, extended to any oracle). A port with a pending gap can't pass its gate.
-- **PG5. Stacking.** The shared machinery (`port-check`, `loc`, `perf`, the project template) is one PR from
-  `maui/phase-06-ports` onto `maui/phase-05-parity` (retargeted to the integration branch when phase 5 lands).
-  Each app is `maui/port-<app>`, stacked on it. Gap PRs target the integration branch; an app PR rebases onto the
-  integration branch after its gaps land and lists them. Nothing is merged by the implementer; the orchestrator gates
-  and merges.
-- **PG6. The backlog.** `gaps.md` files feed one table in the wave's final report: gap, app, fix PR, fixture, state.
+- **PG1. What a gap is.** A difference the harness shows (or a declaration the port can't make) whose cause is Reactor:
+  the renderer renders, lays out, themes, exposes or behaves differently from MAUI for the declaration that expresses
+  the original's intent, or the DSL can't express it. The port's own mistakes are fixed in the port. A missing
+  convenience the port can express another way is an ergonomics note (LC6), and any DSL addition is listed (LC1).
+- **PG2. Recorded, with the flip ledger.** `parity/apps/<app>/gaps.md` holds two tables.
+  1. **Gaps:** `G-<app>-n`, the failing flow, checkpoint, oracle and platforms, the minimal Reactor declaration against
+     the minimal MAUI one, the cause, the fix branch and PR, its state.
+  2. **The checkpoint-flip ledger:** every commit on the app branch that turns a failing checkpoint × oracle × platform
+     green, found mechanically by comparing the reports before and after it (a `flips` harness mode over two
+     `report.json`s), with the implementer's classification — *port fix* (the port was wrong), *renderer fix* (a gap PR,
+     named), *harness fix*, *flow change* (reviewed) or *approved difference* — and the commit's diff summary. The
+     cross-model review of the port's code **audits the ledger against the diffs**; an unclassified flip fails the gate.
+- **PG3. Fixed in the renderer, with a fixture that fails without the fix**, on `maui/gap-<topic>` from the integration
+  branch (`maui/integration-4`, or its successor): a headless test where the cause is pure logic, else a device
+  fixture whose oracle is **plain MAUI with the same declaration** (the pattern of #40's
+  `RootAutomationId_*_AsPlainMaui`) with a positive control; the failing run on the unfixed renderer cited in the PR;
+  CHANGELOG and spec 902/904 rows; the usual review. A gap PR never touches a port.
+- **PG4. A pending gap fails the gate.** Until the fix is in the app branch's base, the port keeps the faithful
+  declaration; the failing checkpoint shows as *pending gap* `G-<app>-n` (a record in `differences.md` naming the PR,
+  stale once the checkpoint passes), **and the app's gate fails** while any is pending.
+- **PG5. Branches and stacking.**
+  - `maui/phase-06-ports` stacks on `maui/phase-05-parity` (this spec, then the shared machinery);
+  - `maui/port-calculator`, `maui/port-weathertwentyone`, `maui/port-developerbalance`, `maui/port-wordpuzzle` each
+    stack on `maui/phase-06-ports` (retargeted as their bases land);
+  - gap PRs (`maui/gap-<topic>`) target `maui/integration-4` or its successor;
+  - an app branch may merge a gap branch **temporarily, for CI feedback only**, in a commit titled `[gap-preview]`;
+    **gate evidence comes only from a head rebased onto a base that contains the gap fixes**, with no `[gap-preview]`
+    commit in its history (the gate checks);
+  - the **dependency DAG with SHAs** (each app branch's base, the gap PRs it needs, their merge commits) is recorded in
+    the app's `gaps.md` and its PR body, and updated at every rebase.
+- **PG6. Rebasing.** `maui/phase-06-ports` rebases onto `maui/phase-05-parity` as it moves (today `0e6492f17`); app
+  branches follow it.
+- **PG7. The backlog.** The wave's final report has one table of every gap: app, fix PR, fixture, state.
 
-## 9. Premises (the pilot proves them before what depends on them is built)
+## 9. Premises (proven before what depends on them is built)
 
-| # | Premise | Pass | Fail → |
-|---|---|---|---|
-| P6-1 | PL5: MAUI builds the port with `PlatformsProjectFolder` pointing at the original's platform folder outside the project directory, on all four platforms | the Calculator port builds and launches on each platform with the original's manifests and entry points, and its `Info.plist`, `AndroidManifest.xml` and `Package.appxmanifest` in the build output equal the original's | explicit links through each SDK's own properties (PL5); still no copies |
-| P6-2 | PL6/PL7: the port's installed identity and Resizetizer outputs equal the original's | the harness's recorded identities equal; the icon, splash and font outputs in both builds' intermediate folders are byte-equal | the item metadata is fixed until they are; an unavoidable difference goes to the owner |
-| P6-3 | PP1.2 on Mac Catalyst: `xctrace` *App Launch* exports the launch's phases on the hosted runner | the `life-cycle-period` table exports the process start and the first frame 10/10 (one local run passed, ⟨C11⟩; **the iOS simulator failed**, ⟨C11⟩, so iOS is launch-to-first-id only) | launch-to-first-id only on Mac Catalyst |
-| P6-4 | PP1.2 on Windows: the window's handle, uncloaking and first id are observable from outside at 10 ms | recorded 10/10 on the hosted runner (six launches recorded, ⟨C9⟩) | launch-to-first-id only |
-| P6-5 | PP3 on Mac Catalyst: *Animation Hitches* records a scripted scroll on the hosted runner | the hitch ratio exports 10/10 (one local idle run recorded the tables, ⟨C12⟩; **the iOS simulator is unsupported**, ⟨C12⟩) | the universal CPU measure only |
-| P6-6 | PP3 on Windows: frame statistics of a WinUI 3 window are observable through the compositor's ETW events (PresentMon failed, ⟨C13⟩) | p90 frame time recorded 10/10 on the hosted runner | the universal CPU measure only |
-| P6-7 | PP6/PP7: hosted noise is usable | on each platform, each measure's A/A noise bound is within 3× its allowance on the hosted runner, N = 10 | that measure on that platform is *unjudged* there and its evidence comes from this Mac under the lock with PR6-style provenance, the owner deciding per platform |
-| P6-8 | PP9's perf positive controls are caught | each deliberate cost is *worse* on its measure, on every platform where the measure is judged | the measure is redesigned |
-| P6-9 | LC2's counter is stable | the counts of the four originals are reproduced from the pinned SHA by the headless test | — |
+| # | Premise | Pass | Fail → | Proven in |
+|---|---|---|---|---|
+| P6-1 | PL3/PL8: the port builds in its own closure, with the original's platform folder outside the project directory, on all four platforms, and **the linked files compile with the original's own global usings** (its `GlobalUsings.cs` and its `ImplicitUsings` — the same evaluated `Using` items) | the Calculator port builds and launches on each platform; its output's `Info.plist`, `AndroidManifest.xml` and `Package.appxmanifest` equal the original's; `port-check`'s evaluated comparison is clean | explicit links through each platform SDK's own properties (still no copies); an evaluated difference is fixed or listed in `expectedDifferences` with a reason | the pilot |
+| P6-2 | PL9: installed identity and Resizetizer outputs equal | the recorded identities equal; icon, splash and font outputs byte-equal | the item metadata fixed until they are | the pilot |
+| P6-3 | Mac Catalyst's *App Launch* phases are recorded (a **reported** metric) | exported 10/10 on the hosted runner (one local run passed ⟨C11⟩; the iOS simulator has none ⟨C11⟩) | not reported there | the pilot |
+| P6-4 | Windows' window handle, uncloaking and first id are recorded at 10 ms (reported) | 10/10 hosted ⟨C9⟩ | not reported | the pilot |
+| P6-5 | Mac Catalyst's *Animation Hitches* judge smoothness of a scripted scroll | the hitch ratio exported 10/10 with PP6's validity ⟨C12⟩ | smoothness unjudged on Mac (record) | WeatherTwentyOne |
+| P6-6 | Windows' compositor frame events give frame times of a WinUI 3 window (PresentMon doesn't ⟨C13⟩) | p90 recorded 10/10 hosted | smoothness unjudged on Windows (record) | WeatherTwentyOne |
+| P6-7 | PP5's precision on hosted runners | each measure's A/A half-width ≤ M/2 with N ≤ 20, per platform | PP8's fallback host per measure, else unjudged with a record | the pilot (start, memory); WeatherTwentyOne (scroll) |
+| P6-8 | PP7's controls | each 2 × M control *worse*, each 0.5 × M control *pass*, on every judged platform | the measure is redesigned | as P6-7 |
+| P6-9 | LC2–LC3's counts are reproducible | the four originals' counts reproduced from the pinned SHA by the headless test | — | the shared machinery |
+| P6-10 | PP2's perf reset is a process-cold, not a first-launch, state | after the warm-ups, perf-reset launches' start distribution equals plain restarts' within the precision and differs from the first launch after install (⟨C7–C9⟩ show the first launch 1.2–3.3× the rest) | the reset is redesigned per platform | the pilot |
+| P6-11 | PP1's visually-ready time from a screen recording | per platform, the recording's frame timestamps are within one frame of the launch clock, and the matched frame equals the settled capture under PX, 10/10 in both apps | visually ready unjudged there (record); ready id still judged | the pilot |
+| P6-12 | PP6's work equivalence on WeatherTwentyOne's list | the same last-visible id, the same gestures, frames within 10 %, ≥ 300 frames where percentiles are judged, 10/10 | a dedicated scroll page in ParityFixture | WeatherTwentyOne |
+| P6-13 | Toasts are observed: Android's toast capture, Apple's in-app view, Windows' absence | each DeveloperBalance toast read with its text 10/10; the omission mutants caught | a coverage record per platform where it fails | DeveloperBalance |
+| P6-14 | DeveloperBalance's seeding is deterministic on each platform **on the baseline O3 decides** | fresh starts and reset-after-write each give the full seed 10/10 on all four platforms (today: Android fresh and reset-after-write, Mac and iOS fresh pass ⟨C18, C19⟩; **Windows failed once in 11 fresh starts** ⟨C20⟩) | O3 | DeveloperBalance (harness legs) |
+| P6-15 | A909-1's seed seam | patched launches give identical boards 10/10; unpatched launches differ; the offline tap sequence, **replayed at runtime**, solves the board in both apps | WordPuzzle waits for the owner | WordPuzzle |
 
-## 10. Order and PR structure
+## 10. Order, branches and PRs
 
-1. **`maui/phase-06-ports` → `maui/phase-05-parity`**: this spec; then the shared machinery — `port-check` (PL8),
-   `loc` (LC2), `perf` (§5) with its calibration leg and headless tests, the token parity test harness (PC6), the
-   `ParityOriginalRoot` build props (PL2) — built with and proven by the pilot.
-2. **Calculator, the pilot** (`maui/port-calculator`, stacked on 1): the smallest app with no determinism sources;
-   it proves P6-1–P6-9 and the §10.2 path end to end (the original against itself is phase 5's PC1 already; the port;
-   original vs port on four platforms; perf; LOC; report).
-3. **WeatherTwentyOne** (`maui/port-weathertwentyone`): a phase-5 control already (patch, flows, clock fixture,
-   masks); adds Shell tabs and flyout per idiom, templated lists and scrolling, the clock. Its flows grow to §1.1's
-   coverage (theme, rotation or resize, back).
-4. **DeveloperBalance** (`maui/port-developerbalance`): the largest; Shell flyout, a seeded SQLite store, detail pages
-   with back results, Syncfusion and CommunityToolkit controls hosted (PC10). Needs its patch, manifest and flows
-   first (909 §10.2 steps 1–5). Android per Q7: its original doesn't launch there ⟨C2⟩.
-5. **WordPuzzle** (`maui/port-wordpuzzle`): last, because it depends on §11's spec 909 amendments; small once they
-   exist.
+1. **`maui/phase-06-ports` → `maui/phase-05-parity`**: this spec; then the shared machinery — `parity/apps/`'s
+   `Directory.*` files (PL3), `port-check` (PL11), `loc` and `flips` modes (§6, §8), `perf` with its statistics and
+   controls (§5), the token parity test (PC6), the `ParityOriginalRoot` props (PL2) — built with and proven by the pilot.
+2. **Calculator, the pilot** (`maui/port-calculator` on 1): proves P6-1–P6-4, P6-7–P6-11 for start and memory, and 909
+   §10.2's path end to end on four platforms.
+3. **WeatherTwentyOne** (`maui/port-weathertwentyone`): Shell tabs and flyout, lists, the clock, the wind oracle
+   (A909-6), the scroll premises (P6-5, P6-6, P6-12).
+4. **DeveloperBalance** (`maui/port-developerbalance`): its patch, manifest and flows first (909 §10.2 steps 1–5) on the
+   1.0.13 baseline (A909-4), P6-13 and P6-14.
+5. **WordPuzzle** (`maui/port-wordpuzzle`): last, after spec 909 rev 3.12 is folded in (A909-1–A909-3) and P6-15.
 
-Gap PRs appear wherever a port finds one (PG3) and are merged before the app's gate. Each app's gate: 909 §9's
-conditions for its flows (100 % on four platforms or owner-approved differences), §5's perf verdicts, the LOC report,
-the cross-model review of the port's code (LC4), and the manual spoken-output check (909 PO9).
+Each app's gate: 909 §9's conditions for its flows on four platforms (100 %, or owner-approved differences and skips
+with expiry), no pending gap, every flip classified, §5's verdicts (judged measures pass; unjudged ones recorded; the
+minimum judged set met), the LC6 report, the cross-model review of the port's code (PC12's inventory, the flip ledger,
+LC5's scores), and the manual spoken-output check (909 PO9).
 
-## 11. Questions for the design review
+## 11. Decisions and open questions
 
-- **Q1 (owner). WordPuzzle's amendments to spec 909** (D-7). Without them WordPuzzle's core can't be compared (§7.3).
-  - **A1, a seed seam** — a new patch kind, PA2b: the only token change beyond AutomationIds is a literal seed added to
-    an argument-less `new Random()` (`new Random()` → `new Random(909)`), mechanically checked by `patch-check` (a
-    `Random` constructor with no arguments gains exactly one integer literal; nothing else changes), reviewed like the
-    AutomationId patch. The port uses the same seed and consumes the generator in the same order, so the shuffled
-    boards are identical; a flow then solves the board with a tap sequence computed offline from the seed (a headless
-    test replays the original's shuffle algorithm with that seed and proves the sequence solves it), which reaches the
-    win. .NET's seeded `Random` is the documented, stable legacy generator on every platform and runtime version.
-  - **A2, code-created repeated ids** — PI4c: a view created in a loop may get `view.AutomationId =
-    string.Format("wp_tile_{0}", <key>)` right after its creation, where `<key>` is a loop-stable property on the
-    app's `itemKeys` allowlist (WordPuzzle's `GameSquare.Index`), checked like PI4's bound keys (the format a literal
-    with one placeholder and the prefix, the key allowlisted, nothing else changed).
-  - **A3, an elapsed-timer oracle** — `ExpectTicking(id, over)` and `ExpectStill(id, over)`: two reads of the id's text
-    `over` apart, both parsing as an elapsed time, the second later (ticking) or equal (still), on each app; the
-    checkpoint masks the label's pixels and text (`textToo`, an approved record) while the timer runs, and compares
-    it exactly before the first tick (`00:00:00`) and after the win (frozen). Its mutants: a port whose timer never
-    ticks, and one that keeps ticking after the win. This is U3's "separately proven mechanism".
-  - The alternative is an owner-approved *uncovered* record for the shuffle, the timer and the win, which §10.2 calls
-    masking a core feature; this spec recommends A1–A3.
-- **Q2. The gate's registry** (PC8): the direct registry, with the Controls registry nightly as characterization —
-  or both gated?
-- **Q3 (owner). The "no worse" allowances** (PP6): start 5 %, memory 5 %, scroll CPU 10 %, janky share +1 point,
-  frame-time p90 +1 ms and p99 +2 ms, hitches +1 ms/s — each applied above the measured A/A noise.
-- **Q4 (owner). Perf evidence off hosted runners** (PP7, P6-7): per platform, when hosted noise is unusable, this Mac
-  under the lock with PR6-style provenance.
-- **Q5. DeveloperBalance's toasts** (§7.4): not compared (checkpoints wait them out, a coverage record), or observed
-  through the drivers (a toast is another window on Android and an in-app view on Apple, so its observation differs
-  by platform)?
-- **Q6. LOC of unused original styles** (§6): Calculator's and DeveloperBalance's `Styles.xaml` are the template's,
-  mostly unused. The count takes the original as shipped (LC1) and reports the used subset beside it; the ratio is
-  stated both ways.
-- **Q7 (owner). DeveloperBalance on Android** (⟨C2, C2a⟩): the original crashes at launch there with either MAUI
-  version, in Syncfusion.Maui.Toolkit 1.0.12's segmented control, so Android has no oracle for it. Options: (a) gate
-  DeveloperBalance on iOS, Mac Catalyst and Windows, with Android an owner-approved platform skip (909's skip
-  inventory) naming the crash, and list the defect upstream as *pending approval* (the sample's toolkit pin, or the
-  toolkit); when a new pinned original runs on Android (909 PA8), the skip goes stale and Android joins; (b) a build
-  property that changes the toolkit's version — not allowed (909 PA5: build properties only, no dependency change);
-  (c) swap DeveloperBalance for PointOfSale in wave 1. This spec recommends (a): the port is still built and run on
-  Android (it must not crash where its own code is concerned), and its Android leg is reported, not gated.
+**Decided in the review of revision 0** (§0.2): Q1 — A1–A3 approved with §12's narrow rules; Q2 — the direct registry
+gates, one registry for all ports, Controls nightly; Q3 — fixed margins 5 / 5 / 10 % with floors 20 ms and 2 MB and
+PP4's smoothness margins; Q4 — hosted where precise, this Mac per measure for Apple (perf-only PR6 exception), the Dev
+Box or unjudged for Windows; Q5 — toasts observed; Q6 — the used subset is the headline; Q7 — the Syncfusion 1.0.13
+baseline change (A909-4), verified ⟨C17⟩, Android in scope, the upstream bump on the owner's pending-approval list.
+
+**Open for the diff check:**
+
+- **O1.** A909-5 (app dialogs) and A909-6 (the region activity oracle) are new in this revision: WeatherTwentyOne's
+  Support and Sign Out dialogs and DeveloperBalance's alerts need the first, the wind widget the second.
+- **O2.** PL5's similarity threshold (60 %) is a starting value, to be set by its fixture pairs in the shared machinery.
+- **O3 (owner). DeveloperBalance's seeding race is real** (⟨C20⟩: on Windows 1 fresh start in 11 lost most of the seed;
+  elsewhere 10/10). It is the original's data-loss defect (PC13 class 3), in linked code, so it hits the original and the
+  port alike and would make DeveloperBalance's Windows flows flaky for both. Options: (a) **a named baseline source
+  change** — `ClearTables` returns `Task` and `LoadSeedDataAsync` awaits it (two tokens), as A909-4 does for a package
+  version but for this one method, checked by `patch-check` (the two tokens, nothing else), with an upstream maui-samples
+  fix on the owner's pending-approval list; (b) keep the original as is and treat a launch whose seed is incomplete as a
+  precondition failure of the run (both apps), re-launched with a ledger record — which hides a real defect; (c) keep it
+  and accept the flakiness. **This spec recommends (a)**; A909-4 would then cover "one package version or one listed
+  source defect fix".
+
+## 12. Spec 909 revision 3.12: the amendments (text for impl-5)
+
+The wave needs these changes to spec 909. They are written here so impl-5 can fold them into spec 909 as rev 3.12 (the
+orchestrator coordinates); each names the 909 rule it amends.
+
+- **A909-0, PA4's wording (the port links).** PA4's "copied from the pinned original by the port's project, not
+  redrawn" becomes: "**linked** from the pinned original by the port's project (MSBuild items pointing at the
+  original's files, spec 910 PL4 and PL9), never copied or redrawn".
+- **A909-1, PA2b: the seed seam.** A new patch kind besides AutomationIds: at a site listed in `app.json`'s
+  `seedSites` (file and line), an **argument-less** `new Random()` gains exactly one integer literal argument
+  (`new Random(909)`); nothing else changes. `patch-check` verifies it on the Roslyn tree (the listed site, the empty
+  argument list before, one literal after, no other token changed) and fails on an unlisted site or any other change.
+  The port uses the same literal at the matching site and consumes the generator in the same order. Its controls: the
+  patched original launched twice gives identical boards; the unpatched original launched twice gives different
+  boards (P6-15); a flow's tap sequence derived offline is **replayed at runtime** and must reach the win in both apps.
+- **A909-2, PI4c: ids assigned in a repeated view's constructor.** A view type the app instantiates repeatedly in
+  code (WordPuzzle's `GameSquare`) may get statements in **its constructor** of the form
+  `<member>.AutomationId = string.Format("wp_tile_{0}_letter", <key>);` (one per element of the view the flows need:
+  the tile, its letter, its number), where `<key>` is a member on `app.json`'s `itemKeys` allowlist that the
+  constructor assigns from its arguments and nothing reassigns (`GameSquare.Index`); `patch-check` verifies the
+  placement, the format (a literal with one placeholder and the app's prefix) and the key. At runtime the ids must stay
+  **unique after moves** (909 PI3, checked at every checkpoint).
+- **A909-3, the anchored elapsed-timer oracle.** For an element that shows an elapsed time (`app.json`'s `timers`:
+  the id, the original's format string, its start event and its stop event), the flow records the wall-clock instant
+  of the **start anchor** (the step that completes the shuffle: the *Randomize* button enabled again) and of the **stop
+  anchor** (the last tap of the win). At each read the displayed text must match the regex derived from the original's
+  format string and parse to an elapsed time within **±1 s** of the wall-clock time since the start anchor; after the
+  stop anchor it must stay **frozen** across reads at least 3 s apart (a sustained freeze). **Each app is compared with
+  its own elapsed oracle, never the two runs' texts with each other**; while the timer runs, the checkpoint's pixels
+  and text for that element are masked by an approved record (`textToo`). Mutants, each caught: the wrong rate (2 s per
+  second), the wrong offset (+5 s), the wrong format (no leading zeros), the timer started early (at the press, not the
+  shuffle's end), and one that keeps ticking after the win.
+- **A909-4, PA2c: a named baseline change.** An original may carry one `baseline.patch` beside its AutomationId patch
+  that changes **only a `PackageReference` version** in the original's project file, to a release that fixes a
+  defect the original hits on the fork's toolchain, with the upstream issue linked (DeveloperBalance: Syncfusion.Maui.Toolkit
+  1.0.12 → 1.0.13, syncfusion/maui-toolkit#436, the Android launch crash). It is applied identically to the original's
+  closure and therefore the port's (spec 910 PL10), listed in every report's header, and checked by `patch-check` (one
+  version attribute changed, nothing else). An upstream fix to the pinned original (909 PA8) retires it.
+- **A909-5, app dialogs.** An alert or action sheet the app raises (MAUI's `DisplayAlertAsync`, `DisplayActionSheetAsync`)
+  is part of the observation: its title, message and button texts are compared as text (the navigation signature
+  gains `dialog`), and a step `AnswerDialog(buttonText)` taps a button by its text — PF2's chrome exception extended to
+  dialogs, whose buttons carry no AutomationId; it fails unless exactly one button has that text. An unexpected app
+  dialog stays an assertion (909 PK4).
+- **A909-6, the region activity oracle.** `ExpectMoving(id, over)` and `ExpectStill(id, over)`: two element screenshots
+  `over` apart (≥ 1 s) of the element's rectangle differ (moving) or are equal under the profile's thresholds (still),
+  on each app separately; with a narrow declared mask on that element for the checkpoint's pixel comparison (909 PX5,
+  approved). Mutants: a port whose element never moves, and one that keeps moving after the stopping step.
