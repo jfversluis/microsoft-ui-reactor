@@ -483,6 +483,8 @@ public static partial class CarouselPlatform
             {
                 while (global::System.Diagnostics.Stopwatch.GetElapsedTime(downAt).TotalMilliseconds - previous < stepMs) Thread.Sleep(1);
                 maxGap = Math.Max(maxGap, global::System.Diagnostics.Stopwatch.GetElapsedTime(downAt).TotalMilliseconds - previous);
+                // DIAG (not for merge): the finger held still before the release, as a collection pausing this thread would.
+                if (int.TryParse(Environment.GetEnvironmentVariable("REACTOR_DIAG_RELEASE_GAP_MS"), out var diagGap) && diagGap > 0) Thread.Sleep(diagGap);
                 injector.InjectTouchInput([release]);
                 Volatile.Write(ref s_liftAt, global::System.Diagnostics.Stopwatch.GetTimestamp());
             }
