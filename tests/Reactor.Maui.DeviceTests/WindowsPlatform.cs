@@ -1234,11 +1234,14 @@ internal static class TouchInjector
             var pending = s_pending;
             pending.Replies[id * 2] = moved;
             pending.Replies[id * 2 + 1] = released;
-            // A process that already ended answers nothing: fail now (its reader has drained its replies).
-            if (pending.Ended is { } ended && pending.Replies.TryRemove(id * 2, out _) && pending.Replies.TryRemove(id * 2 + 1, out _))
+            // A process that already ended answers nothing: fail now, whatever its reader's sweep has taken (PR #43
+            // verification round 2: the sweep may have removed one key and not the other).
+            if (pending.Ended is { } ended)
             {
                 moved.TrySetException(ended);
                 released.TrySetException(ended);
+                pending.Replies.TryRemove(id * 2, out _);
+                pending.Replies.TryRemove(id * 2 + 1, out _);
             }
         }
         var points = string.Join(' ', frames.SelectMany(f => f).Select(p => FormattableString.Invariant($"{p.X} {p.Y}")));

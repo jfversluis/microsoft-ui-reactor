@@ -62,16 +62,19 @@ internal sealed class StallMonitor : IDisposable
                 // Bounded: a main thread that never answers is the supervisor's hang, not this witness's. The stop ends the
                 // wait: the runner disposes this monitor on the main thread, which can't answer the probe meanwhile (PR #43
                 // review, M9).
+                bool answered;
                 try
                 {
-                    if (!done.Wait(30_000, _stopping.Token)) continue;
+                    answered = done.Wait(30_000, _stopping.Token);
                 }
                 catch (OperationCanceledException)
                 {
                     return;
                 }
-                // Answered: nothing sets it again. An unanswered one is left to the collector (the main thread may still set it).
-                done.Dispose();
+                // Answered: nothing sets it again. An unanswered one is left to the collector (the main thread may still set it),
+                // and its wait is recorded as measured: a longer block then reads at least 30 s, never only what follows it
+                // (PR #43 verification round 2).
+                if (answered) done.Dispose();
                 var ms = _clock.Elapsed.TotalMilliseconds - at;
                 var stall = Measure(at, ms, before);
                 lock (_gate)
