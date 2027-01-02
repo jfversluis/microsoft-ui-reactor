@@ -1,1 +1,130 @@
-[]
+[
+  {
+    "app": "calculator",
+    "platform": "macCatalyst",
+    "flow": "rotate",
+    "step": "Flow",
+    "reason": "Rotate is a phone gesture (909 PF3: iOS, Android); a desktop window doesn't rotate. Its desktop counterpart is the resize flow",
+    "approvedBy": null
+  },
+  {
+    "app": "calculator",
+    "platform": "windows",
+    "flow": "rotate",
+    "step": "Flow",
+    "reason": "Rotate is a phone gesture (909 PF3: iOS, Android); a desktop window doesn't rotate. Its desktop counterpart is the resize flow",
+    "approvedBy": null
+  },
+  {
+    "app": "calculator",
+    "platform": "android",
+    "flow": "resize",
+    "step": "Flow",
+    "reason": "Resize is a desktop window's (909 PF3: Windows); a phone app's window is the screen (the rotate flow covers its layout change). Mac Catalyst can't resize on the runner (909 Q-11): a coverage gap",
+    "approvedBy": null
+  },
+  {
+    "app": "calculator",
+    "platform": "ios",
+    "flow": "resize",
+    "step": "Flow",
+    "reason": "Resize is a desktop window's (909 PF3: Windows); a phone app's window is the screen (the rotate flow covers its layout change). Mac Catalyst can't resize on the runner (909 Q-11): a coverage gap",
+    "approvedBy": null
+  },
+  {
+    "app": "calculator",
+    "platform": "macCatalyst",
+    "flow": "resize",
+    "step": "Flow",
+    "reason": "Resize is a desktop window's (909 PF3: Windows); a phone app's window is the screen (the rotate flow covers its layout change). Mac Catalyst can't resize on the runner (909 Q-11): a coverage gap",
+    "approvedBy": null
+  },
+  {
+    "app": "calculator",
+    "platform": "ios",
+    "flow": "back",
+    "step": "Flow",
+    "reason": "Calculator has one page: only Android's Back key leaves it (spec 910 §7.1). iOS has no system back; Mac Catalyst's and Windows' back is the navigation bar's button, which a single page doesn't show",
+    "approvedBy": null
+  },
+  {
+    "app": "calculator",
+    "platform": "macCatalyst",
+    "flow": "back",
+    "step": "Flow",
+    "reason": "Calculator has one page: only Android's Back key leaves it (spec 910 §7.1). iOS has no system back; Mac Catalyst's and Windows' back is the navigation bar's button, which a single page doesn't show",
+    "approvedBy": null
+  },
+  {
+    "app": "calculator",
+    "platform": "windows",
+    "flow": "back",
+    "step": "Flow",
+    "reason": "Calculator has one page: only Android's Back key leaves it (spec 910 §7.1). iOS has no system back; Mac Catalyst's and Windows' back is the navigation bar's button, which a single page doesn't show",
+    "approvedBy": null
+  },
+  {
+    "app": "calculator-port",
+    "platform": "macCatalyst",
+    "flow": "rotate",
+    "step": "Flow",
+    "reason": "Rotate is a phone gesture (909 PF3: iOS, Android); a desktop window doesn't rotate. Its desktop counterpart is the resize flow",
+    "approvedBy": null
+  },
+  {
+    "app": "calculator-port",
+    "platform": "windows",
+    "flow": "rotate",
+    "step": "Flow",
+    "reason": "Rotate is a phone gesture (909 PF3: iOS, Android); a desktop window doesn't rotate. Its desktop counterpart is the resize flow",
+    "approvedBy": null
+  },
+  {
+    "app": "calculator-port",
+    "platform": "android",
+    "flow": "resize",
+    "step": "Flow",
+    "reason": "Resize is a desktop window's (909 PF3: Windows); a phone app's window is the screen (the rotate flow covers its layout change). Mac Catalyst can't resize on the runner (909 Q-11): a coverage gap",
+    "approvedBy": null
+  },
+  {
+    "app": "calculator-port",
+    "platform": "ios",
+    "flow": "resize",
+    "step": "Flow",
+    "reason": "Resize is a desktop window's (909 PF3: Windows); a phone app's window is the screen (the rotate flow covers its layout change). Mac Catalyst can't resize on the runner (909 Q-11): a coverage gap",
+    "approvedBy": null
+  },
+  {
+    "app": "calculator-port",
+    "platform": "macCatalyst",
+    "flow": "resize",
+    "step": "Flow",
+    "reason": "Resize is a desktop window's (909 PF3: Windows); a phone app's window is the screen (the rotate flow covers its layout change). Mac Catalyst can't resize on the runner (909 Q-11): a coverage gap",
+    "approvedBy": null
+  },
+  {
+    "app": "calculator-port",
+    "platform": "ios",
+    "flow": "back",
+    "step": "Flow",
+    "reason": "Calculator has one page: only Android's Back key leaves it (spec 910 §7.1). iOS has no system back; Mac Catalyst's and Windows' back is the navigation bar's button, which a single page doesn't show",
+    "approvedBy": null
+  },
+  {
+    "app": "calculator-port",
+    "platform": "macCatalyst",
+    "flow": "back",
+    "step": "Flow",
+    "reason": "Calculator has one page: only Android's Back key leaves it (spec 910 §7.1). iOS has no system back; Mac Catalyst's and Windows' back is the navigation bar's button, which a single page doesn't show",
+    "approvedBy": null
+  },
+  {
+    "app": "calculator-port",
+    "platform": "windows",
+    "flow": "back",
+    "step": "Flow",
+    "reason": "Calculator has one page: only Android's Back key leaves it (spec 910 §7.1). iOS has no system back; Mac Catalyst's and Windows' back is the navigation bar's button, which a single page doesn't show",
+    "approvedBy": null
+  }
+]

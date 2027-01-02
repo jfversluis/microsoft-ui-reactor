@@ -1,0 +1,6 @@
+<Project>
+  <!-- Spec 910 PL2: the original's project directory, relative to the baseline root (app.json's projectDir). -->
+  <PropertyGroup>
+    <ParityAppProjectDir>11.0/Apps/Calculator/src/Calculator</ParityAppProjectDir>
+  </PropertyGroup>
+</Project>
