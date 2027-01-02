@@ -58,13 +58,13 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
         var misses = new List<SentinelMiss>();
         var postSwitch = new List<string>();
         var at = 0;
-        string? before = null; // what failed before the first step (the launch check), as a step label (rev 3.11)
+        string? preStep = null; // what failed before the first step (the launch check), as a step label (rev 3.11)
         try
         {
-            before = $"0:VerifyLaunch({LaunchConfig.Id})";
+            preStep = $"0:VerifyLaunch({LaunchConfig.Id})";
             VerifyLaunch("launch");
             CheckClock?.Invoke();
-            before = null;
+            preStep = null;
             for (; at < steps.Count; at++)
             {
                 var step = steps[at];
@@ -179,7 +179,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
             return new(flow, captures, notes, failed, error)
             {
                 Unsettled = unsettled, Skipped = skipped, Diverged = diverged, AppAlive = Sessions.AppAlive(d, p, appPackage),
-                FailedStep = before ?? (at < steps.Count ? Steps.Label(at, steps[at]) : null),
+                FailedStep = preStep ?? (at < steps.Count ? Steps.Label(at, steps[at]) : null),
                 // rev 3.7: a fixture that failed (theme, clock, launch configuration) is its own kind, never a port error
                 SetupFailure = ex switch { ThemeException => "theme", ClockException => "clock", LaunchConfigException => "launch", _ => null },
                 ThemeReadings = readings, SentinelMisses = misses, PostSwitch = postSwitch, SentinelRegions = _region,
