@@ -232,7 +232,17 @@ public sealed partial class ReactorRoot
 
     internal void ReportHandlerError(Node node, Exception error) => _scheduler.Post(() => HandleChildError(node, error));
 
-    private bool Rethrown(Exception error) => _rethrown is { } rethrown && ReferenceEquals(rethrown, error);
+    internal bool Rethrown(Exception error) => _rethrown is { } rethrown && ReferenceEquals(rethrown, error);
+
+    /// <summary>
+    /// Reports a failure of cosmetic host work (spec 905 §2.9 rule 8): logged as a warning, and raised through
+    /// <see cref="UnhandledException"/> when it has a handler. Never rethrown, and the tree stays mounted.
+    /// </summary>
+    internal void ReportCosmetic(string operation, Exception error)
+    {
+        Core.Diagnostics.DiagnosticLog.Warning(Core.Diagnostics.LogCategory.Reactor, operation, error.ToString());
+        UnhandledException?.Invoke(error);
+    }
 
     /// <summary>
     /// Routes an error from <paramref name="origin"/> to the nearest boundary above it. Ignored once

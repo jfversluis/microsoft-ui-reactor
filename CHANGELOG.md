@@ -754,8 +754,10 @@ Conventions for contributors:
   re-themed turned white on that stale white page. Pages Reactor creates now take the theme's window color after a
   runtime switch, in both registries, while nothing sets their background, nothing between them and the window has
   one, and the window still shows its theme's color: app page, navigation and window backgrounds are never painted
-  over. Until a switch, a page has no background of its own, as plain MAUI's. `ReactorTheme.ResolveAndroidDefaults
-  = false` turns it off with the rest; a single page opts out with any background, `Colors.Transparent` included.
+  over, including a color the app sets after Reactor painted the page. A modal Reactor page open across a switch
+  follows too. Until a switch, a page has no background of its own, as plain MAUI's.
+  `ReactorTheme.ResolveAndroidDefaults = false` turns it off with the rest; a single page opts out with any
+  background, `Colors.Transparent` included.
   Not covered: Reactor views in a page Reactor didn't create (a `ReactorView` in your page); give that page a
   theme-aware background. `UseReactor()` lets Reactor record each activity's window from its creation.
 

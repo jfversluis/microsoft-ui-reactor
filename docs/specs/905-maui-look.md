@@ -1240,12 +1240,25 @@ a hard-coded palette.
      at inflation; an app's window background (a color it set, or one that isn't a color — a gradient, a
      bitmap, a layer list) is never painted over, and a theme whose `windowBackground` isn't a color is
      skipped. The views between: none of the native parents from the page to the window has a background of its
-     own (an app's `NavigationPage`, `TabbedPage` or Shell background stays visible). And the page's native
-     background is replaced or removed only when it is the drawable Reactor wrote (held weakly per view).
+     own, up to the root of the page's own window (an app's `NavigationPage`, `TabbedPage` or Shell
+     background stays visible). And the page's native background is replaced only when it is the drawable
+     Reactor wrote — held weakly per view with the color written, and Reactor's only while it is the same object
+     *and* still shows that color, since MAUI writes a solid `BackgroundColor` or `SolidColorBrush` into the
+     view's existing `ColorDrawable` in place — or a theme's window color MAUI gave a modal page (below).
    - **What.** While all of that holds, the theme's current `windowBackground` color, resolved on the page
      handler's context, one snapshot per context and generation (rule 3). Otherwise Reactor takes its own
-     color back: the page shows the window again when the night mode returns to the inflation one, and a page
-     whose app takes its background over (even `BackgroundColor = null`) loses Reactor's color.
+     color back, but only while nothing paints the page (its `IView.Background` null or empty; otherwise the
+     record is just forgotten): the page shows the window again when the night mode returns to the inflation
+     one, and a page whose app clears its background (`BackgroundColor = null`) loses Reactor's color.
+   - **Modal pages.** A modal is in a window of its own, and MAUI gives a modal page with no background the
+     theme's window background of the moment it is pushed (`SetWindowBackground`). So a modal page is kept at
+     the current theme's color whatever the activity's window shows: MAUI's drawable is replaced when it shows
+     a theme window color the activity has had for a night mode (at inflation, or seen since) that differs
+     from the current one, and left when it is already current (a modal pushed without a switch is plain
+     MAUI's).
+   - **Failures are cosmetic.** A page whose repair throws is logged (`DiagnosticLog.Warning`) and raised
+     through its root's `UnhandledException` only when that has a handler; it is never rethrown (the caller
+     may be Java's attach callback), its tree stays mounted, and the sweep continues.
    - **When.** Once per theme generation for all roots (the pass; each page is its own boundary, a failure
      reported to its root), after MAUI maps the page's `Background` (an appended mapping), each time the page's
      platform view is attached to a window (a page not in a window yet is decided then, with its parents), and

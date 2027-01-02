@@ -24,6 +24,11 @@ public static partial class Fixtures
         .. Renderers.Select(r => new Fixture($"Theme_SystemNightMode_PageFollows [{r.Name}]", c => NightModePageFollows(c, r.Create()), 180)),
         .. Renderers.Select(r => new Fixture($"Theme_SystemNightMode_AppPageBackgroundKept [{r.Name}]", c => NightModeAppPageBackgroundKept(c, r.Create()), 120)),
         new("Theme_SystemNightMode_AppNativePageBackgroundKept", NightModeAppNativePageKept, 120),
+        new("Theme_SystemNightMode_AppColorAfterRepair [color]", c => NightModeAppColorAfterRepair(c, "color"), 120),
+        new("Theme_SystemNightMode_AppColorAfterRepair [brush]", c => NightModeAppColorAfterRepair(c, "brush"), 120),
+        new("Theme_SystemNightMode_AppColorAfterRepair [same color]", c => NightModeAppColorAfterRepair(c, "same color"), 120),
+        new("Theme_SystemNightMode_AppColorAfterRepair [native]", c => NightModeAppColorAfterRepair(c, "native"), 120),
+        .. Renderers.Select(r => new Fixture($"Theme_SystemNightMode_ModalPageFollows [{r.Name}]", c => NightModeModal(c, r.Create()), 120)),
         new("Theme_SystemNightMode_AppWindowBackgroundKept [color]", c => NightModeAppWindowKept(c, gradient: false), 120),
         new("Theme_SystemNightMode_AppWindowBackgroundKept [gradient]", c => NightModeAppWindowKept(c, gradient: true), 120),
         .. Renderers.Select(r => new Fixture($"Theme_SystemNightMode_DeferredReactorPageFirstHost [{r.Name}]", c => NightModeDeferredFirstHost(c, r.Create()), 120)),
@@ -220,6 +225,112 @@ public static partial class Fixtures
         finally
         {
             await SystemAppearance("light", () => app.RequestedTheme == AppTheme.Light);
+        }
+#endif
+    }
+
+    /// <summary>
+    /// Verification round 1: a page Reactor painted after a switch whose app then sets a solid color or brush shows the
+    /// app's color (MAUI writes it into the page's existing ColorDrawable in place, so the drawable alone doesn't tell
+    /// Reactor's color from the app's), and keeps it when the theme switches back.
+    /// </summary>
+    private static async Task NightModeAppColorAfterRepair(FixtureContext c, string how)
+    {
+#if !ANDROID
+        // iOS: nothing is painted (rule 8 is Android's), so there's nothing to take over.
+        if (how == "native") throw new SkipException("Android: the page's native drawable");
+#endif
+#if WINDOWS || MACCATALYST
+        await Task.CompletedTask;
+        throw new SkipException("Android and iOS: the system appearance is switched by the host");
+#else
+        var app = Application.Current!;
+        await NightStartLight(c);
+        c.Show(Page("ac", VStack(8, Label("label").AutomationId("ac-label")).Padding(12)) with { AutomationId = "ac-page" }, MauiHandlers.CreateRegistry());
+        var page = await Loaded<IView>(c, "ac-page");
+        await c.Settle(600);
+        // The theme Reactor paints the page in: dark after a launch in light; light here already after a launch in dark
+        // (the window then shows the dark it was inflated with), so the app's color is set in light and the switch is to dark.
+        var launchedDark = false;
+#if ANDROID
+        launchedDark = NightPlatform.WindowBackground(page) != NightPlatform.ThemeWindowBackground(page);
+#endif
+        var repaired = launchedDark ? AppTheme.Light : AppTheme.Dark;
+        var other = launchedDark ? AppTheme.Dark : AppTheme.Light;
+        var painted = launchedDark ? "#FFFFFF" : "#121212";
+        try
+        {
+            if (!launchedDark)
+            {
+                await FirstSwitch(AppTheme.Dark);
+                await c.Settle(1500);
+            }
+            Console.WriteLine($"#   {repaired} (launched {(launchedDark ? "dark" : "light")}): page bg {NightPlatform.Background(page)}, behind {NightPlatform.Behind(page)}");
+#if ANDROID
+            Check(NightPlatform.Background(page) == painted, $"Reactor painted the page {painted} in {repaired} (page bg {NightPlatform.Background(page)})");
+#endif
+            // "same color": the app sets exactly the color Reactor showed (the drawable and its color are unchanged, so
+            // only the page's own paint tells it's the app's). "native": app code writes the view's color directly,
+            // in place, with no MAUI property (only the changed color tells it's not Reactor's).
+            var expected = how == "same color" ? painted : "#E0F0FF";
+            var color = Color.FromArgb("#FF" + expected[1..]);
+            switch (how)
+            {
+                case "brush": ((ContentPage)page).Background = new SolidColorBrush(color); break;
+#if ANDROID
+                case "native": ((Android.Views.View)page.Handler!.PlatformView!).SetBackgroundColor(Android.Graphics.Color.ParseColor(expected)); break;
+#endif
+                default: ((ContentPage)page).BackgroundColor = color; break;
+            }
+            await c.Settle(800);
+            Console.WriteLine($"#   app {how}: page bg {NightPlatform.Background(page)}, behind {NightPlatform.Behind(page)}");
+            Check(NightPlatform.Behind(page) == expected, $"the app's {how} {expected} shows, got {NightPlatform.Behind(page)}");
+            var otherName = other == AppTheme.Dark ? "dark" : "light";
+            if (launchedDark) await FirstSwitch(other);
+            else Check(await SystemAppearance(otherName, () => app.RequestedTheme == other), $"the system appearance became {otherName}");
+            await c.Settle(1500);
+            Console.WriteLine($"#   {otherName}: page bg {NightPlatform.Background(page)}, behind {NightPlatform.Behind(page)}");
+            Check(NightPlatform.Behind(page) == expected, $"in {otherName}, the app's {how} {expected} still shows, got {NightPlatform.Behind(page)}");
+        }
+        finally
+        {
+            await SystemAppearance("light", () => app.RequestedTheme == AppTheme.Light);
+        }
+#endif
+    }
+
+    /// <summary>
+    /// Verification round 1: a modal Reactor page open across a runtime switch follows it (MAUI gives a modal page with
+    /// no background the window's background drawable, its theme's default, which Reactor may replace).
+    /// </summary>
+    private static async Task NightModeModal(FixtureContext c, ElementHandlerRegistry registry)
+    {
+#if WINDOWS || MACCATALYST
+        await Task.CompletedTask;
+        throw new SkipException("Android and iOS: the system appearance is switched by the host");
+#else
+        var app = Application.Current!;
+        await NightStartLight(c);
+        c.Show(Page("mb", VStack(8, Label("base").AutomationId("mb-label")).Padding(12)) with { AutomationId = "mb-page" }, registry);
+        var basePage = await Loaded<IView>(c, "mb-page");
+        var modal = new ReactorPage(VStack(8,
+            Label("label").AutomationId("md-label"),
+            Entry("entry").AutomationId("md-entry")).Padding(12), registry) { AutomationId = "md-page" };
+        await ((ContentPage)basePage).Navigation.PushModalAsync(modal, false);
+        var label = await Loaded<IView>(c, "md-label");
+        await c.Settle(800);
+        Console.WriteLine($"#   light: modal bg {NightPlatform.Background(modal)}, behind {NightPlatform.Behind(modal)}, root {NightPlatform.RootBackground(modal)}, layers {NightPlatform.Layers(modal)}");
+        try
+        {
+            await FirstSwitch(AppTheme.Dark);
+            await c.Settle(1500);
+            Console.WriteLine($"#   dark: modal bg {NightPlatform.Background(modal)}, behind {NightPlatform.Behind(modal)}, root {NightPlatform.RootBackground(modal)}, layers {NightPlatform.Layers(modal)}");
+            TextReadable(modal, label, c.ById<IView>("md-entry"), dark: true, "dark, a modal page open across the switch");
+        }
+        finally
+        {
+            await SystemAppearance("light", () => app.RequestedTheme == AppTheme.Light);
+            if (((ContentPage)basePage).Navigation.ModalStack.Count > 0) await ((ContentPage)basePage).Navigation.PopModalAsync(false);
         }
 #endif
     }

@@ -212,6 +212,16 @@ internal static class NightPlatform
 #endif
     }
 
+    /// <summary>The background of the root view of the window the page is in (Android: its own window's decor).</summary>
+    public static string RootBackground(IView page)
+    {
+#if ANDROID
+        return Drawable(((Android.Views.View)page.Handler!.PlatformView!).RootView?.Background);
+#else
+        return "-";
+#endif
+    }
+
     /// <summary>Android: what the activity's theme resolves now for windowBackground and colorBackground.</summary>
     public static string ThemeNow(IView page)
     {

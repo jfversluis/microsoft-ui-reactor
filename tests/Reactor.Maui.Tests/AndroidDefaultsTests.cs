@@ -436,6 +436,22 @@ public sealed class AndroidDefaultsTests : IDisposable
         Assert.IsType<Reference>(ShownOn(handler));
     }
 
+    // Verification round 1: a modal page shows its own background (MAUI gives it the theme's window background when it is
+    // pushed), so it is kept at the current theme's whatever the activity's window shows; the platform leaves it when it
+    // already shows that color. Covered or app-set, it isn't.
+    [Fact]
+    public void AModalPage_IsGivenTheCurrentReference_EvenWithTheActivitysWindowCurrent()
+    {
+        var (page, handler) = ConnectPage(MountPage(false), new PageWindow(Stale: false, ThemeDefault: true, Covered: false, Modal: true));
+        Assert.IsType<Reference>(ShownOn(handler));
+
+        var (_, covered) = ConnectPage(MountPage(false), new PageWindow(Stale: false, ThemeDefault: true, Covered: true, Modal: true));
+        Assert.Null(ShownOn(covered));
+        page.BackgroundColor = Colors.Yellow;
+        _defaults.OnPageMapped(handler, page);
+        Assert.Null(ShownOn(handler));
+    }
+
     public static TheoryData<string> PageBackgroundSources => ["color", "brush", "image", "element", "cleared to null"];
 
     [Theory]
@@ -503,25 +519,40 @@ public sealed class AndroidDefaultsTests : IDisposable
     [Fact]
     public void Pages_AreRepairedOncePerGeneration_AndEachPageIsItsOwnBoundary()
     {
+        // A fails with a handler on its root, C fails with none (it must not throw), B is repaired after both.
         var hostA = new TestHost(MauiHandlers.CreateRegistry()).Render(Page("a", Label("a")));
+        var hostC = new TestHost(MauiHandlers.CreateRegistry()).Render(Page("c", Label("c")));
         var hostB = new TestHost(MauiHandlers.CreateRegistry()).Render(Page("b", Label("b")));
         var failures = new List<Exception>();
         hostA.Root.UnhandledException += failures.Add;
-        var (_, a) = ConnectPage((ContentPage)hostA.RootView!, new PageWindow(Stale: false, ThemeDefault: true, Covered: false));
-        var (_, b) = ConnectPage((ContentPage)hostB.RootView!, new PageWindow(Stale: false, ThemeDefault: true, Covered: false));
+        var pageA = (ContentPage)hostA.RootView!;
+        var pageC = (ContentPage)hostC.RootView!;
+        var current = new PageWindow(Stale: false, ThemeDefault: true, Covered: false);
+        var (_, a) = ConnectPage(pageA, current);
+        var (_, c) = ConnectPage(pageC, current);
+        var (_, b) = ConnectPage((ContentPage)hostB.RootView!, current);
         var writes = _defaults.Writes;
         var built = _platform.Built;
-        _defaults.OnPageMapped(a, (ContentPage)hostA.RootView!);
+        _defaults.OnPageMapped(a, pageA);
         Assert.Equal(writes, _defaults.Writes);
 
-        _platform.Windows[a] = _platform.Windows[b] = new PageWindow(Stale: true, ThemeDefault: true, Covered: false);
-        var boom = new InvalidOperationException("page a");
-        _platform.ShowFails = h => h == a ? boom : null;
+        _platform.Windows[a] = _platform.Windows[b] = _platform.Windows[c] = new PageWindow(Stale: true, ThemeDefault: true, Covered: false);
+        var boomA = new InvalidOperationException("page a");
+        var boomC = new InvalidOperationException("page c");
+        _platform.ShowFails = h => h == a ? boomA : h == c ? boomC : null;
         _source.Announce(AppTheme.Dark);
-        Assert.Equal([boom], failures);
+        Assert.Equal([boomA], failures);
         Assert.Single(_platform.Shows, s => s.Handler == b);
         Assert.Equal(writes + 1, _defaults.Writes);
         Assert.Equal(built + 1, _platform.Built);
+        // A cosmetic failure leaves both trees mounted.
+        Assert.Same(pageA, hostA.RootView);
+        Assert.Same(pageC, hostC.RootView);
+        Assert.NotNull(pageA.Content);
+        Assert.NotNull(pageC.Content);
+
+        // The attach callback (Java's) doesn't throw either.
+        _defaults.OnPageAttached(pageC);
 
         // Both roots passed: still one sweep.
         _platform.ShowFails = static _ => null;
