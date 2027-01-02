@@ -242,7 +242,7 @@ public static partial class CarouselPlatform
             lifted = releaseByInjector;
             LastFrames = [.. times.Select((time, i) => (time, xs[i]))];
             mark($"moved: manipulating {motion.Manipulating}, frames at most {moveGapMs:0} ms apart");
-            if (moveGapMs >= WinTouch.MaxGapMs)
+            if (moveGapMs >= WinTouch.MaxGapMs && Environment.GetEnvironmentVariable("REACTOR_DIAG_GAP_BEFORE_LAST") != "nocheck")
                 throw new CheckFailedException($"the touch driver's premise: its {(releaseByInjector ? "move and release" : "move")} frames were {moveGapMs:0} ms apart (at most {WinTouch.MaxGapMs:0})");
             if (releaseByInjector)
             {
@@ -474,7 +474,7 @@ public static partial class CarouselPlatform
             {
                 while (global::System.Diagnostics.Stopwatch.GetElapsedTime(downAt).TotalMilliseconds - previous < stepMs) Thread.Sleep(1);
                 // DIAG (not for merge): the old UI-paced driver's stall before its last move, whose move and release then came together.
-                if (i == moves.Length - 1 && Environment.GetEnvironmentVariable("REACTOR_DIAG_GAP_BEFORE_LAST") == "1"
+                if (i == moves.Length - 1 && Environment.GetEnvironmentVariable("REACTOR_DIAG_GAP_BEFORE_LAST") is "1" or "nocheck"
                     && int.TryParse(Environment.GetEnvironmentVariable("REACTOR_DIAG_RELEASE_GAP_MS"), out var lastGap) && lastGap > 0) Thread.Sleep(lastGap);
                 var now = global::System.Diagnostics.Stopwatch.GetElapsedTime(downAt).TotalMilliseconds;
                 maxGap = Math.Max(maxGap, now - previous);
@@ -484,10 +484,10 @@ public static partial class CarouselPlatform
             }
             if (up is { } release)
             {
-                while (Environment.GetEnvironmentVariable("REACTOR_DIAG_GAP_BEFORE_LAST") != "1" && global::System.Diagnostics.Stopwatch.GetElapsedTime(downAt).TotalMilliseconds - previous < stepMs) Thread.Sleep(1);
+                while (Environment.GetEnvironmentVariable("REACTOR_DIAG_GAP_BEFORE_LAST") is not ("1" or "nocheck") && global::System.Diagnostics.Stopwatch.GetElapsedTime(downAt).TotalMilliseconds - previous < stepMs) Thread.Sleep(1);
                 maxGap = Math.Max(maxGap, global::System.Diagnostics.Stopwatch.GetElapsedTime(downAt).TotalMilliseconds - previous);
                 // DIAG (not for merge): the finger held still before the release, as a collection pausing this thread would.
-                if (Environment.GetEnvironmentVariable("REACTOR_DIAG_GAP_BEFORE_LAST") != "1" && int.TryParse(Environment.GetEnvironmentVariable("REACTOR_DIAG_RELEASE_GAP_MS"), out var diagGap) && diagGap > 0) Thread.Sleep(diagGap);
+                if (Environment.GetEnvironmentVariable("REACTOR_DIAG_GAP_BEFORE_LAST") is not ("1" or "nocheck") && int.TryParse(Environment.GetEnvironmentVariable("REACTOR_DIAG_RELEASE_GAP_MS"), out var diagGap) && diagGap > 0) Thread.Sleep(diagGap);
                 injector.InjectTouchInput([release]);
                 Volatile.Write(ref s_liftAt, global::System.Diagnostics.Stopwatch.GetTimestamp());
             }
