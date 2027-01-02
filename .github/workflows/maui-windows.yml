@@ -49,6 +49,9 @@ on:
       repeat:
         description: "Diagnostics: REACTOR_DEVICE_TEST_REPEAT"
         default: ""
+      gapbeforelast:
+        description: "Diagnostics: REACTOR_DIAG_GAP_BEFORE_LAST"
+        default: ""
       diaggap:
         description: "Diagnostics: REACTOR_DIAG_RELEASE_GAP_MS (in-process injector)"
         default: ""
@@ -447,6 +450,7 @@ jobs:
           REACTOR_APP_LOCALE: ${{ inputs.app_locale || '' }}
           REACTOR_DEVICE_TEST_REPEAT: ${{ inputs.repeat }}
           REACTOR_DIAG_RELEASE_GAP_MS: ${{ inputs.diaggap }}
+          REACTOR_DIAG_GAP_BEFORE_LAST: ${{ inputs.gapbeforelast }}
           REACTOR_TOUCH_INJECTOR: inprocess
 
       - name: Interop leg (spec 907 §4.5, a ReactorInterop=true build)

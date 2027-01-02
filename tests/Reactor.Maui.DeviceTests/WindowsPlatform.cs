@@ -473,6 +473,9 @@ public static partial class CarouselPlatform
             for (var i = 0; i < moves.Length; i++)
             {
                 while (global::System.Diagnostics.Stopwatch.GetElapsedTime(downAt).TotalMilliseconds - previous < stepMs) Thread.Sleep(1);
+                // DIAG (not for merge): the old UI-paced driver's stall before its last move, whose move and release then came together.
+                if (i == moves.Length - 1 && Environment.GetEnvironmentVariable("REACTOR_DIAG_GAP_BEFORE_LAST") == "1"
+                    && int.TryParse(Environment.GetEnvironmentVariable("REACTOR_DIAG_RELEASE_GAP_MS"), out var lastGap) && lastGap > 0) Thread.Sleep(lastGap);
                 var now = global::System.Diagnostics.Stopwatch.GetElapsedTime(downAt).TotalMilliseconds;
                 maxGap = Math.Max(maxGap, now - previous);
                 previous = now;
@@ -481,10 +484,10 @@ public static partial class CarouselPlatform
             }
             if (up is { } release)
             {
-                while (global::System.Diagnostics.Stopwatch.GetElapsedTime(downAt).TotalMilliseconds - previous < stepMs) Thread.Sleep(1);
+                while (Environment.GetEnvironmentVariable("REACTOR_DIAG_GAP_BEFORE_LAST") != "1" && global::System.Diagnostics.Stopwatch.GetElapsedTime(downAt).TotalMilliseconds - previous < stepMs) Thread.Sleep(1);
                 maxGap = Math.Max(maxGap, global::System.Diagnostics.Stopwatch.GetElapsedTime(downAt).TotalMilliseconds - previous);
                 // DIAG (not for merge): the finger held still before the release, as a collection pausing this thread would.
-                if (int.TryParse(Environment.GetEnvironmentVariable("REACTOR_DIAG_RELEASE_GAP_MS"), out var diagGap) && diagGap > 0) Thread.Sleep(diagGap);
+                if (Environment.GetEnvironmentVariable("REACTOR_DIAG_GAP_BEFORE_LAST") != "1" && int.TryParse(Environment.GetEnvironmentVariable("REACTOR_DIAG_RELEASE_GAP_MS"), out var diagGap) && diagGap > 0) Thread.Sleep(diagGap);
                 injector.InjectTouchInput([release]);
                 Volatile.Write(ref s_liftAt, global::System.Diagnostics.Stopwatch.GetTimestamp());
             }
