@@ -5824,7 +5824,8 @@ As §4.3:
     is H1's case, where a batch shared across turns would already be gone. Every mutant fails it on every run, without
     GC stress. Locally on Mac Catalyst, ×3 in both registries: the hold passed 6 of 6; `natives`, `none` and the shared
     batch each crashed 6 of 6. On the iPhone, the hold passed 6 of 6, and `natives` and `none` failed their first
-    execution, which ended the app. The Mac CI runs are in the flake ledger's round 3. Before this fixture, the same mutants failed only some runs on Mac CI, under 20 ms GC
+    execution, which ended the app. On Mac CI, ×10 in both registries: the hold passed 20 of 20, and each mutant
+    (`natives`, `none`, the shared batch) crashed 20 of 20. Before this fixture, the same mutants failed only some runs on Mac CI, under 20 ms GC
     stress or by chance. Open item 1.
 
 #### 4.12.4 Tests and mutants

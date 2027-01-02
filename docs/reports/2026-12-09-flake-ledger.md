@@ -740,9 +740,9 @@ Seven dimensions plus a cross-family check (`files/pr43-review.md`); every item 
   | `none` | 6 of 6 crash (NRE) | the first execution failed (NRE), then the app ended |
   | shared batch (`maui/diag-flakes-3-mac-shared`) | 6 of 6 crash (4 NRE, 2 the generic controller) | – |
 
-  The same four on Mac CI, ×10 in both registries, were queued when this was written: 53256493318 (`full`),
-  53256499009 (`natives`), 53256504449 (`none`) and 53256510318 (shared). Every `xcode-27` job in the repository sat
-  queued for over two hours.
+  On Mac CI, ×10 in both registries: with the hold 20 of 20 passed (53256493318); `natives` crashed 20 of 20 (53256499009,
+  all the generic controller); `none` crashed 20 of 20 (53256504449: 19 the generic controller, 1 NRE); the shared
+  batch crashed 20 of 20 (53256510318: 17 NRE, 3 the generic controller).
 - The iPhone's simulator runtime lost its system frameworks partway through (dyld: `Accelerate` not found under the
   cryptex mount), so it was rebooted under the lock and left booted.
 
@@ -756,6 +756,20 @@ Seven dimensions plus a cross-family check (`files/pr43-review.md`); every item 
 - *Lift time (M6):* `LastLiftAt` reads the shared release QPC for the current gesture.
 - *Location (M8):* `REACTOR_TOUCH_INJECTOR` (set by `run.ps1`) or the known bin path, otherwise in-process input.
 - *CI (M10, L1):* the injector is in the Windows workflow's paths and in its Release build.
+
+**Verification round 1 (at `a6a9e989c`).**
+- *The injector's window guard:* on every frame, the window in front must belong to the app and share the target's
+  root owner (`GA_ROOTOWNER`). A missing target fails closed. No window in front counts as unknown until 3 checks in
+  a row.
+- *The guard's fixture:* `Touch_InjectorWindowGuard_Windows`. A second app window in front cancels a held gesture
+  ("another window of the app is in front"), and the main window in front lets it be released.
+- *`StallMonitor`:* one token per monitor, a slim event per probe (no kernel handle), nothing waited on from the UI
+  thread.
+- *Replies:* each injector process has its own pending replies.
+- *Windows:* the gate 53265492729 is green, with 425 passed and the guard fixture passing. The PR run 53265497494 had
+  two failures, both collections in an oracle window: `Animation_Ports [controls]` ("WithAnimationAsync completed after
+  25 ms", a 470 ms gen2; 1 in 99 logs) and `CarouselView_OwnCallCommands_Windows [controls]` (1034 ms). Every touch
+  fixture passed, with no driver premise failure.
 
 **Instruments.**
 - M9: `StallMonitor` no longer joins its UI probe from the UI thread.
@@ -779,7 +793,9 @@ Seven dimensions plus a cross-family check (`files/pr43-review.md`); every item 
   `Pinch_CollectionsMidGesture_Windows` passed (not skipped), and `CarouselView_MauiQuiet_Windows` passed 8 of 8
   executions. Too few runs to tell M6's effect on MauiQuiet's rate (1 failure in 48 executions in the 24 injector runs before).
 - *Apple:* at `7317596a7`, the PR run 53235241310 passed Mac Catalyst and the build. iOS failed one fixture, below.
-  At the head, the PR run 53256487397 and the diagnostic runs are queued behind the same `xcode-27` backlog.
+  At `a6a9e989c`, the PR run 53265497474 is green: Mac Catalyst 368 passed, 98 skipped, with the interop leg 23
+  passed; iOS 358 passed, 108 skipped. No managed exception reached Objective-C, and the nested fixture passed in both
+  registries on both platforms.
 - *A new single occurrence, not this PR's code:* iOS `Characterize_ShellFlyout_PageChange` timed out in the PR's CI at
   `7317596a7` (53235241310). The main thread didn't answer for 30 s, 2.1 s into the Locked case's push, with no
   collection. It had 0 failures in 67 earlier iOS executions and passed at the two heads before. It touches no removed
