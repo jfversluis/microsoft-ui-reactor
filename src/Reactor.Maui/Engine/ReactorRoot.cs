@@ -1980,6 +1980,10 @@ public sealed partial class ReactorRoot
             for (var i = 0; i < _effectQueue.Count; i++)
                 if (_effectQueue.IsCurrent(i)) batch[count++] = _effectQueue[i].Node;
             _effectQueue.Clear();
+            // Every effect of the batch runs before any failure is delivered, as on WinUI (Reconciler.Effects.cs,
+            // spec 901 §13.7): a parent's effect that throws doesn't keep its descendants' effects from running.
+            // Delivering it then shows the boundary's fallback, which unmounts them and runs their cleanups.
+            List<(Node Node, Exception Error)>? failures = null;
             foreach (var node in batch.AsSpan(0, count))
             {
                 if (node.Unmounted) continue;
@@ -1989,22 +1993,29 @@ public sealed partial class ReactorRoot
                 }
                 catch (Exception ex)
                 {
-                    try
-                    {
-                        var boundary = RouteToBoundary(node, ex);
-                        var hosts = new HashSet<Node>();
-                        var syncRoot = false;
-                        if (NearestHost(boundary) is { } host) hosts.Add(host);
-                        else syncRoot = true;
-                        SyncHosts(hosts, ref syncRoot);
-                        if (syncRoot) SyncRoot();
-                        ReleaseRemoved();
-                    }
-                    catch (Exception unhandled)
-                    {
-                        FailRoot(unhandled);
-                        return;
-                    }
+                    (failures ??= []).Add((node, ex));
+                }
+            }
+            if (failures is null) continue;
+            foreach (var (node, error) in failures)
+            {
+                // A failure below a boundary an earlier one already replaced: its subtree is gone with it.
+                if (node.Unmounted) continue;
+                try
+                {
+                    var boundary = RouteToBoundary(node, error);
+                    var hosts = new HashSet<Node>();
+                    var syncRoot = false;
+                    if (NearestHost(boundary) is { } host) hosts.Add(host);
+                    else syncRoot = true;
+                    SyncHosts(hosts, ref syncRoot);
+                    if (syncRoot) SyncRoot();
+                    ReleaseRemoved();
+                }
+                catch (Exception unhandled)
+                {
+                    FailRoot(unhandled);
+                    return;
                 }
             }
         }

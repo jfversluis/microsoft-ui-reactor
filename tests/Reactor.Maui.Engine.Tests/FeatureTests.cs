@@ -110,6 +110,33 @@ public sealed class Thrower : Component<ThrowerProps>
     }
 }
 
+/// <summary>A parent whose effect throws, with a child whose effect logs its run and its cleanup.</summary>
+public sealed class ThrowingParent : Component<Probe>
+{
+    public override Element Render()
+    {
+        UseEffect(() =>
+        {
+            Props.Log.Add("parent effect");
+            throw new InvalidOperationException("parent effect failed");
+        }, Array.Empty<object>());
+        return new BoxElement(Component<LoggingChild, Probe>(Props));
+    }
+}
+
+public sealed class LoggingChild : Component<Probe>
+{
+    public override Element Render()
+    {
+        UseEffect(() =>
+        {
+            Props.Log.Add("child effect");
+            return () => Props.Log.Add("child cleanup");
+        }, Array.Empty<object>());
+        return new TextElement("child");
+    }
+}
+
 public sealed class Sibling : Component<Probe>
 {
     public override Element Render()
@@ -165,6 +192,19 @@ public class ErrorBoundaryTests
             ErrorBoundary(Component<Thrower, ThrowerProps>(new(probe, ThrowInEffect: true)), Fallback)));
 
         Assert.Equal("fallback: effect failed", host.RootView!.Children[0].Text);
+    }
+
+    [Fact]
+    public void AParentEffectThrowsUnderABoundary_TheChildsEffectStillRuns_ThenTheFallbackCleansItUp()
+    {
+        // Spec 901 §13.7 (sync 2 review): every effect of the batch runs before a failure is delivered, as on
+        // WinUI. The parent's effect runs first (render order) and throws; the child's still runs, and showing
+        // the boundary's fallback then unmounts the child and runs its cleanup.
+        var probe = new Probe();
+        var host = new TestHost().Render(new BoxElement(ErrorBoundary(Component<ThrowingParent, Probe>(probe), Fallback)));
+
+        Assert.Equal(["parent effect", "child effect", "child cleanup"], probe.Log);
+        Assert.Equal("fallback: parent effect failed", host.RootView!.Children[0].Text);
     }
 
     [Fact]
