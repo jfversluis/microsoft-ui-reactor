@@ -1243,7 +1243,7 @@ The review's product findings changed these rules' as-built behaviour; each has 
 - **W48b: the first update's velocity through a UI-thread stall** (flake-hunter, the flake ledger's round 3
   `Interaction_Pan_Values`; branch `maui/windows-carousel-leak`, PR #45. The ledger's round 3 is on
   `maui/flake-fixes-3` and lands with PR #43; the integration that takes both marks its carousel-leak and first-update
-  clock entries fixed by #45). The first update's velocity was the translation over
+  clock entries fixed by #45: integration-4 does, in the ledger's "Fixed by PR #45"). The first update's velocity was the translation over
   the *handling* clock since the press, so a collection between the press and the update read a tenth of the finger's
   speed. `Interaction_PanVelocity_UIStall_Windows` (a background thread's `SendInput` at 0.3 DIP/ms, the UI thread
   blocked 450 ms right after the press, move 1 sent during it) read 0.028–0.031 (runs `53238133468`, `53238143940`).
