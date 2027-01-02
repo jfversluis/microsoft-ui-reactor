@@ -368,6 +368,9 @@ public static class Runner
                 await Task.Delay(200);
             }
             Emit($"# gcdump: fixture contexts still alive {finished.Count(f => f.Context.IsAlive)} of {finished.Count}: {string.Join(", ", finished.Where(f => f.Context.IsAlive).Select(f => $"{f.Index} {f.Name}"))}");
+#if WINDOWS
+            Emit($"# gcdump: carousel {Microsoft.UI.Reactor.Maui.Handlers.WinUICarouselPort.DiagDescribe()}");
+#endif
             var outcome = await Task.Run(() =>
             {
                 try

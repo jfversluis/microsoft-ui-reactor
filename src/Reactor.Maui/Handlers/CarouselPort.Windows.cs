@@ -389,8 +389,24 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         trace.Add($"{ms:0}ms {what}");
     }
 
+    internal static int DiagCreated, DiagDisposed;
+    internal static readonly List<(WeakReference Port, WeakReference View, WeakReference List)> DiagAll = [];
+    internal static string DiagDescribe()
+    {
+        var ports = DiagAll.Count(d => d.Port.IsAlive);
+        var views = DiagAll.Count(d => d.View.IsAlive);
+        var lists = DiagAll.Count(d => d.List.IsAlive);
+        var connected = DiagAll.Count(d => d.View.Target is ReactorCarouselView { Handler: not null });
+        var undisposed = DiagAll.Count(d => d.Port.Target is WinUICarouselPort { _disposed: false });
+        var loaded = DiagAll.Count(d => d.List.Target is WC.ListViewBase { IsLoaded: true });
+        var inTree = DiagAll.Count(d => d.List.Target is WC.ListViewBase l && l.XamlRoot is not null);
+        return $"ports created {DiagCreated}, disposed {DiagDisposed}; alive: ports {ports} (undisposed {undisposed}), views {views} (handler connected {connected}), lists {lists} (loaded {loaded}, with a XamlRoot {inTree})";
+    }
+
     public WinUICarouselPort(ReactorCarouselView view, ReactorCarouselViewHandler handler, WC.ListViewBase list)
     {
+        DiagCreated++;
+        DiagAll.Add((new WeakReference(this), new WeakReference(view), new WeakReference(list)));
         _view = view;
         _handler = handler;
         _list = list;
@@ -1265,6 +1281,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     public void Dispose()
     {
         if (_disposed) return;
+        DiagDisposed++;
         StopWatchdog();
         ReleaseLandingHide("retired");
         _list.LayoutUpdated -= OnPlacementLayout;
