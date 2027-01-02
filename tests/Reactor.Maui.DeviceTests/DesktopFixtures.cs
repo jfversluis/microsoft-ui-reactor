@@ -25,6 +25,7 @@ public static partial class Fixtures
             new($"Interaction_Pointer_Events [{r}]", c => IxPointer(c, r), 150),
             new($"Interaction_Pinch_Values [{r}]", c => IxPinch(c, r), 200),
             new($"Interaction_Pan_Values [{r}]", c => IxPan(c, r), 240),
+            new($"Interaction_PanVelocity_UIStall_Windows [{r}]", c => IxPanStall(c, r), 90),
             new($"Interaction_DragDrop_Reactor [{r}]", c => IxDrag(c, r), 240),
             new($"Interaction_Gestures_Census [{r}]", c => IxCensus(c, r), 90),
         }),
@@ -611,6 +612,7 @@ public static partial class Fixtures
                 raw.Clear();
                 rawAtBegan.Clear();
                 Interaction.t_flushedPans = 0;
+                Interaction.t_estimatedPans = 0;
                 string how;
                 if (android) how = await A11yPlatform.SyntheticDrag(c.Window, target, dx, dy, steps, stepMs);
 #if WINDOWS
@@ -639,9 +641,13 @@ public static partial class Fixtures
                     how += $"; moves without movement {traced.StillMoves}";
                 }
 #endif
-                log.Add($"drag {dx},{dy} in {steps}×{stepMs} ms: {how}; flushed {Interaction.t_flushedPans}\n      {Trace()}");
+                log.Add($"drag {dx},{dy} in {steps}×{stepMs} ms: {how}; flushed {Interaction.t_flushedPans}; estimated {Interaction.t_estimatedPans}\n      {Trace()}");
                 // PN3: at most the drag's last update lacks a paired pointer event (it came after the last step).
                 if (android) Check(Interaction.t_flushedPans <= 1, $"at most one update per drag is flushed without its pointer event ({Interaction.t_flushedPans})");
+                // W48b (PR #45's review, M3): the first update waits for its move and is timed by it; the handling clock's
+                // estimate is the backstop only. A step longer than the press's timestamp skew (W48c, 17–30 ms) is always
+                // timed; a shorter first step may not be, once.
+                if (windows) Check(Interaction.t_estimatedPans <= (stepMs >= 50 ? 0 : 1), $"updates timed by the handling clock's estimate, not a move: {Interaction.t_estimatedPans} (at most {(stepMs >= 50 ? 0 : 1)} for {stepMs} ms steps)");
             }
 
             // The threshold trace: MinimumDistance 40, steps of 18 (Android: exact points; iOS: a real drag).
