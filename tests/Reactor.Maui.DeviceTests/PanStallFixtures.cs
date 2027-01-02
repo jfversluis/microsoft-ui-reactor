@@ -116,12 +116,12 @@ public static partial class Fixtures
         bool Near(double v) => v >= Speed * 0.75 && v <= Speed * 1.25;
         // The first update is move 1's: its velocity is the one the input's own timestamps give over the first step (press to
         // move 1), whatever the handling's delay. Not the injected speed within 25%: the press's timestamp runs about a frame
-        // late of the moves' (W48c: 43 ms read for a 60 ms step, the moves' own steps exact), which no handler can correct;
+        // late of the moves' (W48c: 30–43 ms read for a 60 ms step, the moves' own steps exact), which no handler can correct;
         // the handling clock's estimate this replaces read a tenth of it (0.03 for 0.3).
         var press = raw.FindIndex(r => r.Pressed);
         var step = press < 0 ? -1 : raw.FindIndex(press + 1, r => r.Pressed && r.X > raw[press].X);
         var stamped = step < 0 ? double.NaN : (raw[step].X - raw[press].X) / (raw[step].Stamp - raw[press].Stamp);
-        Check(stamped >= Speed * 0.5 && stamped <= Speed * 2, $"the input's timestamps give the first step a speed near the finger's (positive control: {stamped:0.###} for {Speed:0.###})");
+        Check(stamped >= Speed * 0.5 && stamped <= Speed * 3, $"the input's timestamps give the first step a speed near the finger's (positive control: {stamped:0.###} for {Speed:0.###})");
         var first = updates[0];
         Check(Math.Abs(first.G.Velocity.X - stamped) <= stamped * 0.1, $"the first update's velocity is the input's timestamped speed within 10% ({first.G.Velocity.X:0.###} for {stamped:0.###}; the finger's {Speed:0.###}, translation {first.G.Translation.X:0.#})");
         // The steady stretch after the finger resumed: updates from move 3 on (move 2's velocity spans the finger's rest).
