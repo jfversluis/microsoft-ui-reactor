@@ -1,0 +1,405 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<XCUIElementTypeApplication elementType="2" identifier="" label="" title="Parity Fixture" enabled="false" selected="false" x="0" y="0" width="0" height="0">
+  <XCUIElementTypeWindow elementType="4" identifier="SceneWindow" label="" title="Parity Fixture" enabled="false" selected="false" x="0" y="31" width="1024" height="674">
+    <XCUIElementTypeGroup elementType="3" identifier="" label="" title="" enabled="false" selected="false" x="0" y="31" width="1024" height="674">
+      <XCUIElementTypeWindow elementType="4" identifier="" label="" title="" enabled="true" selected="false" x="0" y="31" width="1025" height="675">
+        <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="31" width="1025" height="675"/>
+        <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="31" width="1025" height="675">
+          <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="31" width="1025" height="675">
+            <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="31" width="1025" height="675">
+              <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="31" width="1025" height="675">
+                <XCUIElementTypeOther elementType="1" identifier="fx_tabs" label="" title="" enabled="true" selected="false" x="0" y="31" width="1025" height="675">
+                  <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="31" width="1025" height="675">
+                    <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="31" width="1025" height="675">
+                      <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="31" width="1025" height="675">
+                        <XCUIElementTypeOther elementType="1" identifier="fx_page_fields" label="" title="" enabled="true" selected="false" x="0" y="31" width="1025" height="675">
+                          <XCUIElementTypeScrollView elementType="46" identifier="" label="" title="" enabled="true" selected="false" x="0" y="62" width="1025" height="589">
+                            <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="62" width="1025" height="589">
+                              <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="641" width="1025" height="10"/>
+                            </XCUIElementTypeOther>
+                            <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="62" width="1025" height="589">
+                              <XCUIElementTypeStaticText elementType="48" identifier="fx_heading" label="Fields" title="" enabled="true" selected="false" x="9" y="71" width="1006" height="14"/>
+                              <XCUIElementTypeStaticText elementType="48" identifier="fx_status" label="Initial" title="" enabled="true" selected="false" x="9" y="89" width="1006" height="14"/>
+                              <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="9" y="107" width="1006" height="25">
+                                <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="9" y="107" width="39" height="25">
+                                  <XCUIElementTypeButton elementType="9" identifier="fx_go_nav" label="Nav" title="" enabled="true" selected="false" x="9" y="107" width="39" height="25">
+                                    <XCUIElementTypeStaticText elementType="48" identifier="" label="Nav" title="" enabled="true" selected="false" x="18" y="112" width="21" height="14"/>
+                                  </XCUIElementTypeButton>
+                                </XCUIElementTypeOther>
+                                <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="52" y="107" width="52" height="25">
+                                  <XCUIElementTypeButton elementType="9" identifier="fx_go_extras" label="Extras" title="" enabled="true" selected="false" x="52" y="107" width="52" height="25">
+                                    <XCUIElementTypeStaticText elementType="48" identifier="" label="Extras" title="" enabled="true" selected="false" x="61" y="112" width="33" height="14"/>
+                                  </XCUIElementTypeButton>
+                                </XCUIElementTypeOther>
+                              </XCUIElementTypeOther>
+                              <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="9" y="135" width="1006" height="23">
+                                <XCUIElementTypeSwitch elementType="40" identifier="fx_switch" value="0" label="" title="" enabled="true" selected="false" x="9" y="135" width="49" height="23"/>
+                              </XCUIElementTypeOther>
+                              <XCUIElementTypeButton elementType="9" identifier="fx_check" value="0" label="" title="" enabled="true" selected="false" x="9" y="161" width="1006" height="15"/>
+                              <XCUIElementTypeSwitch elementType="40" identifier="fx_radio_a" value="1" label="" title="" enabled="true" selected="false" x="9" y="180" width="1006" height="28"/>
+                              <XCUIElementTypeSwitch elementType="40" identifier="fx_radio_b" value="0" label="" title="" enabled="true" selected="false" x="9" y="211" width="1006" height="28"/>
+                              <XCUIElementTypeSlider elementType="33" identifier="fx_slider" value="0.3" label="" title="" enabled="true" selected="false" x="9" y="243" width="1006" height="27"/>
+                              <XCUIElementTypeStepper elementType="79" identifier="fx_stepper" label="" title="" enabled="true" selected="false" x="9" y="274" width="1006" height="25">
+                                <XCUIElementTypeButton elementType="9" identifier="fx_stepper-Decrement" label="Decrement" title="" enabled="true" selected="false" x="9" y="274" width="504" height="25"/>
+                                <XCUIElementTypeButton elementType="9" identifier="fx_stepper-Increment" label="Increment" title="" enabled="true" selected="false" x="512" y="274" width="503" height="25"/>
+                              </XCUIElementTypeStepper>
+                              <XCUIElementTypeTextField elementType="49" identifier="fx_entry" value="abc" label="" title="" placeholderValue="Type here" enabled="true" selected="false" x="9" y="303" width="1006" height="27"/>
+                              <XCUIElementTypeTextField elementType="49" identifier="fx_entry_empty" value="" label="" title="" placeholderValue="Empty" enabled="true" selected="false" x="9" y="334" width="1006" height="27"/>
+                              <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="9" y="365" width="1006" height="25">
+                                <XCUIElementTypeButton elementType="9" identifier="fx_button" label="Primary action" title="" enabled="true" selected="false" x="9" y="365" width="1006" height="25">
+                                  <XCUIElementTypeStaticText elementType="48" identifier="" label="Action" title="" enabled="true" selected="false" x="495" y="370" width="34" height="14"/>
+                                </XCUIElementTypeButton>
+                              </XCUIElementTypeOther>
+                              <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="9" y="393" width="1006" height="25">
+                                <XCUIElementTypeButton elementType="9" identifier="fx_target" label="Target" title="" enabled="true" selected="false" x="9" y="393" width="1006" height="25">
+                                  <XCUIElementTypeStaticText elementType="48" identifier="" label="Target" title="" enabled="true" selected="false" x="495" y="399" width="34" height="14"/>
+                                </XCUIElementTypeButton>
+                              </XCUIElementTypeOther>
+                              <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="9" y="422" width="1006" height="25">
+                                <XCUIElementTypeButton elementType="9" identifier="fx_flip" label="Flip" title="" enabled="true" selected="false" x="9" y="422" width="1006" height="25">
+                                  <XCUIElementTypeStaticText elementType="48" identifier="" label="Flip" title="" enabled="true" selected="false" x="502" y="427" width="21" height="14"/>
+                                </XCUIElementTypeButton>
+                              </XCUIElementTypeOther>
+                              <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="9" y="450" width="1006" height="25">
+                                <XCUIElementTypeButton elementType="9" identifier="fx_flip_tab" label="Next tab" title="" enabled="true" selected="false" x="9" y="450" width="1006" height="25">
+                                  <XCUIElementTypeStaticText elementType="48" identifier="" label="Next tab" title="" enabled="true" selected="false" x="490" y="456" width="45" height="14"/>
+                                </XCUIElementTypeButton>
+                              </XCUIElementTypeOther>
+                              <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="9" y="479" width="1006" height="25">
+                                <XCUIElementTypeButton elementType="9" identifier="fx_go_identity" label="Identity" title="" enabled="true" selected="false" x="9" y="479" width="1006" height="25">
+                                  <XCUIElementTypeStaticText elementType="48" identifier="" label="Identity" title="" enabled="true" selected="false" x="492" y="484" width="41" height="14"/>
+                                </XCUIElementTypeButton>
+                              </XCUIElementTypeOther>
+                            </XCUIElementTypeOther>
+                            <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="62" width="1025" height="589">
+                              <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="641" width="1025" height="10"/>
+                            </XCUIElementTypeOther>
+                            <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="1012" y="62" width="13" height="589"/>
+                            <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="638" width="1025" height="13"/>
+                          </XCUIElementTypeScrollView>
+                        </XCUIElementTypeOther>
+                      </XCUIElementTypeOther>
+                    </XCUIElementTypeOther>
+                  </XCUIElementTypeOther>
+                  <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="31" width="1025" height="675">
+                    <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="650" width="1025" height="56">
+                      <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="31" width="1025" height="675">
+                        <XCUIElementTypeTabBar elementType="22" identifier="" label="Tab Bar" title="" enabled="true" selected="false" x="0" y="650" width="1025" height="56">
+                          <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="352" y="650" width="320" height="48">
+                            <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="352" y="650" width="74" height="42"/>
+                            <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="352" y="650" width="320" height="48">
+                              <XCUIElementTypeButton elementType="9" identifier="fx_page_fields" value="1" label="Fields" title="" enabled="true" selected="true" x="355" y="653" width="74" height="42"/>
+                              <XCUIElementTypeButton elementType="9" identifier="fx_page_list" value="0" label="List" title="" enabled="true" selected="false" x="415" y="653" width="74" height="42"/>
+                              <XCUIElementTypeButton elementType="9" identifier="fx_page_identity" value="0" label="Identity" title="" enabled="true" selected="false" x="475" y="653" width="74" height="42"/>
+                              <XCUIElementTypeButton elementType="9" identifier="" value="0" label="Nav" title="" enabled="true" selected="false" x="535" y="653" width="74" height="42"/>
+                              <XCUIElementTypeButton elementType="9" identifier="fx_page_extras" value="0" label="Extras" title="" enabled="true" selected="false" x="595" y="653" width="74" height="42"/>
+                            </XCUIElementTypeOther>
+                            <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="352" y="650" width="320" height="48"/>
+                            <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="355" y="653" width="74" height="42">
+                              <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="355" y="653" width="74" height="42">
+                                <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="355" y="653" width="74" height="42"/>
+                                <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="355" y="653" width="74" height="42">
+                                  <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="355" y="653" width="74" height="42">
+                                    <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="355" y="653" width="74" height="42">
+                                      <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="355" y="653" width="74" height="42"/>
+                                    </XCUIElementTypeOther>
+                                    <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="355" y="653" width="74" height="42"/>
+                                  </XCUIElementTypeOther>
+                                  <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="355" y="653" width="74" height="42"/>
+                                </XCUIElementTypeOther>
+                              </XCUIElementTypeOther>
+                            </XCUIElementTypeOther>
+                          </XCUIElementTypeOther>
+                        </XCUIElementTypeTabBar>
+                      </XCUIElementTypeOther>
+                      <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="650" width="1025" height="56">
+                        <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="650" width="1025" height="56">
+                          <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="650" width="1025" height="56">
+                            <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="650" width="1025" height="56">
+                              <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="650" width="1025" height="56">
+                                <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="650" width="789" height="50"/>
+                              </XCUIElementTypeOther>
+                            </XCUIElementTypeOther>
+                            <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="650" width="1025" height="56">
+                              <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="650" width="789" height="50"/>
+                            </XCUIElementTypeOther>
+                          </XCUIElementTypeOther>
+                        </XCUIElementTypeOther>
+                      </XCUIElementTypeOther>
+                    </XCUIElementTypeOther>
+                  </XCUIElementTypeOther>
+                </XCUIElementTypeOther>
+              </XCUIElementTypeOther>
+              <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="31" width="1025" height="675">
+                <XCUIElementTypeOther elementType="1" identifier="" label="" title="" enabled="true" selected="false" x="0" y="31" width="1025" height="675"/>
+              </XCUIElementTypeOther>
+            </XCUIElementTypeOther>
+          </XCUIElementTypeOther>
+        </XCUIElementTypeOther>
+      </XCUIElementTypeWindow>
+    </XCUIElementTypeGroup>
+    <XCUIElementTypeButton elementType="9" identifier="_XCUI:CloseWindow" label="" title="" enabled="true" selected="false" x="8" y="39" width="16" height="16"/>
+    <XCUIElementTypeButton elementType="9" identifier="_XCUI:FullScreenWindow" label="" title="" enabled="true" selected="false" x="54" y="39" width="16" height="16">
+      <XCUIElementTypeGroup elementType="3" identifier="" label="" title="" enabled="false" selected="false" x="55" y="40" width="14" height="14">
+        <XCUIElementTypeGroup elementType="3" identifier="" label="" title="" enabled="false" selected="false" x="55" y="40" width="14" height="14"/>
+      </XCUIElementTypeGroup>
+    </XCUIElementTypeButton>
+    <XCUIElementTypeButton elementType="9" identifier="_XCUI:MinimizeWindow" label="" title="" enabled="true" selected="false" x="31" y="39" width="16" height="16"/>
+    <XCUIElementTypeStaticText elementType="48" identifier="" value="Parity Fixture" label="" title="" enabled="true" selected="false" x="82" y="39" width="91" height="16"/>
+  </XCUIElementTypeWindow>
+  <XCUIElementTypeMenuBar elementType="55" identifier="" label="" title="" enabled="true" selected="false" x="0" y="0" width="1024" height="30">
+    <XCUIElementTypeMenuBarItem elementType="56" identifier="" label="" title="Apple" enabled="true" selected="false" x="10" y="0" width="34" height="30">
+      <XCUIElementTypeMenu elementType="53" identifier="" label="" title="" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+        <XCUIElementTypeMenuItem elementType="54" identifier="_aboutThisMacRequested:" label="" title="About This Mac" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="_systemInformationRequested:" label="" title="System Information" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="_systemSettingsRequested:" label="" title="System Settings…, 1 update" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="_appStoreRequested:" label="" title="App Store" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="_recentsRequested:" label="" title="Recent Items" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+          <XCUIElementTypeMenu elementType="53" identifier="" label="" title="" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+            <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="Applications" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_recentItemRequested:" label="" title="Installer" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_recentItemRequested:" label="" title="Show “Installer” in Finder" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_recentItemRequested:" label="" title="Parity Fixture" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_recentItemRequested:" label="" title="Show “Parity Fixture” in Finder" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_recentItemRequested:" label="" title="System Settings" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_recentItemRequested:" label="" title="Show “System Settings” in Finder" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="Documents" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_recentItemRequested:" label="" title="AnkaGuestAddons.pkg" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_recentItemRequested:" label="" title="Show “AnkaGuestAddons.pkg” in Finder" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="Servers" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_clearRecentItemsRequested:" label="" title="Clear Menu" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+          </XCUIElementTypeMenu>
+        </XCUIElementTypeMenuItem>
+        <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="_forceQuitPanelRequested:" label="" title="Force Quit…" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="_forceQuitRequested:" label="" title="Force Quit Parity Fixture" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="_sleepRequested:" label="" title="Sleep" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="_restartRequested:" label="" title="Restart…" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="_restartNowRequested:" label="" title="Restart" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="_shutDownRequested:" label="" title="Shut Down…" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="_shutDownNowRequested:" label="" title="Shut Down" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="_lockScreenRequested:" label="" title="Lock Screen" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="_logOutRequested:" label="" title="Log Out Anka…" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="_logOutNowRequested:" label="" title="Log Out Anka" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+      </XCUIElementTypeMenu>
+    </XCUIElementTypeMenuBarItem>
+    <XCUIElementTypeMenuBarItem elementType="56" identifier="com.apple.menu.application" label="" title="Parity Fixture" enabled="true" selected="false" x="43" y="0" width="108" height="30">
+      <XCUIElementTypeMenu elementType="53" identifier="" label="" title="" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+        <XCUIElementTypeMenuItem elementType="54" identifier="orderFrontStandardAboutPanel:" label="" title="About Parity Fixture" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="com.apple.menu.services" label="" title="Services" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+          <XCUIElementTypeMenu elementType="53" identifier="" label="" title="" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+            <XCUIElementTypeMenuItem elementType="54" identifier="_processRequest:" label="" title="Activity Monitor" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_processRequest:" label="" title="Allocations &amp; Leaks" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_processRequest:" label="" title="File Activity" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_processRequest:" label="" title="System Trace" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_processRequest:" label="" title="Time Profile Active Application" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_processRequest:" label="" title="Time Profile App Under Mouse" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_processRequest:" label="" title="Time Profile Entire System" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_processRequest:" label="" title="Toggle Instruments Recording" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_configureServicesMenu:" label="" title="Services Settings…" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+          </XCUIElementTypeMenu>
+        </XCUIElementTypeMenuItem>
+        <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="hide:" label="" title="Hide Parity Fixture" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="hideOtherApplications:" label="" title="Hide Others" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="unhideAllApplications:" label="" title="Show All" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="terminate:" label="" title="Quit Parity Fixture" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="NSAlternateQuitMenuItem" label="" title="Quit and Keep Windows" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+      </XCUIElementTypeMenu>
+    </XCUIElementTypeMenuBarItem>
+    <XCUIElementTypeMenuBarItem elementType="56" identifier="com.apple.menu.file" label="" title="File" enabled="true" selected="false" x="150" y="0" width="42" height="30">
+      <XCUIElementTypeMenu elementType="53" identifier="" label="" title="" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+        <XCUIElementTypeMenuItem elementType="54" identifier="performClose:" label="" title="Close" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="closeAll:" label="" title="Close All" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="duplicate:" label="" title="Duplicate" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="move:" label="" title="Move" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="rename:" label="" title="Rename…" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="export:" label="" title="Export As…" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+      </XCUIElementTypeMenu>
+    </XCUIElementTypeMenuBarItem>
+    <XCUIElementTypeMenuBarItem elementType="56" identifier="com.apple.menu.edit" label="" title="Edit" enabled="true" selected="false" x="191" y="0" width="44" height="30">
+      <XCUIElementTypeMenu elementType="53" identifier="" label="" title="" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+        <XCUIElementTypeMenuItem elementType="54" identifier="undo:" label="" title="Undo" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="redo:" label="" title="Redo" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="cut:" label="" title="Cut" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="copy:" label="" title="Copy" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="paste:" label="" title="Paste" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="pasteAndMatchStyle:" label="" title="Paste and Match Style" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="delete:" label="" title="Delete" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="selectAll:" label="" title="Select All" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="com.apple.menu.find" label="" title="Find" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+          <XCUIElementTypeMenu elementType="53" identifier="" label="" title="" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+            <XCUIElementTypeMenuItem elementType="54" identifier="find:" label="" title="Find…" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="findAndReplace:" label="" title="Find &amp; Replace" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="findNext:" label="" title="Find Next" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="findPrevious:" label="" title="Find Previous" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="useSelectionForFind:" label="" title="Use Selection for Find" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+          </XCUIElementTypeMenu>
+        </XCUIElementTypeMenuItem>
+        <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="com.apple.menu.spelling" label="" title="Spelling and Grammar" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+          <XCUIElementTypeMenu elementType="53" identifier="" label="" title="" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+            <XCUIElementTypeMenuItem elementType="54" identifier="showGuessPanel:" label="" title="Show Spelling and Grammar" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="checkSpelling:" label="" title="Check Document Now" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="toggleContinuousSpellChecking:" label="" title="Check Spelling While Typing" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="toggleGrammarChecking:" label="" title="Check Grammar With Spelling" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="toggleAutomaticSpellingCorrection:" label="" title="Correct Spelling Automatically" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+          </XCUIElementTypeMenu>
+        </XCUIElementTypeMenuItem>
+        <XCUIElementTypeMenuItem elementType="54" identifier="com.apple.menu.substitutions" label="" title="Substitutions" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+          <XCUIElementTypeMenu elementType="53" identifier="" label="" title="" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+            <XCUIElementTypeMenuItem elementType="54" identifier="orderFrontSubstitutionsPanel:" label="" title="Smart Substitutions" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="toggleSmartInsertDelete:" label="" title="Smart Copy/Paste" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="toggleAutomaticQuoteSubstitution:" label="" title="Smart Quotes" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="toggleAutomaticDashSubstitution:" label="" title="Smart Dashes" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="toggleAutomaticLinkDetection:" label="" title="Smart Links" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="toggleAutomaticTextReplacement:" label="" title="Text Replacement" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+          </XCUIElementTypeMenu>
+        </XCUIElementTypeMenuItem>
+        <XCUIElementTypeMenuItem elementType="54" identifier="com.apple.menu.transformations" label="" title="Transformations" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+          <XCUIElementTypeMenu elementType="53" identifier="" label="" title="" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+            <XCUIElementTypeMenuItem elementType="54" identifier="uppercaseWord:" label="" title="Make Upper Case" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="lowercaseWord:" label="" title="Make Lower Case" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="capitalizeWord:" label="" title="Capitalize" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+          </XCUIElementTypeMenu>
+        </XCUIElementTypeMenuItem>
+        <XCUIElementTypeMenuItem elementType="54" identifier="com.apple.command.speech" label="" title="Speech" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+          <XCUIElementTypeMenu elementType="53" identifier="" label="" title="" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+            <XCUIElementTypeMenuItem elementType="54" identifier="startSpeaking:" label="" title="Start Speaking" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="stopSpeaking:" label="" title="Stop Speaking" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+          </XCUIElementTypeMenu>
+        </XCUIElementTypeMenuItem>
+        <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="_NSMenuItemAutoFillIdentifier" label="" title="AutoFill" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+          <XCUIElementTypeMenu elementType="53" identifier="" label="" title="" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+            <XCUIElementTypeMenuItem elementType="54" identifier="_handleInsertFromContactsCommand:" label="" title="Contact…" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_handleInsertFromPasswordsCommand:" label="" title="Passwords…" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_handleInsertFromCreditCardsCommand:" label="" title="Credit Card…" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+          </XCUIElementTypeMenu>
+        </XCUIElementTypeMenuItem>
+        <XCUIElementTypeMenuItem elementType="54" identifier="startDictation:" label="" title="Start Dictation…" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="orderFrontCharacterPalette:" label="" title="Emoji &amp; Symbols" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+      </XCUIElementTypeMenu>
+    </XCUIElementTypeMenuBarItem>
+    <XCUIElementTypeMenuBarItem elementType="56" identifier="com.apple.menu.format" label="" title="Format" enabled="true" selected="false" x="234" y="0" width="64" height="30">
+      <XCUIElementTypeMenu elementType="53" identifier="" label="" title="" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+        <XCUIElementTypeMenuItem elementType="54" identifier="com.apple.menu.font" label="" title="Font" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+          <XCUIElementTypeMenu elementType="53" identifier="" label="" title="" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+            <XCUIElementTypeMenuItem elementType="54" identifier="show_fonts" label="" title="Show Fonts" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="toggleBoldface:" label="" title="Bold" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="toggleItalics:" label="" title="Italic" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="toggleUnderline:" label="" title="Underline" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="increaseSize:" label="" title="Bigger" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="decreaseSize:" label="" title="Smaller" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="orderFrontColorPanel:" label="" title="Show Colors" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="copyFont:" label="" title="Copy Style" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="pasteFont:" label="" title="Paste Style" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+          </XCUIElementTypeMenu>
+        </XCUIElementTypeMenuItem>
+        <XCUIElementTypeMenuItem elementType="54" identifier="com.apple.menu.text" label="" title="Text" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+          <XCUIElementTypeMenu elementType="53" identifier="" label="" title="" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+            <XCUIElementTypeMenuItem elementType="54" identifier="alignLeft:" label="" title="Align Left" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="alignCenter:" label="" title="Center" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="alignJustified:" label="" title="Justify" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="alignRight:" label="" title="Align Right" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="com.apple.menu.writing-direction" label="" title="Writing Direction" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+              <XCUIElementTypeMenu elementType="53" identifier="" label="" title="" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+                <XCUIElementTypeMenuItem elementType="54" identifier="makeTextWritingDirectionNatural:" label="" title="Default" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+                <XCUIElementTypeMenuItem elementType="54" identifier="makeTextWritingDirectionRightToLeft:" label="" title="Right to Left" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+                <XCUIElementTypeMenuItem elementType="54" identifier="makeTextWritingDirectionLeftToRight:" label="" title="Left to Right" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+              </XCUIElementTypeMenu>
+            </XCUIElementTypeMenuItem>
+          </XCUIElementTypeMenu>
+        </XCUIElementTypeMenuItem>
+      </XCUIElementTypeMenu>
+    </XCUIElementTypeMenuBarItem>
+    <XCUIElementTypeMenuBarItem elementType="56" identifier="com.apple.menu.view" label="" title="View" enabled="true" selected="false" x="297" y="0" width="50" height="30">
+      <XCUIElementTypeMenu elementType="53" identifier="" label="" title="" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+        <XCUIElementTypeMenuItem elementType="54" identifier="toggleToolbarShown:" label="" title="Show Toolbar" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="runToolbarCustomizationPalette:" label="" title="Customize Toolbar…" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="hide_sidebar" label="" title="Hide Sidebar" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="toggleFullScreen:" label="" title="Enter Full Screen" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+      </XCUIElementTypeMenu>
+    </XCUIElementTypeMenuBarItem>
+    <XCUIElementTypeMenuBarItem elementType="56" identifier="com.apple.menu.window" label="" title="Window" enabled="true" selected="false" x="346" y="0" width="70" height="30">
+      <XCUIElementTypeMenu elementType="53" identifier="" label="" title="" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+        <XCUIElementTypeMenuItem elementType="54" identifier="performMiniaturize:" label="" title="Minimize" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="miniaturizeAll:" label="" title="Minimize All" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="performZoom:" label="" title="Zoom" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="zoomAll:" label="" title="Zoom All" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="_zoomFill:" label="" title="Fill" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="_zoomCenter:" label="" title="Center" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="Move &amp; Resize" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+          <XCUIElementTypeMenu elementType="53" identifier="" label="" title="" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+            <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="Halves" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_zoomLeft:" label="" title="Left" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_zoomRight:" label="" title="Right" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_zoomTop:" label="" title="Top" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_zoomBottom:" label="" title="Bottom" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="Quarters" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_zoomTopLeft:" label="" title="Top Left" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_zoomTopRight:" label="" title="Top Right" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_zoomBottomLeft:" label="" title="Bottom Left" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_zoomBottomRight:" label="" title="Bottom Right" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="Arrange" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_zoomLeftAndRight:" label="" title="Left &amp; Right" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_zoomLeftThreeUp:" label="" title="Left &amp; Quarters" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_zoomRightAndLeft:" label="" title="Right &amp; Left" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_zoomRightThreeUp:" label="" title="Right &amp; Quarters" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_zoomTopAndBottom:" label="" title="Top &amp; Bottom" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_zoomTopThreeUp:" label="" title="Top &amp; Quarters" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_zoomBottomAndTop:" label="" title="Bottom &amp; Top" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_zoomBottomThreeUp:" label="" title="Bottom &amp; Quarters" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_zoomQuarters:" label="" title="Quarters" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_zoomUntile:" label="" title="Return to Previous Size" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+          </XCUIElementTypeMenu>
+        </XCUIElementTypeMenuItem>
+        <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="Full Screen Tile" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+          <XCUIElementTypeMenu elementType="53" identifier="" label="" title="" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+            <XCUIElementTypeMenuItem elementType="54" identifier="_tileLeft:" label="" title="Left of Screen" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+            <XCUIElementTypeMenuItem elementType="54" identifier="_tileRight:" label="" title="Right of Screen" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+          </XCUIElementTypeMenu>
+        </XCUIElementTypeMenuItem>
+        <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="arrangeInFront:" label="" title="Bring All to Front" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="alternateArrangeInFront:" label="" title="Arrange in Front" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="_removeWindowFromStageManagerSet:" label="" title="Remove Window from Set" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="" enabled="false" selected="false" x="0" y="768" width="0" height="0"/>
+        <XCUIElementTypeMenuItem elementType="54" identifier="makeKeyAndOrderFront:" label="" title="Parity Fixture" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+      </XCUIElementTypeMenu>
+    </XCUIElementTypeMenuBarItem>
+    <XCUIElementTypeMenuBarItem elementType="56" identifier="com.apple.menu.help" label="" title="Help" enabled="true" selected="false" x="415" y="0" width="49" height="30">
+      <XCUIElementTypeMenu elementType="53" identifier="" label="" title="" enabled="true" selected="false" x="0" y="768" width="0" height="0">
+        <XCUIElementTypeMenuItem elementType="54" identifier="showHelp:" label="" title="Parity Fixture Help" enabled="true" selected="false" x="0" y="768" width="0" height="0"/>
+      </XCUIElementTypeMenu>
+    </XCUIElementTypeMenuBarItem>
+  </XCUIElementTypeMenuBar>
+</XCUIElementTypeApplication>

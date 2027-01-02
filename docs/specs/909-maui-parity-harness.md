@@ -5,7 +5,7 @@ iOS, Android, Mac Catalyst and Windows. Phase 5 builds the machine that produces
 drives the original and the port with **one script**, compares what each shows (text, control states, navigation,
 semantics, pixels) and writes a report a reviewer can read. It stacks on 4g-3's head (`d00b3b5f5`).
 
-**Status: revision 2.6 (approved at 2.3; 2.4 is a docs update from PR #39's review, §0.6; 2.5 records the orchestrator's decisions on 5-1's first premise results, §0.7; 2.6 records the page-id rule, §0.8; 2.7 records 5-1 implementation choices, §0.9; 2.8 records 5-1's first results after the pause, §0.10; 2.9 adds Windows input normalization and the Android theme finding, §0.11; 3.0 answers the rev 2.5 → 2.9 diff review, §0.12; 3.1 closes the harness-enforcement gaps of its diff check, §0.13; 3.2 closes four more, §0.14; 3.3 closes K1–K2, §0.15; 3.4 recorded V-15 on Android with a standing intentional difference, §0.16, withdrawn by 3.5, which verifies launch-in-theme parity instead and closes G4, §0.17; 3.6 records the orchestrator's decisions on 3.5's results, §0.18; 3.7 answers its diff check, §0.19; 3.8 answers 3.7's, §0.20; 3.9 answers 3.8's, §0.21). 5-1 (the harness skeleton and the premises) is in progress.** Revision 0 (`407cbbeef`) was reviewed in
+**Status: revision 2.6 (approved at 2.3; 2.4 is a docs update from PR #39's review, §0.6; 2.5 records the orchestrator's decisions on 5-1's first premise results, §0.7; 2.6 records the page-id rule, §0.8; 2.7 records 5-1 implementation choices, §0.9; 2.8 records 5-1's first results after the pause, §0.10; 2.9 adds Windows input normalization and the Android theme finding, §0.11; 3.0 answers the rev 2.5 → 2.9 diff review, §0.12; 3.1 closes the harness-enforcement gaps of its diff check, §0.13; 3.2 closes four more, §0.14; 3.3 closes K1–K2, §0.15; 3.4 recorded V-15 on Android with a standing intentional difference, §0.16, withdrawn by 3.5, which verifies launch-in-theme parity instead and closes G4, §0.17; 3.6 records the orchestrator's decisions on 3.5's results, §0.18; 3.7 answers its diff check, §0.19; 3.8 answers 3.7's, §0.20; 3.9 answers 3.8's, §0.21; 3.10 answers 3.9's, §0.22). 5-1 (the harness skeleton and the premises) is in progress.** Revision 0 (`407cbbeef`) was reviewed in
 round 1 (R1–R18, m1–m11; §0.1); revision 1 (`fbb984aab`) in round 2, where both families confirmed R4–R7, R9, R10,
 R12, R13 and R18 resolved and asked for a small revision 2 (T1–T13 and minors; §0.2). §2 is the characterization
 (step 1 of the gate); §2.7 is the field × platform × role observability matrix, read from the probe's recorded page
@@ -325,6 +325,21 @@ Both families confirmed rev 3.8's obligations, retries, identity and the rename;
 
 The real regions on all four drivers (bounds and sample sizes) are characterized by the next device runs (§0.21 follow-up).
 
+### 0.22 Revision 3.10 (the rev 3.9 diff check)
+
+Claude approved pending evidence; gpt requested changes. Both confirmed the clock bracket, the authority check and the
+minors. The orchestrator's decisions:
+
+| # | Finding | Change | Where |
+|---|---|---|---|
+| 1 | The scale was inferred from the screenshot under judgement, so a wrong-scale capture passed (gpt R39-1) | The platform's scale, independently: iOS `deviceScreenInfo`, Mac `NSScreen.backingScaleFactor`, Windows `GetDpiForSystem()/96`, Android 1 (UiAutomator2's bounds are physical pixels); the screenshot must equal bounds × scale within ±1 px; unknown → a miss. Tests: a wrong integer scale, fractional clipping (2 px short), an unknown scale (mutation-checked) | PF3 |
+| 2 | Chrome extraction: Windows' selector missed the real tabs (`TabItem`, the full class name) and the command bar; no Mac title bar; only synthetic tests (gpt R39-2, Claude) | `Chrome.Extract` from the page source, per driver (PF3's list), tested against **recorded sources**: Android (`android-nav-level1.xml`), iOS (`ios-nav-level1.xml`, the full-window Toolbar excluded), Mac Catalyst (ParityFixture's recorded fields page: the 31-pt title bar, the tab bar), Windows (`windows-nav-level1.xml`: AppTitle's row, the tabs' row, the command bar's row) — the old Windows selector fails its test | PF3 |
+| 3 | Missing system-bar metadata was silently "no chrome" (both) | Android `getSystemBars` must describe both bars, iOS `deviceScreenInfo` the status bar and the scale; missing or malformed → a miss (tested) | PF3 |
+
+The device evidence (every platform × variant × theme: bounds, sample, scale, content area, chrome, gap, system bars,
+uniformity, medians, minimum move, book checkpoints, `parity_launch` incl. after relaunch and a mismatch control)
+follows from the characterization run.
+
 ## 1. The phase
 
 ### 1.1 Scope
@@ -604,10 +619,17 @@ a field whose cell says **read**.
   rev 3.6's absolute luminance cut-offs): an app declares **theme sentinels** in its flows assembly
   (`[assembly: ThemeSentinels(…)]` — ParityFixture's `parity_surface`, an **ink-free** label whose region is the page
   surface, rev 3.8, **at the top of the fields page, right after the heading**, rev 3.9), elements whose rendered region
-  must follow the theme. **A reading counts only when** (rev 3.9) the element screenshot is the element's whole on-screen
-  bounds at the device's scale, the bounds lie inside the visible content area (the window or the screen) and overlap none
-  of its chrome (status, navigation and tab bars, read from the driver), and the sample is at least 24 px high, half the
-  content area's width and 2,000 px; anything else is a miss. Every reading records its bounds and sample size. Their element screenshots' median luminance
+  must follow the theme. **A reading counts only when** (rev 3.9, 3.10) the element screenshot is the element's whole
+  on-screen bounds at the **device's scale, established independently of the sample** (iOS `deviceScreenInfo`'s scale,
+  Mac's backing scale factor, Windows' system DPI / 96; Android's bounds are physical pixels, so 1), within ±1 px per
+  dimension — an unknown scale is a miss; the bounds lie inside the visible content area and overlap none of its
+  chrome, both **extracted from the page source** (Android: the screen and the app bar and tabs; iOS: the outermost
+  window, tab, navigation and tool bars — never the full-window "Toolbar" wrapper; Mac Catalyst: the same plus the
+  window's title bar, as rows of the window; Windows: the content site and the title row (`AppTitle`, caption
+  controls, back button), the NavigationView tabs (`TabItem`, `Microsoft.UI.Xaml.Controls.NavigationViewItem`) and the
+  command bar, as rows of the window) plus the system bars from the driver (Android `getSystemBars`, iOS
+  `deviceScreenInfo`'s status bar) — **missing or malformed metadata is a miss, never "no chrome"**; and the sample is at
+  least 24 px high, half the content area's width and 2,000 px. Every reading records its bounds, sample size and scale. Their element screenshots' median luminance
   and uniformity are read just before every `SetTheme` and at every checkpoint after it. The sentinels calibration
   validated **at a checkpoint** are obligated there (§4.3b): each must be read — a sentinel not found, duplicated or
   without a screenshot is a failure, on either side (rev 3.8) — on a region uniform in both readings, and have moved the
@@ -1116,6 +1138,7 @@ control shape (T1), so a failure names one cause; **its full gate run must exit 
 | Navigation chrome and focus (rev 3.0) | recorded level-1 sources per platform (Windows, Android, iOS): title, back and tab read; NC-nav-back's port differs on back alone; NC-nav-modal's port loses title, back and tabs; Shell bottom tabs name the selected tab; Windows' focused manifest element (PO7) | back always true; tab read from the wrong container; HasKeyboardfocus ignored |
 | Report merge and gate (rev 3.0, 3.1) | legs merged with images rebased; gate mode wants exactly the flows' checkpoints per idiom (missing, duplicate, unexpected and a disagreeing exit code each fail); named coverage losses and control verdicts listed; **rev 3.1:** a step failure with every checkpoint passing, a flow error after the last checkpoint and a Failed cell each fail (H1); a skipped step fails unless inventoried (H5); the exact control set — missing, duplicate, undeclared, none run, wrong outcome (H4); Debug evidence rejected (H6); a diagnostic or unsettled capture never passes and is evidence for navigation only (H2) | flow failures ignored; duplicates allowed; expected keys ignored; a diagnostic capture counted for every oracle |
 | Platform-scoped flows (rev 3.4, 3.5; PF1) | a flow declared for Android and iOS is expected by the merge only there; elsewhere it's a skipped `Flow` step that fails unless inventoried with an approver (unapproved or another platform's entry: still fails) | the platform filter removed: the Windows expectation fails; approval ignored: the unapproved case passes |
+| Independent scale, recorded-source chrome, required metadata (rev 3.10) | a 2× capture at a 3× device, a 1× claim of a 3× capture, 2 px of fractional clipping and an unknown scale are misses; ±1 px passes; the four recorded sources give their content areas and bars (Windows' title row, tabs and command bar; Mac's title bar and tab bar; iOS without the full-window Toolbar); a sentinel across them is a miss, one below them counts; Android's and iOS's missing or malformed metadata is a miss | the scale inferred from the sample, the old Windows selector, missing bars accepted: their tests fail (mutation-checked) |
 | Sentinel region, clock bracket, sentinel authority, fixture identity (rev 3.9) | a whole visible surface at 3× counts; a 2×2, a too-low or too-narrow sample, a clipped one, one past the screen's edge, one under the tab bar or the status bar is a miss; a capture crossing the hour during its settle fails; a changed minimum, a removed checkpoint or a missing sentinel record fails the authority check; ParityFixture's flows force the launch check; a restore that doesn't take fails | the chrome exclusion, the second clock check and the sentinel comparison removed: their tests fail (mutation-checked) |
 | Sentinel obligations, uniformity, retries, identity, clock re-check, profile filter (rev 3.8) | a miss where validated fails, never-validated is invariant; a text-bearing region neither validates nor passes, a duplicated id is refused, a partially read sentinel isn't validated; a sentinel failure or an observed assertion blocks a retry, a clock failure is retried only without one; a mutant-only fixture run expects xaml; the clock leaving its bucket during a session start fails and the retry lands back in it; a control on two profiles is one per profile | a miss read as invariant, uniformity ignored, the sentinel verdict left out of the retry decision: their tests fail (mutation-checked) |
 | Clock, controls, theme, calibration (rev 3.7) | the zone set at every change and read back, a zone that doesn't take failing; an hour boundary; the date bucket kept across UTC 19:59/20:01 (−9, then −10, never +14); a run past its bucket failing; the first zone restored — the exact pixel-control set from the registries (aliases, platforms, Uncovered excluded), and missing, duplicated, other-profile, unsettled, unreached or uncaught controls failing; a margin under 4× flagged — theme sentinels: a theme-invariant dark screen failing, a mid-grey themed screen passing, an unvalidated sentinel invariant, calibration validation (never read, wrong way, under the floor) — a failed expectation failing a calibration session | set-once and hour-only buckets: their tests fail (mutation-checked) |

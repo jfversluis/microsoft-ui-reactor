@@ -16,6 +16,7 @@ public sealed record SentinelSample(double Median, double Uniform)
     public Rect? Bounds { get; init; }
     public int SampleWidth { get; init; }
     public int SampleHeight { get; init; }
+    public double? Scale { get; init; }
 }
 
 /// <summary>A rectangle in the driver's coordinates (points on Apple, pixels elsewhere).</summary>
@@ -34,13 +35,16 @@ public static class SentinelRegion
 {
     public const int MinHeight = 24, MinPixels = 2000;
 
+    /// <param name="scale">the platform's device scale, established independently of the sample (rev 3.10): iOS
+    /// <c>deviceScreenInfo</c>'s scale, Mac's backing scale factor, Windows' DPI; Android's bounds are physical pixels
+    /// (1). Null (unknown) is a miss.</param>
     /// <returns>null when the sample counts; else why it doesn't</returns>
-    public static string? Check(Rect bounds, int sampleWidth, int sampleHeight, Rect contentArea, IReadOnlyList<Rect> chrome)
+    public static string? Check(Rect bounds, int sampleWidth, int sampleHeight, double? scale, Rect contentArea, IReadOnlyList<Rect> chrome)
     {
         if (bounds.W <= 0 || bounds.H <= 0) return $"empty bounds {bounds.W:0}×{bounds.H:0}";
-        var scale = Math.Round(sampleWidth / bounds.W);
-        if (scale is < 1 or > 3 || Math.Abs(sampleWidth - bounds.W * scale) > scale || Math.Abs(sampleHeight - bounds.H * scale) > scale)
-            return $"the screenshot ({sampleWidth}×{sampleHeight}) isn't the element's bounds ({bounds.W:0}×{bounds.H:0}) at a device scale — clipped";
+        if (scale is not { } s || s <= 0) return "the device scale is unknown";
+        if (Math.Abs(sampleWidth - bounds.W * s) > 1 || Math.Abs(sampleHeight - bounds.H * s) > 1)
+            return $"the screenshot ({sampleWidth}×{sampleHeight}) isn't the element's bounds ({bounds.W:0.#}×{bounds.H:0.#}) at the device scale {s:0.##} (±1 px) — clipped or mis-scaled";
         if (!bounds.Inside(contentArea)) return $"bounds {bounds.X:0},{bounds.Y:0} {bounds.W:0}×{bounds.H:0} aren't inside the visible content area {contentArea.X:0},{contentArea.Y:0} {contentArea.W:0}×{contentArea.H:0}";
         if (chrome.FirstOrDefault(c => bounds.Overlaps(c)) is { W: > 0 } bar) return $"bounds overlap the chrome at {bar.X:0},{bar.Y:0} {bar.W:0}×{bar.H:0}";
         if (sampleHeight < MinHeight) return $"the sample is {sampleHeight} px high, under {MinHeight}";
@@ -189,4 +193,113 @@ public static class LaunchConfig
 
     public static string Describe(string variant, string? mutant) =>
         $"variant={variant.Trim().ToLowerInvariant()};mutant={(string.IsNullOrWhiteSpace(mutant) ? "none" : mutant.Trim().ToLowerInvariant())}";
+}
+
+/// <summary>Rev 3.10: the visible content area and its chrome, extracted from a recorded page source per driver (tested
+/// against recorded sources, not synthetic rectangles). Full-window wrapper elements (the Apple "Toolbar" that spans the
+/// window) are not chrome; title rows, tab strips, command bars and bars are, widened to the content area's width on
+/// Windows and Mac, where they are rows of the window.</summary>
+public static class Chrome
+{
+    public sealed record Layout(Rect Content, IReadOnlyList<Rect> Bars);
+
+    static double D(System.Xml.Linq.XElement e, string a) =>
+        double.TryParse(e.Attribute(a)?.Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : 0;
+
+    static Rect R(System.Xml.Linq.XElement e) => new(D(e, "x"), D(e, "y"), D(e, "width"), D(e, "height"));
+
+    static Rect? AndroidBounds(System.Xml.Linq.XElement e)
+    {
+        var n = (e.Attribute("bounds")?.Value ?? "").Split(['[', ']', ','], StringSplitOptions.RemoveEmptyEntries);
+        return n.Length == 4 && n.All(x => int.TryParse(x, out _)) ? new(int.Parse(n[0]), int.Parse(n[1]), int.Parse(n[2]) - int.Parse(n[0]), int.Parse(n[3]) - int.Parse(n[1])) : null;
+    }
+
+    /// <returns>the layout, or the reason it can't be established (a miss)</returns>
+    public static (Layout? Layout, string? Error) Extract(PlatformKind platform, string xml)
+    {
+        var doc = System.Xml.Linq.XDocument.Parse(xml);
+        var all = doc.Descendants().ToList();
+        switch (platform)
+        {
+            case PlatformKind.Android:
+            {
+                var root = doc.Root!;
+                var content = new Rect(0, 0, D(root, "width"), D(root, "height"));
+                if (content.W <= 0 || content.H <= 0) return (null, "the source has no screen size");
+                var bars = all.Where(e => (e.Attribute("resource-id")?.Value ?? "") is var r
+                        && (r.EndsWith(":id/navigationlayout_appbar", StringComparison.Ordinal) || r.EndsWith(":id/navigationlayout_toptabs", StringComparison.Ordinal) || r.EndsWith(":id/navigationlayout_bottomtabs", StringComparison.Ordinal)))
+                    .Select(AndroidBounds).OfType<Rect>().Where(r => r.W > 0 && r.H > 0).ToList();
+                return (new(content, bars), null);
+            }
+            case PlatformKind.Ios:
+            case PlatformKind.MacCatalyst:
+            {
+                // the outermost window (Catalyst nests a 1-pt larger inner window inside the scene's)
+                var window = all.Where(e => e.Name.LocalName == "XCUIElementTypeWindow").Select(R).FirstOrDefault(r => r.W > 0 && r.H > 0);
+                if (window.W <= 0) return (null, "the source has no window");
+                var bars = all.Where(e => e.Name.LocalName is "XCUIElementTypeTabBar" or "XCUIElementTypeNavigationBar" or "XCUIElementTypeToolbar")
+                    .Select(R).Where(r => r.W > 0 && r.H > 0 && r.H < window.H / 2).ToList();
+                if (platform == PlatformKind.MacCatalyst)
+                {
+                    // the window's title bar: from its top to the first content below it (Catalyst's is 31 pt, run 53224664399)
+                    var top = all.Select(R).Where(r => r.Y > window.Y + 1 && r.W >= window.W / 2 && r.H > 0).Select(r => r.Y).DefaultIfEmpty(window.Y).Min();
+                    if (top > window.Y) bars.Add(new(window.X, window.Y, window.W, top - window.Y));
+                    bars = bars.Select(b => b with { X = window.X, W = window.W }).ToList();
+                }
+                return (new(window, bars), null);
+            }
+            default:
+            {
+                var site = all.FirstOrDefault(e => e.Attribute("ClassName")?.Value == "Microsoft.UI.Content.DesktopChildSiteBridge")
+                    ?? all.FirstOrDefault(e => e.Name.LocalName == "Window");
+                if (site is null) return (null, "the source has no window");
+                var content = R(site);
+                if (content.W <= 0 || content.H <= 0) return (null, "the window has no size");
+                var bars = all.Where(e =>
+                        e.Attribute("AutomationId")?.Value is "AppTitle" or "NavigationViewBackButton" or "TopNavMenuItemsHost" or "commandBar"
+                        || e.Attribute("ClassName")?.Value is "ReunionWindowingCaptionControls" or "InputNonClientPointerSource" or "Microsoft.UI.Xaml.Controls.NavigationViewItem" or "ApplicationBar"
+                        || e.Name.LocalName is "TitleBar" or "TabItem" or "AppBar")
+                    .Select(R).Where(r => r.W > 0 && r.H > 0)
+                    .Select(r => r with { X = content.X, W = content.W }) // rows of the window
+                    .ToList();
+                return (new(content, bars), null);
+            }
+        }
+    }
+}
+
+/// <summary>Rev 3.10: the device metadata the sentinel's region needs, from the driver. Missing or malformed metadata is an
+/// error (a miss), never "no chrome".</summary>
+public static class ChromeMetadata
+{
+    static bool Num(IDictionary<string, object> m, string k, out double v)
+    {
+        v = 0;
+        return m.TryGetValue(k, out var o) && o is not null && double.TryParse(Convert.ToString(o, System.Globalization.CultureInfo.InvariantCulture), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v);
+    }
+
+    /// <summary>Android's <c>mobile: getSystemBars</c>: both bars must be described; a visible bar is chrome.</summary>
+    public static (IReadOnlyList<Rect> Bars, string? Error) AndroidSystemBars(object? result)
+    {
+        if (result is not IDictionary<string, object> m) return ([], "getSystemBars returned nothing");
+        var bars = new List<Rect>();
+        foreach (var k in new[] { "statusBar", "navigationBar" })
+        {
+            if (!m.TryGetValue(k, out var o) || o is not IDictionary<string, object> b) return ([], $"getSystemBars has no {k}");
+            if (!Num(b, "x", out var x) || !Num(b, "y", out var y) || !Num(b, "width", out var w) || !Num(b, "height", out var h)) return ([], $"getSystemBars' {k} is malformed");
+            var visible = !b.TryGetValue("visible", out var v) || v is not bool vb || vb;
+            if (visible && w > 0 && h > 0) bars.Add(new(x, y, w, h));
+        }
+        return (bars, null);
+    }
+
+    /// <summary>iOS's <c>mobile: deviceScreenInfo</c>: the status bar's size and the screen's scale, both required.</summary>
+    public static (Rect StatusBar, double Scale, string? Error) IosScreen(object? result)
+    {
+        if (result is not IDictionary<string, object> m) return (default, 0, "deviceScreenInfo returned nothing");
+        if (!Num(m, "scale", out var scale) || scale <= 0) return (default, 0, "deviceScreenInfo has no scale");
+        if (!m.TryGetValue("statusBarSize", out var o) || o is not IDictionary<string, object> sb || !Num(sb, "width", out var w) || !Num(sb, "height", out var h))
+            return (default, 0, "deviceScreenInfo has no statusBarSize");
+        return (new(0, 0, w, h), scale, null);
+    }
 }

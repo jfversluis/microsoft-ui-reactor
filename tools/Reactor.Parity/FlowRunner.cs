@@ -37,6 +37,9 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
         /// <summary>Rev 3.7: the theme sentinels' readings, and every checkpoint taken after a SetTheme.</summary>
         public IReadOnlyList<ThemeReading> ThemeReadings { get; init; } = [];
         public IReadOnlyList<SentinelMiss> SentinelMisses { get; init; } = [];
+
+        /// <summary>Rev 3.10: each counted sentinel reading's region, for the evidence.</summary>
+        public IReadOnlyList<string> SentinelRegions { get; init; } = [];
         public IReadOnlyList<string> PostSwitch { get; init; } = [];
 
         public SideOutcome Outcome => new(Error, FailedExpectations, Unsettled, Skipped, Diverged) { FailedStep = FailedStep, SetupFailure = SetupFailure };
@@ -150,7 +153,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                         break;
                 }
             }
-            return new(flow, captures, notes, failed, null) { Unsettled = unsettled, Skipped = skipped, ThemeReadings = readings, SentinelMisses = misses, PostSwitch = postSwitch };
+            return new(flow, captures, notes, failed, null) { Unsettled = unsettled, Skipped = skipped, ThemeReadings = readings, SentinelMisses = misses, PostSwitch = postSwitch, SentinelRegions = _region };
         }
         catch (Exception ex)
         {
@@ -176,7 +179,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                 FailedStep = at < steps.Count ? Steps.Label(at, steps[at]) : null,
                 // rev 3.7: a fixture that failed (theme, clock, launch configuration) is its own kind, never a port error
                 SetupFailure = ex switch { ThemeException => "theme", ClockException => "clock", LaunchConfigException => "launch", _ => null },
-                ThemeReadings = readings, SentinelMisses = misses, PostSwitch = postSwitch,
+                ThemeReadings = readings, SentinelMisses = misses, PostSwitch = postSwitch, SentinelRegions = _region,
             };
         }
     }
@@ -212,9 +215,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
         var read = new Dictionary<string, SentinelSample>(StringComparer.Ordinal);
         var missed = new List<(string, string)>();
         if (ThemeSentinelIds.Count == 0) return (read, missed);
-        (Rect Area, List<Rect> Chrome)? visible = null;
-        string? areaError = null;
-        try { visible = VisibleArea(); } catch (Exception ex) { areaError = $"the visible content area is unknown: {ex.Message.Split('\n')[0]}"; }
+        var (visible, areaError) = VisibleArea();
         foreach (var id in ThemeSentinelIds)
         {
             try
@@ -224,56 +225,65 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                 if (found[0] is not ITakesScreenshot el) { missed.Add((id, "no screenshot (the driver can't take an element's)")); continue; }
                 var bounds = new Rect(found[0].Location.X, found[0].Location.Y, found[0].Size.Width, found[0].Size.Height);
                 var img = RgbaImage.FromPng(el.GetScreenshot().AsByteArray);
-                var sample = ThemeSentinels.Sample(img) with { Bounds = bounds, SampleWidth = img.Width, SampleHeight = img.Height };
-                var why = areaError ?? SentinelRegion.Check(bounds, img.Width, img.Height, visible!.Value.Area, visible.Value.Chrome);
-                if (why is not null) { missed.Add((id, $"{why} (bounds {bounds.X:0},{bounds.Y:0} {bounds.W:0}×{bounds.H:0}, sample {img.Width}×{img.Height})")); continue; }
+                var sample = ThemeSentinels.Sample(img) with { Bounds = bounds, SampleWidth = img.Width, SampleHeight = img.Height, Scale = visible?.Scale };
+                var why = areaError ?? SentinelRegion.Check(bounds, img.Width, img.Height, visible!.Value.Scale, visible.Value.Layout.Content, visible.Value.Layout.Bars);
+                var at = $"bounds {bounds.X:0.#},{bounds.Y:0.#} {bounds.W:0.#}×{bounds.H:0.#}, sample {img.Width}×{img.Height}, scale {visible?.Scale?.ToString("0.##") ?? "?"}";
+                if (why is not null) { missed.Add((id, $"{why} ({at})")); continue; }
                 read[id] = sample;
+                _region.Add($"{id}: {at}; content {Fmt(visible!.Value.Layout.Content)}; chrome {string.Join(" ", visible.Value.Layout.Bars.Select(Fmt))}; gap to the chrome above {GapAbove(bounds, visible.Value.Layout.Bars):0.#}");
             }
             catch (WebDriverException ex) { missed.Add((id, $"no screenshot: {ex.Message.Split('\n')[0]}")); }
         }
         return (read, missed);
     }
 
-    /// <summary>Rev 3.9: the visible content area (the window, or the device's screen) and the chrome inside it — status,
-    /// navigation and tab bars — in the driver's element coordinates.</summary>
-    (Rect Area, List<Rect> Chrome) VisibleArea()
+    static string Fmt(Rect r) => $"{r.X:0.#},{r.Y:0.#} {r.W:0.#}×{r.H:0.#}";
+
+    static double GapAbove(Rect b, IReadOnlyList<Rect> bars) =>
+        bars.Where(c => c.Y + c.H <= b.Y + 0.5).Select(c => b.Y - (c.Y + c.H)).DefaultIfEmpty(double.NaN).Min();
+
+    /// <summary>Rev 3.9 evidence: each counted sentinel reading's region (bounds, sample, scale, content area, chrome).</summary>
+    readonly List<string> _region = [];
+
+    /// <summary>Rev 3.10: the visible content area and its chrome from the page source (<see cref="Chrome.Extract"/>), the
+    /// system bars from the driver (Android's <c>getSystemBars</c>, iOS's <c>deviceScreenInfo</c> status bar — required),
+    /// and the device scale established independently of any sample.</summary>
+    ((Chrome.Layout Layout, double? Scale)? Visible, string? Error) VisibleArea()
     {
-        static Rect Of(IWebElement e) => new(e.Location.X, e.Location.Y, e.Size.Width, e.Size.Height);
-        List<Rect> Xpath(string xpath) => d.FindElements(By.XPath(xpath)).Select(Of).Where(r => r.W > 0 && r.H > 0).ToList();
-        static object? G(IDictionary<string, object> m, string k) => m.TryGetValue(k, out var v) ? v : null;
-        static Rect Bar(object? o) => o is IDictionary<string, object> m && !Equals(G(m, "visible"), false)
-            ? new(Convert.ToDouble(G(m, "x") ?? 0), Convert.ToDouble(G(m, "y") ?? 0), Convert.ToDouble(G(m, "width") ?? 0), Convert.ToDouble(G(m, "height") ?? 0))
-            : default;
-        switch (p)
+        try
         {
-            case PlatformKind.Android:
+            var (layout, error) = Chrome.Extract(p, d.PageSource);
+            if (layout is null) return (null, $"the visible content area is unknown: {error}");
+            var bars = layout.Bars.ToList();
+            double? scale;
+            switch (p)
             {
-                var size = d.Manage().Window.Size;
-                var chrome = Xpath("//*[contains(@resource-id,'navigationlayout_appbar') or contains(@resource-id,'navigationlayout_toptabs') or contains(@resource-id,'navigationlayout_bottomtabs')]");
-                if (d.ExecuteScript("mobile: getSystemBars") is IDictionary<string, object> bars)
-                    foreach (var k in new[] { "statusBar", "navigationBar" }) if (Bar(G(bars, k)) is { W: > 0 } r) chrome.Add(r);
-                return (new(0, 0, size.Width, size.Height), chrome);
+                case PlatformKind.Android:
+                {
+                    var (system, e) = ChromeMetadata.AndroidSystemBars(d.ExecuteScript("mobile: getSystemBars"));
+                    if (e is not null) return (null, e);
+                    bars.AddRange(system);
+                    scale = 1; // UiAutomator2's bounds and screenshots are both physical pixels
+                    break;
+                }
+                case PlatformKind.Ios:
+                {
+                    var (status, s, e) = ChromeMetadata.IosScreen(d.ExecuteScript("mobile: deviceScreenInfo"));
+                    if (e is not null) return (null, e);
+                    bars.Add(status);
+                    scale = s;
+                    break;
+                }
+                case PlatformKind.MacCatalyst:
+                    scale = DeviceScale.Mac();
+                    break;
+                default:
+                    scale = DeviceScale.Windows();
+                    break;
             }
-            case PlatformKind.Ios:
-            {
-                var size = d.Manage().Window.Size;
-                var chrome = Xpath("//XCUIElementTypeTabBar | //XCUIElementTypeNavigationBar | //XCUIElementTypeToolbar");
-                if (d.ExecuteScript("mobile: deviceScreenInfo") is IDictionary<string, object> info && G(info, "statusBarSize") is IDictionary<string, object> sb)
-                    chrome.Add(new(0, 0, Convert.ToDouble(sb["width"]), Convert.ToDouble(sb["height"])));
-                return (new(0, 0, size.Width, size.Height), chrome);
-            }
-            case PlatformKind.MacCatalyst:
-            {
-                var window = d.FindElements(By.XPath("//XCUIElementTypeWindow")).Select(Of).OrderByDescending(r => r.W * r.H).First();
-                return (window, Xpath("//XCUIElementTypeTabBar | //XCUIElementTypeNavigationBar | //XCUIElementTypeToolbar"));
-            }
-            default:
-            {
-                var pos = d.Manage().Window.Position;
-                var size = d.Manage().Window.Size;
-                return (new(pos.X, pos.Y, size.Width, size.Height), Xpath("//TitleBar | //Tab | //*[@ClassName='NavigationViewItem']"));
-            }
+            return ((layout with { Bars = bars }, scale), null);
         }
+        catch (Exception ex) { return (null, $"the visible content area is unknown: {ex.Message.Split('\n')[0]}"); }
     }
 
     /// <summary>Rev 3.7, 3.8: ParityFixture reports the variant and mutant it launched with on a hidden element
