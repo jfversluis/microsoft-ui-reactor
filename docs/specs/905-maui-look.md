@@ -5801,20 +5801,31 @@ As §4.3:
       `WeakReference<TItemsView>`: `StructuredItemsViewController2.ViewWillLayoutSubviews` reads `ItemsView.Header`
       and threw a `NullReferenceException`.
 
-    `RemovedViews`' disconnect now holds the native, its superview (read by handle), the view and its visual-tree
-    descendants in `ReleasedPeers`. The holds of one turn form a batch. A main-queue block queued at the batch's first
+    A third path was found by the fixture's deterministic layout (PR #43's review): the removed list's controller. It is a
+    generic type, so its managed peer can't be constructed again, and once the disconnected handler and the controller's
+    peer were collected, the native's layout callback couldn't be marshaled.
+
+    `RemovedViews`' disconnect now holds the native, its superview (read by handle), the view, its visual-tree
+    descendants and their handlers in `ReleasedPeers`. The holds of one turn form a batch. A main-queue block queued at the batch's first
     hold closes it, so a later hold starts its own, and a block queued from that one releases it. Each held object
     therefore outlives at least two main-queue dispatches after its hold. No API orders a main-queue block after a
     given commit: UIKit commits at the end of a run-loop turn on iOS and from its update cycle on Mac Catalyst. The two
     dispatches spanned the commit in every measured run, but this is not a commit-boundary guarantee.
 
     Mutants, through `ReleasedPeersSeams.Mode` (`REACTOR_RELEASED_HOLD`): `natives` holds the natives and hosts only,
-    and the NRE returns; `none` holds nothing, and the host's marshal failure returns too. The nested fixture collects
-    in the render's own turn after each removal and after the re-render, and adds a second removal between the first
-    batch's two dispatches. So each mutant fails it on every run, without GC stress; the runs are in the ledger's round
-    3. Before the forced collections, on Mac CI (both registries ×15 each): with the hold, 0 of 60 runs crashed and 0 of
-    30 under 20 ms GC stress; the `natives` mutant crashed 7 of 30 and 30 of 30 under stress; without any hold, 15 of
-    15 failed on the host. Open item 1.
+    and the NRE returns; `none` holds nothing. The nested fixture does what the commit does, deterministically, in the
+    hold's window:
+    - one main-queue dispatch after Reactor disconnects an inner list (the batch's first dispatch has run, its second
+      hasn't), it collects;
+    - then it puts each detached native in the state a cell's growth leaves it in (MAUI's
+      `IPlatformMeasureInvalidationController.InvalidateMeasure(true)`) and lays it out.
+
+    A second removal (the lists shown until then) is laid out one dispatch later, past the first batch's release; this
+    is H1's case, where a batch shared across turns would already be gone. Every mutant fails it on every run, without
+    GC stress. Locally on Mac Catalyst, ×3 in both registries: the hold passed 6 of 6; `natives`, `none` and the shared
+    batch each crashed 6 of 6. On the iPhone, the hold passed 6 of 6, and `natives` and `none` failed their first
+    execution, which ended the app. The Mac CI runs are in the flake ledger's round 3. Before this fixture, the same mutants failed only some runs on Mac CI, under 20 ms GC
+    stress or by chance. Open item 1.
 
 #### 4.12.4 Tests and mutants
 
