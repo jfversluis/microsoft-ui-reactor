@@ -66,8 +66,8 @@ public static partial class Fixtures
         }
         Row("released");
         {
-            var uris = Enumerable.Range(0, n).Select(i => new global::Windows.Foundation.Uri($"https://example.com/{i}")).ToList();
-            Row($"+{n} WinRT objects (Windows.Foundation.Uri, CsWinRT references)");
+            var uris = Enumerable.Range(0, n).Select(_ => new global::Windows.Globalization.Calendar()).ToList();
+            Row($"+{n} WinRT objects (Windows.Globalization.Calendar, CsWinRT references)");
             GC.KeepAlive(uris);
         }
         Row("released");
