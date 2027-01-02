@@ -238,5 +238,15 @@ public class ReportMergeTests
         Assert.Equal(["a/c"], ReportMerge.Expected("app", PlatformKind.Windows, flows).Select(k => $"{k.Flow}/{k.Checkpoint}"));
         Assert.Equal(["theme"], FlowDiscovery.NotRunOn(flows, null, "MacCatalyst").Select(f => f.Name));
         Assert.Empty(FlowDiscovery.NotRunOn(flows, null, "ios"));
+
+        // rev 3.5: a flow not run on a platform fails like a skipped step unless the inventory names it with an approver
+        var skipped = FlowDiscovery.SkippedFlow("fixture", "Windows", flows[1]);
+        var approved = new GateChecks.SkipEntry("fixture", "Windows", "theme", "Flow", "theme not controlled", "owner");
+        var report = new Report(new("s", null, DateTimeOffset.UtcNow, "p", null, new Dictionary<string, string>(), new Dictionary<string, string>()),
+            [], [], [], [], []) { FlowFailures = [skipped] };
+        Assert.NotEmpty(GateChecks.Failures(report, []));
+        Assert.NotEmpty(GateChecks.Failures(report, [approved with { ApprovedBy = null }]));
+        Assert.NotEmpty(GateChecks.Failures(report, [approved with { Platform = "MacCatalyst" }]));
+        Assert.Empty(GateChecks.Failures(report, [approved]));
     }
 }

@@ -205,4 +205,34 @@ public class EvaluationTests
         Assert.False(book.ContainsKey(p2.HardHash));
         Assert.Equal("42", book[p1.HardHash].CalibrationRun);
     }
+
+    [Fact] // G4 (rev 3.5): with a book, the thresholds are resolved from the original's first capture, so the port's first
+           // retry decision already judges pixels. Mutant: resolving only at comparison time (the control: before Resolve
+           // there are no thresholds and a pixel-only mismatch would have allowed the retry).
+    public void BookThresholdsAreResolvedBeforeTheFirstRetryDecision()
+    {
+        var soft = new Dictionary<string, string>();
+        var hard = new Dictionary<string, string> { ["device"] = "pixel_7", ["os-runtime"] = "35", ["scale"] = "420", ["locale"] = "en-US", ["font-scale"] = "1.0", ["maui-version"] = "11.0.0", ["structural-masks"] = "v1:none" };
+        CaptureProfile Of(int w, int h) => ProfileBuilder.Build(hard, soft, w, h, "light", "Release");
+        var book = ThresholdsBook.Load(ThresholdsBook.Save([new ThresholdsEntry(Of(8, 8).HardHash, "Android", "42", Of(8, 8).Hard, new Thresholds(0, 0.01, 4, 0.05))]));
+        var pixels = new RunPixels(PixelMode.Uncalibrated, null, book, Of);
+        var pair = new CapturePair(Obs("15"), Obs("15"), () => RgbaImage.Solid(8, 8, 255, 255, 255), () => RgbaImage.Solid(8, 8, 0, 0, 0));
+        var all = Enum.GetValues<Oracle>().ToHashSet();
+        Assert.False(FlowEvaluation.AnyOracleFails([pair], M, all, pixels.Thresholds, "Android", [])); // the control
+
+        pixels.Resolve(8, 8);
+        Assert.Equal(PixelMode.Judged, pixels.Mode);
+        Assert.Equal("42", pixels.Entry!.CalibrationRun);
+        Assert.True(FlowEvaluation.AnyOracleFails([pair], M, all, pixels.Thresholds, "Android", []));
+        var sighting = "ForeignWindowException: cp: foreign window before the observation: dialog in UserNotificationCenter: “hosted-compute-agent” would like to find and connect to devices on your local network. ; ";
+        var c = Taxonomy.Classify(new ErrorEvent(sighting, Phase.Observe, "UserNotificationCenter"), new AppState(true, false));
+        Assert.False(FlowEvaluation.MayRetry(c, 0, Clean with { Error = sighting }, FlowEvaluation.AnyOracleFails([pair], M, all, pixels.Thresholds, "Android", [])));
+
+        // another profile stays uncalibrated, and the first capture fixes the profile for the run
+        var other = new RunPixels(PixelMode.Uncalibrated, null, book, Of);
+        other.Resolve(16, 16);
+        other.Resolve(8, 8);
+        Assert.Equal(PixelMode.Uncalibrated, other.Mode);
+        Assert.Null(other.Thresholds);
+    }
 }

@@ -1,1 +1,50 @@
-[]
+[
+  {
+    "app": "fixture",
+    "platform": "Windows",
+    "flow": "theme",
+    "step": "Flow",
+    "reason": "the theme flow is declared for Android and iOS only: the harness doesn't control the theme on Windows or Mac Catalyst (V-15's fail branch, an approved coverage record there)",
+    "approvedBy": null
+  },
+  {
+    "app": "fixture",
+    "platform": "MacCatalyst",
+    "flow": "theme",
+    "step": "Flow",
+    "reason": "the theme flow is declared for Android and iOS only: the harness doesn't control the theme on Windows or Mac Catalyst (V-15's fail branch, an approved coverage record there)",
+    "approvedBy": null
+  },
+  {
+    "app": "fixture-direct",
+    "platform": "Windows",
+    "flow": "theme",
+    "step": "Flow",
+    "reason": "the theme flow is declared for Android and iOS only: the harness doesn't control the theme on Windows or Mac Catalyst (V-15's fail branch, an approved coverage record there)",
+    "approvedBy": null
+  },
+  {
+    "app": "fixture-direct",
+    "platform": "MacCatalyst",
+    "flow": "theme",
+    "step": "Flow",
+    "reason": "the theme flow is declared for Android and iOS only: the harness doesn't control the theme on Windows or Mac Catalyst (V-15's fail branch, an approved coverage record there)",
+    "approvedBy": null
+  },
+  {
+    "app": "fixture-controls",
+    "platform": "Windows",
+    "flow": "theme",
+    "step": "Flow",
+    "reason": "the theme flow is declared for Android and iOS only: the harness doesn't control the theme on Windows or Mac Catalyst (V-15's fail branch, an approved coverage record there)",
+    "approvedBy": null
+  },
+  {
+    "app": "fixture-controls",
+    "platform": "MacCatalyst",
+    "flow": "theme",
+    "step": "Flow",
+    "reason": "the theme flow is declared for Android and iOS only: the harness doesn't control the theme on Windows or Mac Catalyst (V-15's fail branch, an approved coverage record there)",
+    "approvedBy": null
+  }
+]

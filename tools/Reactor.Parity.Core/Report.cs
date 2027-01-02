@@ -75,7 +75,11 @@ public sealed record FlowFailure(string App, string Platform, string Flow, strin
     public string? Cause { get; init; }
 }
 
-public sealed record ExceptionUse(string Name, string Kind, string Scope, string? ApprovedBy, bool Stale);
+public sealed record ExceptionUse(string Name, string Kind, string Scope, string? ApprovedBy, bool Stale)
+{
+    /// <summary>Rev 3.5: every place the exception applied, as <c>flow/checkpoint: element.field</c>.</summary>
+    public IReadOnlyList<string> Where { get; init; } = [];
+}
 
 public sealed record RetryRecord(string Where, string Signature, int Attempt, string LedgerRecord);
 
@@ -196,8 +200,8 @@ public static class ReportWriter
             sb.AppendLine("</table>");
         }
 
-        sb.AppendLine("<h2>Exceptions</h2><table><tr><th>name</th><th>kind</th><th>scope</th><th>approved by</th><th>stale</th></tr>");
-        foreach (var x in r.Exceptions) sb.AppendLine($"<tr class=\"{(x.Stale || x.ApprovedBy is null ? "failed" : "")}\"><td>{E(x.Name)}</td><td>{E(x.Kind)}</td><td>{E(x.Scope)}</td><td>{E(x.ApprovedBy)}</td><td>{(x.Stale ? "stale" : "")}</td></tr>");
+        sb.AppendLine("<h2>Exceptions</h2><table><tr><th>name</th><th>kind</th><th>scope</th><th>approved by</th><th>stale</th><th>applied at</th></tr>");
+        foreach (var x in r.Exceptions) sb.AppendLine($"<tr class=\"{(x.Stale || x.ApprovedBy is null ? "failed" : "")}\"><td>{E(x.Name)}</td><td>{E(x.Kind)}</td><td>{E(x.Scope)}</td><td>{E(x.ApprovedBy)}</td><td>{(x.Stale ? "stale" : "")}</td><td>{E(string.Join("; ", x.Where))}</td></tr>");
         sb.AppendLine("</table><h2>Retries and dismissals</h2><table><tr><th>where</th><th>signature</th><th>attempt</th><th>ledger record</th></tr>");
         foreach (var x in r.Retries) sb.AppendLine($"<tr><td>{E(x.Where)}</td><td>{E(x.Signature)}</td><td>{x.Attempt}</td><td><code>{E(x.LedgerRecord)}</code></td></tr>");
         sb.AppendLine("</table></body></html>");
@@ -210,9 +214,9 @@ public static class ReportWriter
 /// Images of different sizes render the original dimmed with a red frame.</summary>
 public static class DiffImage
 {
-    public static RgbaImage Render(RgbaImage original, RgbaImage port, int tol, IReadOnlyList<PixelRect>? masks = null, bool[]? excused = null)
+    public static RgbaImage Render(RgbaImage original, RgbaImage port, int tol, IReadOnlyList<PixelRect>? masks = null)
     {
-        var r = PixelDiff.Diff(original, port, tol, masks, excused, out var differing);
+        var r = PixelDiff.Diff(original, port, tol, masks, out var differing);
         int w = original.Width, h = original.Height;
         var o = new RgbaImage(w, h);
         var a = original.Pixels;
@@ -228,8 +232,6 @@ public static class DiffImage
                     continue;
                 }
                 if (!r.SizeMismatch && differing[y * w + x]) { o.Set(x, y, 255, 0, 0); continue; }
-                // PO10a: a pixel a standing difference excused, in amber
-                if (excused is not null && !r.SizeMismatch && excused[y * w + x]) { o.Set(x, y, 0xFF, 0xB0, 0x00); continue; }
                 var l = (byte)((a[i] * 30 + a[i + 1] * 59 + a[i + 2] * 11) / 300);
                 o.Set(x, y, l, l, l);
             }

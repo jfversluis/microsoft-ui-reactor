@@ -189,6 +189,11 @@ public static class FlowDiscovery
     /// <summary>The selected flows that don't run on <paramref name="platform"/>: each is a coverage record in the report.</summary>
     public static IEnumerable<DiscoveredFlow> NotRunOn(IEnumerable<DiscoveredFlow> flows, string? only, string platform) =>
         Select(flows, only).Where(f => !f.RunsOn(platform));
+
+    /// <summary>Rev 3.5: a flow not run on a platform is a skipped step named <c>Flow</c>, so it fails unless the skip
+    /// inventory names it with an approver (<see cref="GateChecks.Inventoried"/>).</summary>
+    public static FlowFailure SkippedFlow(string app, string platform, DiscoveredFlow f) =>
+        new(app, platform, f.Name, "flow", "skipped-step", "-:Flow");
 }
 
 public sealed record DiscoveredFlow(string Name, bool Diagnostic, Func<FlowBuilder, IReadOnlyList<Step>> Build)

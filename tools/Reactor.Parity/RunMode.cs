@@ -47,37 +47,19 @@ public static class RunMode
         else if (a.Optional("thresholds-book") is { } bookPath) { book = ThresholdsBook.Load(File.ReadAllText(bookPath)); pixelMode = PixelMode.Uncalibrated; }
         else if (a.Optional("thresholds") is { } th) { thresholds = JsonSerializer.Deserialize<Thresholds>(File.ReadAllText(th), ReportWriter.Json)!; pixelMode = PixelMode.Unversioned; }
         var (fpHard, fpSoft) = DeviceFingerprint.Collect(platform, a.Optional("udid"), a.Get("maui-version", "unknown"));
-        CaptureProfile? profile = null;
-        ThresholdsEntry? entry = null;
         var idiom = Enum.Parse<Idiom>(a.Get("idiom", platform is PlatformKind.Windows or PlatformKind.MacCatalyst ? "Desktop" : "Phone"), ignoreCase: true);
         // §5.3: a negative control runs with the other oracles ablated (--oracles text,state,…); pixels only when named.
         var enabled = a.Optional("oracles") is { } os
             ? os.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(o => Enum.Parse<Oracle>(o, ignoreCase: true)).ToHashSet()
             : Enum.GetValues<Oracle>().ToHashSet();
         if (!enabled.Contains(Oracle.Pixels)) { thresholds = null; book = null; pixelMode = PixelMode.Off; }
+        // the run's profile from its first capture (PX7); with a book, the thresholds calibrated for exactly it (G4: resolved
+        // from the original's first capture, before the port's first retry decision)
+        var pixels = new RunPixels(pixelMode, thresholds, book, (w, h) => ProfileBuilder.Build(fpHard, fpSoft, w, h,
+            ThemeControl.Controlled(platform) ? "light" : "system", GateChecks.ConfigurationOf(originalApp)));
         var known = a.Optional("known-missing") is { } kmPath ? KnownMissing.Load(File.ReadAllText(kmPath)) : [];
         var skipsPath = a.Get("skips", "parity/skip-inventory.json");
         var skipInventory = File.Exists(skipsPath) ? GateChecks.LoadSkips(File.ReadAllText(skipsPath)) : [];
-        // PO10a (rev 3.4): standing, owner-approved renderer differences, scoped by platform, theme and native role
-        var standingPath = a.Get("differences", "parity/differences.json");
-        var standing = File.Exists(standingPath) ? StandingDifferences.Parse(File.ReadAllText(standingPath)) : [];
-        var standingUse = standing.ToDictionary(e => e.Name, _ => (Checkpoints: 0, Pixels: 0), StringComparer.Ordinal);
-        bool[]? Excuse(Observer.Capture oc, Observer.Capture pc, RgbaImage oi, RgbaImage pi, int tol, bool count)
-        {
-            var applicable = StandingDifferences.Applicable(standing, platform.ToString(), oc.Theme, pc.Theme);
-            if (applicable.Count == 0 || !File.Exists(oc.Source) || !File.Exists(pc.Source)) return null;
-            var on = SourceParser.Parse(platform, File.ReadAllText(oc.Source), bundle);
-            var pn = SourceParser.Parse(platform, File.ReadAllText(pc.Source), bundle);
-            bool[]? all = null;
-            foreach (var e in applicable)
-            {
-                var (excused, per) = ColourOnly.Excuse(oi, pi, ColourOnly.Regions(platform, on, pn, e.NativeRoles), tol);
-                all ??= new bool[excused.Length];
-                for (var i = 0; i < excused.Length; i++) all[i] |= excused[i];
-                if (count) { var u = standingUse[e.Name]; standingUse[e.Name] = (u.Checkpoints + 1, u.Pixels + per.Values.Sum()); }
-            }
-            return all;
-        }
         var flows = FlowDiscovery.Discover(Assembly.LoadFrom(Path.GetFullPath(a.Get("flows"))));
         var only = a.Optional("flow");
 
@@ -90,8 +72,10 @@ public static class RunMode
         var failures = new List<FlowFailure>();
         var retries = new List<RetryRecord>();
         void Fail(string flow, string side, string kind, string detail) => failures.Add(new(appName, platform.ToString(), flow, side, kind, detail));
+        // rev 3.5: a flow restricted to other platforms is a skipped flow — a failure unless the skip inventory names it
+        // (step "Flow") with an approver, like a skipped step; then it's listed under coverage
         foreach (var f in FlowDiscovery.NotRunOn(flows, only, platform.ToString()))
-            coverage.Add(new(platform.ToString(), $"flow {f.Name}", CoverageKind.Uncovered, $"runs only on {string.Join(",", f.Platforms!)} (the flow's declared platforms)"));
+            failures.Add(FlowDiscovery.SkippedFlow(appName, platform.ToString(), f));
         foreach (var (name, build) in FlowDiscovery.Select(flows, only, platform.ToString()))
         {
             var steps = build(new FlowBuilder(idiom));
@@ -142,11 +126,9 @@ public static class RunMode
             bool OraclesFail(FlowRunner.Result r) => FlowEvaluation.AnyOracleFails(
                 r.Captures.Select(pc => (pc, oc: original.Captures.FirstOrDefault(oc => oc.Observation.Checkpoint == pc.Observation.Checkpoint)))
                     .Where(x => x.oc is not null)
-                    .Select(x => new CapturePair(x.oc!.Observation, x.pc.Observation, () => RgbaImage.Load(x.oc.Screenshot), () => RgbaImage.Load(x.pc.Screenshot))
-                    {
-                        Excuse = (oi, pi, tol) => Excuse(x.oc, x.pc, oi, pi, tol, count: false),
-                    }),
-                manifest, enabled, thresholds, platform.ToString(), known);
+                    .Select(x => new CapturePair(x.oc!.Observation, x.pc.Observation, () => RgbaImage.Load(x.oc.Screenshot), () => RgbaImage.Load(x.pc.Screenshot))),
+                manifest, enabled, pixels.Thresholds, platform.ToString(), known);
+            if (original.Captures.FirstOrDefault() is { } first) { var img = RgbaImage.Load(first.Screenshot); pixels.Resolve(img.Width, img.Height); }
             var port = Retried("port", portApp, portEnv, OraclesFail);
             if (port.Error is not null) notes.Add($"{name}: port: {port.Error}");
             // J1: every port failure is structured — an intermediate failed expectation fails the flow even when every
@@ -168,24 +150,16 @@ public static class RunMode
                 var oracles = Enum.GetValues<Oracle>().Where(x => x != Oracle.Pixels && enabled.Contains(x))
                     .Select(x => new OracleRow(x, !km.Remaining.Any(d => d.Oracle == x), km.Remaining.Where(d => d.Oracle == x).ToList())).ToList();
                 coverage.AddRange(cmp.Coverage.Select(g => new CoverageEntry(platform.ToString(), $"{g.Subject}.{g.Field}", CoverageKind.NotObserved, $"{name}/{oc.Observation.Checkpoint}")));
-                // the run's profile from its first capture (PX7); with a book, the thresholds calibrated for exactly it
-                if (profile is null)
-                {
-                    var first = RgbaImage.Load(oc.Screenshot);
-                    profile = ProfileBuilder.Build(fpHard, fpSoft, first.Width, first.Height,
-                        ThemeControl.Controlled(platform) ? "light" : "system", GateChecks.ConfigurationOf(originalApp));
-                    if (book is not null && book.TryGetValue(profile.HardHash, out var e)) { entry = e; thresholds = e.Thresholds; pixelMode = PixelMode.Judged; }
-                }
+                var judge = pixels.Thresholds;
                 PixelEvidence? px = null;
-                if (thresholds is not null)
+                if (judge is not null)
                 {
                     var oi = RgbaImage.Load(oc.Screenshot);
                     var pi = RgbaImage.Load(pc.Screenshot);
-                    var excused = Excuse(oc, pc, oi, pi, thresholds.Tol, count: true);
-                    var diff = PixelDiff.Diff(oi, pi, thresholds.Tol, null, excused, out _);
+                    var diff = PixelDiff.Diff(oi, pi, judge.Tol);
                     var diffPath = Path.Combine(outRoot, name, $"{oc.Observation.Checkpoint}.diff.png");
-                    DiffImage.Render(oi, pi, thresholds.Tol, null, excused).SavePng(diffPath);
-                    px = new(Path.GetRelativePath(outRoot, oc.Screenshot), Path.GetRelativePath(outRoot, pc.Screenshot), Path.GetRelativePath(outRoot, diffPath), diff, thresholds, PixelDiff.Judge(diff, thresholds));
+                    DiffImage.Render(oi, pi, judge.Tol).SavePng(diffPath);
+                    px = new(Path.GetRelativePath(outRoot, oc.Screenshot), Path.GetRelativePath(outRoot, pc.Screenshot), Path.GetRelativePath(outRoot, diffPath), diff, judge, PixelDiff.Judge(diff, judge));
                 }
                 var unsettled = port.Unsettled.Contains(oc.Observation.Checkpoint);
                 checkpoints.Add(new CheckpointReport(appName, platform.ToString(), name, oc.Observation.Checkpoint, oracles, px)
@@ -209,17 +183,14 @@ public static class RunMode
         if (clockNote.Length > 0) notesPrefix.Add(clockNote);
         var report = new Report(
             new(Environment.GetEnvironmentVariable("GITHUB_SHA") ?? "local", Environment.GetEnvironmentVariable("GITHUB_RUN_ID"), DateTimeOffset.UtcNow,
-                profile?.HardHash ?? "unknown", entry?.CalibrationRun, new Dictionary<string, string> { ["original"] = $"{originalApp} {string.Join(",", originalEnv.Values)}", ["port"] = $"{portApp} {string.Join(",", portEnv.Values)}" },
-                new Dictionary<string, string> { ["platform"] = platform.ToString(), ["configuration"] = GateChecks.ConfigurationOf(originalApp), ["portConfiguration"] = GateChecks.ConfigurationOf(portApp), ["theme"] = DeviceTheme.Fingerprint(platform), ["pixels"] = pixelMode, ["thresholdsProfile"] = entry?.Profile ?? "",
-                    ["thresholdsSource"] = a.Optional("thresholds-book") ?? a.Optional("thresholds") ?? (pixelMode == PixelMode.Measure ? "measure" : ""),
-                    ["profileFields"] = profile is null ? "" : string.Join("; ", profile.Hard.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => $"{k.Key}={k.Value}")), ["portMutant"] = a.Optional("port-mutant") ?? "", ["portApp"] = portApp, ["winInput"] = platform == PlatformKind.Windows ? Environment.GetEnvironmentVariable("PARITY_WIN_INPUT") ?? "mouse" : "n/a", ["notes"] = string.Join(" | ", notes), ["statusBar"] = statusBar ? string.Join(" | ", notesPrefix) : "not normalized (--no-status-bar)" }),
+                pixels.Profile?.HardHash ?? "unknown", pixels.Entry?.CalibrationRun, new Dictionary<string, string> { ["original"] = $"{originalApp} {string.Join(",", originalEnv.Values)}", ["port"] = $"{portApp} {string.Join(",", portEnv.Values)}" },
+                new Dictionary<string, string> { ["platform"] = platform.ToString(), ["configuration"] = GateChecks.ConfigurationOf(originalApp), ["portConfiguration"] = GateChecks.ConfigurationOf(portApp), ["theme"] = DeviceTheme.Fingerprint(platform), ["pixels"] = pixels.Mode, ["thresholdsProfile"] = pixels.Entry?.Profile ?? "",
+                    ["thresholdsSource"] = a.Optional("thresholds-book") ?? a.Optional("thresholds") ?? (pixels.Mode == PixelMode.Measure ? "measure" : ""),
+                    ["profileFields"] = pixels.Profile is null ? "" : string.Join("; ", pixels.Profile.Hard.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => $"{k.Key}={k.Value}")), ["portMutant"] = a.Optional("port-mutant") ?? "", ["portApp"] = portApp, ["winInput"] = platform == PlatformKind.Windows ? Environment.GetEnvironmentVariable("PARITY_WIN_INPUT") ?? "mouse" : "n/a", ["notes"] = string.Join(" | ", notes), ["statusBar"] = statusBar ? string.Join(" | ", notesPrefix) : "not normalized (--no-status-bar)" }),
             [new(appName, platform.ToString(), failed ? CellStatus.Failed : CellStatus.Passed)],
             coverage.GroupBy(c => (c.Platform, c.Subject, c.Kind))
                 .Select(g => new CoverageEntry(g.Key.Platform, g.Key.Subject, g.Key.Kind, $"{g.Count()} checkpoint(s), e.g. {g.First().Detail}"))
-                .OrderBy(c => c.Subject, StringComparer.Ordinal).ToList(), checkpoints,
-            standing.Select(e => new ExceptionUse(e.Name, $"standing {e.Kind}",
-                $"{string.Join(",", e.Platforms)} {e.Theme}; roles {string.Join(",", e.NativeRoles)}; {e.Reference}; applied at {standingUse[e.Name].Checkpoints} checkpoint(s), {standingUse[e.Name].Pixels} px excused",
-                $"{e.ApprovedBy} {e.ApprovedOn:yyyy-MM-dd}", Stale: false)).ToList(), retries) { FlowFailures = failures };
+                .OrderBy(c => c.Subject, StringComparer.Ordinal).ToList(), checkpoints, [], retries) { FlowFailures = failures };
         ReportWriter.Write(report, outRoot);
         foreach (var n in notes) Console.Error.WriteLine(n);
         Console.WriteLine($"{(failed ? "FAILED" : "passed")}: {checkpoints.Count(c => c.Passed)}/{checkpoints.Count} checkpoints; report in {outRoot}");

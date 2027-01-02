@@ -12,11 +12,7 @@ public sealed record SideOutcome(string? Error, IReadOnlyList<string> FailedExpe
 }
 
 /// <summary>One checkpoint captured by both sides, with its screenshots loaded on demand.</summary>
-public sealed record CapturePair(Observation Original, Observation Port, Func<RgbaImage>? OriginalImage = null, Func<RgbaImage>? PortImage = null)
-{
-    /// <summary>PO10a (rev 3.4): the pixels a standing difference excuses at this checkpoint, given both images.</summary>
-    public Func<RgbaImage, RgbaImage, int, bool[]?>? Excuse { get; init; }
-}
+public sealed record CapturePair(Observation Original, Observation Port, Func<RgbaImage>? OriginalImage = null, Func<RgbaImage>? PortImage = null);
 
 /// <summary>The run's pure decisions about a flow (spec 909 PF7, PK4; rev 3.2): which structured failures a side produced
 /// (J1), whether completed captures already show an assertion under every enabled oracle, pixels included (J2), and
@@ -62,13 +58,10 @@ public static class FlowEvaluation
             var cmp = ObservationComparer.Compare(pair.Original, pair.Port, manifest.Comparable(pair.Original, pair.Port), enabled.ToHashSet());
             if (KnownMissing.Apply(cmp.Differences, platform, known, []).Remaining.Count > 0) return true;
             if (enabled.Contains(Oracle.Pixels) && thresholds is not null && pair.OriginalImage is { } oi && pair.PortImage is { } pi
-                && Judge(oi(), pi(), pair.Excuse, thresholds) is false) return true;
+                && !PixelDiff.Judge(PixelDiff.Diff(oi(), pi(), thresholds.Tol), thresholds).Passed) return true;
         }
         return false;
     }
-
-    static bool Judge(RgbaImage a, RgbaImage b, Func<RgbaImage, RgbaImage, int, bool[]?>? excuse, Thresholds t) =>
-        PixelDiff.Judge(PixelDiff.Diff(a, b, t.Tol, null, excuse?.Invoke(a, b, t.Tol), out _), t).Passed;
 
     /// <summary>PK4 (rev 3.2): a sighting is retried only when it is allowlisted infrastructure, within the retry budget, and
     /// no assertion was observed in the attempt — no failed expectation, no unsettled capture, and every enabled oracle

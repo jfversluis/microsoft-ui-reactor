@@ -13,15 +13,7 @@ public sealed class ForeignWindowException(string message) : Exception(message);
 
 public static class Observer
 {
-    public sealed record Capture(Observation Observation, IReadOnlyList<string> Impostors, long SourceMs, long ReadMs, string Screenshot)
-    {
-        /// <summary>The theme the flow had set when this was captured (<c>light</c>/<c>dark</c> where controlled, else
-        /// <c>system</c>); PO10a's records are scoped by it.</summary>
-        public string Theme { get; init; } = "system";
-
-        /// <summary>The page source saved beside the screenshot.</summary>
-        public string Source => Path.ChangeExtension(Screenshot, ".xml");
-    }
+    public sealed record Capture(Observation Observation, IReadOnlyList<string> Impostors, long SourceMs, long ReadMs, string Screenshot);
 
     public static Capture Observe(AppiumDriver d, PlatformKind p, string checkpoint, ManifestFile manifestFile,
         ObservabilityMatrix matrix, string appPackage, string dir)

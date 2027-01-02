@@ -39,3 +39,23 @@ public static class ProfileBuilder
         return new(h, soft);
     }
 }
+
+/// <summary>A run's pixel judgement (K1, rev 3.5 G4): the mode, and the thresholds once the run's capture profile is
+/// known. With a book, the profile comes from the first capture's size, so <see cref="Resolve"/> must run as soon as the
+/// original has a capture — before the port's first retry decision, which judges pixels with <see cref="Thresholds"/>.</summary>
+public sealed class RunPixels(string mode, Thresholds? thresholds, IReadOnlyDictionary<string, ThresholdsEntry>? book, Func<int, int, CaptureProfile> profileOf)
+{
+    public string Mode { get; private set; } = mode;
+    public Thresholds? Thresholds { get; private set; } = thresholds;
+    public CaptureProfile? Profile { get; private set; }
+    public ThresholdsEntry? Entry { get; private set; }
+
+    /// <summary>Fixes the profile from the first capture's size (later calls are no-ops) and, with a book, takes the
+    /// thresholds calibrated for exactly that profile; a profile the book lacks stays <c>uncalibrated</c>.</summary>
+    public void Resolve(int width, int height)
+    {
+        if (Profile is not null) return;
+        Profile = profileOf(width, height);
+        if (book is not null && book.TryGetValue(Profile.HardHash, out var e)) { Entry = e; Thresholds = e.Thresholds; Mode = PixelMode.Judged; }
+    }
+}

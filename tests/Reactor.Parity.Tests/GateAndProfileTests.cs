@@ -70,6 +70,7 @@ public class GateAndProfileTests
         Assert.Equal(["c-label"], r.Used);
         Assert.Equal(["other"], r.Stale);
         Assert.Equal(["unapproved"], r.Rejected);
+        Assert.Equal([("c-label", "calc_c.Text")], r.Applied); // rev 3.5: where it applied, per element
         var wrongOracle = DifferenceRegistry.Apply([diffs[0] with { Oracle = Oracle.State }], "ios", [E("c-label", "calc_c")]);
         Assert.Single(wrongOracle.Remaining);
     }

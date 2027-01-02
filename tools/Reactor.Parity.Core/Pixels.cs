@@ -87,12 +87,7 @@ public static class PixelDiff
     public static DiffResult Diff(RgbaImage a, RgbaImage b, int tol, IReadOnlyList<PixelRect>? masks = null) =>
         Diff(a, b, tol, masks, out _);
 
-    public static DiffResult Diff(RgbaImage a, RgbaImage b, int tol, IReadOnlyList<PixelRect>? masks, out bool[] differing) =>
-        Diff(a, b, tol, masks, null, out differing);
-
-    /// <summary>With <paramref name="excused"/> (PO10a, rev 3.4): pixels a standing difference explains are compared but
-    /// never counted as differing.</summary>
-    public static DiffResult Diff(RgbaImage a, RgbaImage b, int tol, IReadOnlyList<PixelRect>? masks, bool[]? excused, out bool[] differing)
+    public static DiffResult Diff(RgbaImage a, RgbaImage b, int tol, IReadOnlyList<PixelRect>? masks, out bool[] differing)
     {
         if (a.Width != b.Width || a.Height != b.Height)
         {
@@ -114,7 +109,7 @@ public static class PixelDiff
                 var d = Math.Max(dr, Math.Max(dg, db));
                 sum += (dr + dg + db) / 3.0;
                 if (d > maxDelta) maxDelta = d;
-                if (d > tol && (excused is null || !excused[y * w + x])) { differing[y * w + x] = true; n++; }
+                if (d > tol) { differing[y * w + x] = true; n++; }
             }
         return new DiffResult(false, n, compared, LargestCluster(differing, w, h), compared == 0 ? 0 : sum / compared, maxDelta);
     }
