@@ -59,4 +59,11 @@ public static class Calibration
     /// <summary>§4.5: a ladder rung clears when it exceeds at least one threshold by 4×.</summary>
     public static bool RungClears(DiffResult rung, Thresholds t) =>
         rung.SizeMismatch || rung.Pct > 4 * t.MaxPct || rung.MaxCluster > 4 * t.MaxBlob || rung.MeanDelta > 4 * t.MaxMean;
+
+    /// <summary>§4.1: the control apps a profile's corpus lacks (a profile is recorded only with all of them).</summary>
+    public static IReadOnlyList<string> MissingApps(IEnumerable<string> calibrated, IEnumerable<string> required)
+    {
+        var have = calibrated.ToHashSet(StringComparer.Ordinal);
+        return required.Where(r => !have.Contains(r)).Order(StringComparer.Ordinal).ToList();
+    }
 }

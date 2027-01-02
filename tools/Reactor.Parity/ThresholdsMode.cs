@@ -11,6 +11,7 @@ public static class ThresholdsMode
     public static int Run(Args a)
     {
         var entries = new List<ThresholdsEntry>();
+        var required = a.Get("require-apps", string.Join(",", GateChecks.MandatoryApps)).Split(',', StringSplitOptions.RemoveEmptyEntries);
         var failed = false;
         var calibrations = a.Get("in").Split(',', StringSplitOptions.RemoveEmptyEntries)
             .SelectMany(root => Directory.EnumerateFiles(root, "calibration.json", SearchOption.AllDirectories))
@@ -25,6 +26,15 @@ public static class ThresholdsMode
             if (platforms.Count != 1 || errors.Count > 0)
             {
                 Console.Error.WriteLine($"profile {group.Key}: {(platforms.Count != 1 ? "mixed platforms" : $"{errors.Count} flow error(s)")}: left out");
+                failed = true;
+                continue;
+            }
+            // §4.1: the three control apps of a profile are one corpus — a run that calibrated only some of them never
+            // records the profile (runs 53210097334 and 53220181446 overwrote Android's with ParityFixture alone)
+            var missing = Calibration.MissingApps(docs.Select(c => c.Doc.RootElement.GetProperty("app").GetString() ?? ""), required);
+            if (missing.Count > 0)
+            {
+                Console.Error.WriteLine($"profile {group.Key} ({platforms[0]}): incomplete corpus, no calibration of {string.Join(", ", missing)}: left out");
                 failed = true;
                 continue;
             }

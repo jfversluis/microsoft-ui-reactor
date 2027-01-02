@@ -118,4 +118,11 @@ public class ClockFixtureTests
             Assert.Equal(TimeSpan.FromHours(h), zone.GetUtcOffset(DateTime.UtcNow.AddMonths(6)));
         }
     }
+
+    [Fact] // §4.1: a profile is recorded only with all three control apps (runs 53210097334, 53220181446 recorded ParityFixture alone)
+    public void AProfileNeedsEveryControlApp()
+    {
+        Assert.Empty(Calibration.MissingApps(["weathertwentyone", "fixture", "calculator", "fixture"], GateChecks.MandatoryApps));
+        Assert.Equal(["calculator", "weathertwentyone"], Calibration.MissingApps(["fixture"], GateChecks.MandatoryApps));
+    }
 }
