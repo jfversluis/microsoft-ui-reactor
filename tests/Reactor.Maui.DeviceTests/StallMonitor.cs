@@ -14,7 +14,8 @@ internal sealed class StallMonitor : IDisposable
     private readonly Thread _ui;
     private readonly Thread _ticker;
     private volatile bool _stop;
-    private readonly ManualResetEventSlim _stopped = new();
+    // One per monitor: Dispose cancels it, which ends both probes' waits (PR #43 verification round 1: no kernel handle per probe).
+    private readonly CancellationTokenSource _stopping = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly Lock _gate = new();
     private Stall _worstUi;
@@ -49,41 +50,73 @@ internal sealed class StallMonitor : IDisposable
 
     private void ProbeUi()
     {
-        while (!_stop)
+        try
         {
-            var done = new ManualResetEventSlim();
-            var before = Gc();
-            var at = _clock.Elapsed.TotalMilliseconds;
-            Microsoft.Maui.ApplicationModel.MainThread.BeginInvokeOnMainThread(done.Set);
-            // Bounded: a main thread that never answers is the supervisor's hang, not this witness's. A stop ends the wait: the
-            // runner disposes this monitor on the main thread, which can't answer the probe meanwhile (PR #43 review, M9).
-            WaitHandle.WaitAny([done.WaitHandle, _stopped.WaitHandle], 30_000);
-            if (_stop) return;
-            var ms = _clock.Elapsed.TotalMilliseconds - at;
-            var stall = Measure(at, ms, before);
-            lock (_gate)
+            while (!_stop)
             {
-                if (ms >= StallMs) _uiStalls++;
-                if (ms > _worstUi.Ms) _worstUi = stall;
+                // A slim event waits by spinning and a monitor: no kernel handle unless something asks for its WaitHandle.
+                var done = new ManualResetEventSlim();
+                var before = Gc();
+                var at = _clock.Elapsed.TotalMilliseconds;
+                Microsoft.Maui.ApplicationModel.MainThread.BeginInvokeOnMainThread(done.Set);
+                // Bounded: a main thread that never answers is the supervisor's hang, not this witness's. The stop ends the
+                // wait: the runner disposes this monitor on the main thread, which can't answer the probe meanwhile (PR #43
+                // review, M9).
+                try
+                {
+                    if (!done.Wait(30_000, _stopping.Token)) continue;
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                // Answered: nothing sets it again. An unanswered one is left to the collector (the main thread may still set it).
+                done.Dispose();
+                var ms = _clock.Elapsed.TotalMilliseconds - at;
+                var stall = Measure(at, ms, before);
+                lock (_gate)
+                {
+                    if (ms >= StallMs) _uiStalls++;
+                    if (ms > _worstUi.Ms) _worstUi = stall;
+                }
+                Thread.Sleep(16);
             }
-            _stopped.Wait(16);
+        }
+        finally
+        {
+            Release();
         }
     }
 
     private void ProbeTicks()
     {
-        while (!_stop)
+        try
         {
-            var before = Gc();
-            var at = _clock.Elapsed.TotalMilliseconds;
-            Thread.Sleep(10);
-            var late = _clock.Elapsed.TotalMilliseconds - at - 10;
-            var stall = Measure(at, late, before);
-            lock (_gate)
+            while (!_stop)
             {
-                if (late > _worstTick.Ms) _worstTick = stall;
+                var before = Gc();
+                var at = _clock.Elapsed.TotalMilliseconds;
+                Thread.Sleep(10);
+                var late = _clock.Elapsed.TotalMilliseconds - at - 10;
+                var stall = Measure(at, late, before);
+                lock (_gate)
+                {
+                    if (late > _worstTick.Ms) _worstTick = stall;
+                }
             }
         }
+        finally
+        {
+            Release();
+        }
+    }
+
+    // The token source is disposed by the last of the two probes and Dispose, whichever ends last: never waited for.
+    private int _users = 3;
+
+    private void Release()
+    {
+        if (Interlocked.Decrement(ref _users) == 0) _stopping.Dispose();
     }
 
     /// <summary>The GCs since this fixture started, as the runtime's events report them (see <see cref="GcEvents"/>).</summary>
@@ -111,8 +144,10 @@ internal sealed class StallMonitor : IDisposable
     /// <summary>Stops both probes without waiting for them: each ends at its next check (background threads, never joined).</summary>
     public void Dispose()
     {
+        if (_stop) return;
         _stop = true;
-        _stopped.Set();
+        _stopping.Cancel();
+        Release();
     }
 }
 

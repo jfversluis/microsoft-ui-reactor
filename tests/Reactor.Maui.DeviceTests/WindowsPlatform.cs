@@ -984,7 +984,15 @@ internal static class TouchInjector
     private static System.Diagnostics.Process? s_process;
     private static System.IO.MemoryMappedFiles.MemoryMappedFile? s_map;
     private static System.IO.MemoryMappedFiles.MemoryMappedViewAccessor? s_state;
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, TaskCompletionSource<string>> s_replies = new();
+    // The current injector process's pending replies: each process has its own, so a dead process's reader fails only its
+    // own, never its replacement's (PR #43 verification round 1).
+    private sealed class Pending
+    {
+        public readonly System.Collections.Concurrent.ConcurrentDictionary<long, TaskCompletionSource<string>> Replies = new();
+        public volatile CheckFailedException? Ended;
+    }
+
+    private static Pending s_pending = new();
     private static long s_ids;
     private static string? s_unavailable;
     private static nint s_job;
@@ -1056,7 +1064,8 @@ internal static class TouchInjector
                 why = s_unavailable = "the injector didn't start";
                 return false;
             }
-            new Thread(() => Replies(process)) { IsBackground = true, Name = "touch injector replies" }.Start();
+            var pending = s_pending = new Pending();
+            new Thread(() => Replies(process, pending)) { IsBackground = true, Name = "touch injector replies" }.Start();
             s_process = process;
             why = null;
             return true;
@@ -1064,7 +1073,7 @@ internal static class TouchInjector
     }
 
     // The injector's replies, until its output ends: then every pending reply fails (no await waits on a dead process).
-    private static void Replies(System.Diagnostics.Process process)
+    private static void Replies(System.Diagnostics.Process process, Pending pending)
     {
         try
         {
@@ -1075,11 +1084,11 @@ internal static class TouchInjector
                 if (parts[0] == "error")
                 {
                     var failure = new CheckFailedException($"the touch injector stopped gesture {id}: {(parts.Length > 2 ? parts[2] : "no reason")}");
-                    if (s_replies.TryRemove(id * 2, out var moved)) moved.TrySetException(failure);
-                    if (s_replies.TryRemove(id * 2 + 1, out var released)) released.TrySetException(failure);
+                    if (pending.Replies.TryRemove(id * 2, out var moved)) moved.TrySetException(failure);
+                    if (pending.Replies.TryRemove(id * 2 + 1, out var released)) released.TrySetException(failure);
                     continue;
                 }
-                if (s_replies.TryRemove(id * 2 + (parts[0] == "moved" ? 0 : 1), out var reply)) reply.TrySetResult(line);
+                if (pending.Replies.TryRemove(id * 2 + (parts[0] == "moved" ? 0 : 1), out var reply)) reply.TrySetResult(line);
             }
         }
         catch (Exception)
@@ -1087,8 +1096,9 @@ internal static class TouchInjector
             // The pipe broke: as an end of output.
         }
         var ended = new CheckFailedException($"the touch injector's process ended{(process.HasExited ? $" (exit code {process.ExitCode})" : "")}");
-        foreach (var key in s_replies.Keys)
-            if (s_replies.TryRemove(key, out var pending)) pending.TrySetException(ended);
+        pending.Ended = ended;
+        foreach (var key in pending.Replies.Keys)
+            if (pending.Replies.TryRemove(key, out var reply)) reply.TrySetException(ended);
     }
 
     private static void KillWithThisProcess(System.Diagnostics.Process process)
@@ -1219,8 +1229,18 @@ internal static class TouchInjector
         var id = Interlocked.Increment(ref s_ids);
         var moved = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var released = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        s_replies[id * 2] = moved;
-        s_replies[id * 2 + 1] = released;
+        lock (s_gate)
+        {
+            var pending = s_pending;
+            pending.Replies[id * 2] = moved;
+            pending.Replies[id * 2 + 1] = released;
+            // A process that already ended answers nothing: fail now (its reader has drained its replies).
+            if (pending.Ended is { } ended && pending.Replies.TryRemove(id * 2, out _) && pending.Replies.TryRemove(id * 2 + 1, out _))
+            {
+                moved.TrySetException(ended);
+                released.TrySetException(ended);
+            }
+        }
         var points = string.Join(' ', frames.SelectMany(f => f).Select(p => FormattableString.Invariant($"{p.X} {p.Y}")));
         Send(FormattableString.Invariant($"gesture {id} {stepMs} {frames[0].Length} {frames.Count} {(keep ? 1 : 0)} {(long)window} {points}"));
         // The moves, plus a kept gesture's 10 s hold cap (the injector's), plus slack for this app's stalls.

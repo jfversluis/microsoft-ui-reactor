@@ -10,8 +10,8 @@ using Windows.UI.Input.Preview.Injection;
 //     step after the last frame. Replies "moved <id> <maxGapMs> <qpc per frame…>" after the last move, and "released <id>
 //     <maxGapMs> <qpc>" after the release (the largest interval between two injections, press to release).
 //   up <id>   releases a kept gesture (its last frame is repeated every 16 ms until then, for at most 10 s).
-//   A gesture that can't go on (a bad command, an injection that threw, the app's window gone or no longer in front, the
-//   hold's 10 s cap) is released (cancelled once pressed) and answered "error <id> <reason>" instead of its later replies.
+//   A gesture that can't go on (a bad command, an injection that threw, no valid target window, the target gone, a window
+//   in front that isn't the target's or one it owns, no window in front for 3 checks, the hold's 10 s cap) is released (cancelled once pressed) and answered "error <id> <reason>" instead of its later replies.
 // Arguments: <app pid> <app window handle>. The injector ends, releasing any contact it holds, when its input ends (the
 // app closed it or died) or when the app's process exits; the app also puts it in a kill-on-close job object.
 // The shared memory "Local\ReactorTouchInjector-<parent pid>" holds the current gesture's id, press and release QPC, so
@@ -20,6 +20,7 @@ using Windows.UI.Input.Preview.Injection;
 [DllImport("user32.dll")] static extern bool IsWindow(nint window);
 [DllImport("user32.dll")] static extern nint GetForegroundWindow();
 [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint window, out uint processId);
+[DllImport("user32.dll")] static extern nint GetAncestor(nint window, uint flags);
 SetProcessDpiAwarenessContext(-4); // per-monitor aware v2: the points are physical pixels, as the app computes them
 
 var parent = args.Length > 0 ? args[0] : "0";
@@ -71,15 +72,24 @@ static InjectedInputTouchInfo Info(uint id, (int X, int Y) p, InjectedInputPoint
     TouchParameters = InjectedInputTouchParameters.Pressure | InjectedInputTouchParameters.Contact,
 };
 
-// Why the gesture can't go on now (null: it can): the app gone, its window gone or no longer in front.
-string? Stop(nint window)
+// Why the gesture can't go on now (null: it can; PR #43 verification round 1). The target is the gesture's window, or the
+// one given at start; without a valid one the gesture fails closed. The window in front must be the target's or one it
+// owns (a popup, a flyout: the same root owner) and belong to the app: another window of the app in front cancels too.
+// No window in front (an activation handing over) is unknown: it cancels only after MissingFrontLimit checks in a row.
+const int MissingFrontLimit = 3;
+const uint GA_ROOTOWNER = 3;
+string? Stop(nint window, ref int missingFront)
 {
     if (ending.IsCancellationRequested) return "the app is gone";
     if (window == 0) window = appWindow;
-    if (window == 0) return null;
-    if (!IsWindow(window)) return "the app's window is gone";
-    GetWindowThreadProcessId(GetForegroundWindow(), out var front);
-    return front == appPid ? null : "the app's window isn't in front";
+    if (window == 0 || !IsWindow(window)) return window == 0 ? "no target window" : "the app's window is gone";
+    var front = GetForegroundWindow();
+    if (front == 0)
+        return ++missingFront >= MissingFrontLimit ? $"no window in front for {MissingFrontLimit} checks" : null;
+    missingFront = 0;
+    GetWindowThreadProcessId(front, out var owner);
+    if (owner != appPid) return "another process's window is in front";
+    return GetAncestor(front, GA_ROOTOWNER) == GetAncestor(window, GA_ROOTOWNER) ? null : "another window of the app is in front";
 }
 
 void Reply(string line)
@@ -131,7 +141,8 @@ void Run(long id, string[] parts)
             frames[f][c] = (int.Parse(parts[at], System.Globalization.CultureInfo.InvariantCulture), int.Parse(parts[at + 1], System.Globalization.CultureInfo.InvariantCulture));
         }
     }
-    if (Stop(window) is { } before)
+    var missingFront = 0;
+    if (Stop(window, ref missingFront) is { } before)
     {
         Reply($"error {id} {before}");
         return;
@@ -173,7 +184,7 @@ void Run(long id, string[] parts)
         for (var f = 1; f < count; f++)
         {
             while (Stopwatch.GetElapsedTime(times[f - 1]).TotalMilliseconds < stepMs) Thread.Sleep(1);
-            if (Stop(window) is { } why)
+            if (Stop(window, ref missingFront) is { } why)
             {
                 Lift(cancel: true);
                 Reply($"error {id} {why} (frame {f})");
@@ -190,7 +201,7 @@ void Run(long id, string[] parts)
             var held = Stopwatch.GetTimestamp();
             while (true)
             {
-                string? why = Stop(window);
+                string? why = Stop(window, ref missingFront);
                 if (why is null && Stopwatch.GetElapsedTime(held).TotalMilliseconds > HoldCapMs) why = $"held past {HoldCapMs:0} ms";
                 if (why is not null)
                 {

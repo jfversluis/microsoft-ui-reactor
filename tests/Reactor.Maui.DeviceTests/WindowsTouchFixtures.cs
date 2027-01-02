@@ -20,13 +20,76 @@ public static partial class Fixtures
     [
         .. Renderers.Select(r => new Fixture($"Pinch_UIThreadBlocked_Windows [{r.Name}]", c => PinchUIThreadBlocked(c, r.Create()))),
         .. Renderers.Select(r => new Fixture($"Pinch_CollectionsMidGesture_Windows [{r.Name}]", c => PinchCollectionsMidGesture(c, r.Create()))),
+        new("Touch_InjectorWindowGuard_Windows", InjectorWindowGuard),
     ];
 
 #if !WINDOWS
     private static Task PinchUIThreadBlocked(FixtureContext c, ElementHandlerRegistry registry) => WinOnly();
 
     private static Task PinchCollectionsMidGesture(FixtureContext c, ElementHandlerRegistry registry) => WinOnly();
+
+    private static Task InjectorWindowGuard(FixtureContext c) => WinOnly();
 #else
+    /// <summary>
+    /// The touch injector's window guard (PR #43 verification round 1): a held gesture goes on while its window (or one it
+    /// owns) is in front and is cancelled, with an error reply, once another window of the app is. Positive control: the
+    /// same held gesture with the main window in front is released normally.
+    /// </summary>
+    private static async Task InjectorWindowGuard(FixtureContext c)
+    {
+        if (!TouchInjector.Available(out var why)) throw new SkipException($"the touch injector's process isn't used here ({why}): the guard is the injector's");
+        c.ShowNative(new Microsoft.Maui.Controls.VerticalStackLayout
+        {
+            Children = { new Microsoft.Maui.Controls.Label { Text = "guard", AutomationId = "guard-target", WidthRequest = 240, HeightRequest = 240, BackgroundColor = MColors.LightBlue } },
+        });
+        var view = await Loaded<IView>(c, "guard-target");
+        await c.Settle(300);
+        var element = view.Handler?.PlatformView as Microsoft.UI.Xaml.UIElement ?? throw new CheckFailedException("the view has no WinUI element");
+        var main = WinInput.WindowOf(element);
+        WinNative.POINT[][] Frames() => [.. Enumerable.Range(0, 8).Select(i => new[] { WinInput.ScreenPoint(element, new Microsoft.Maui.Graphics.Point(60 + i * 10, 120)) })];
+
+        // Proceeds: the main window in front through a 400 ms hold.
+        await WinNative.RequireFront(main, "touch input");
+        var kept = TouchInjector.Start(Frames(), 16, keep: true, main);
+        await kept.Moved();
+        await Task.Delay(400);
+        kept.Up();
+        var (_, releasedAt) = await kept.Released();
+        Check(releasedAt != 0, "with the main window in front, the held gesture is released normally (positive control)");
+
+        // Cancels: a second window of the app brought in front during the hold.
+        Microsoft.Maui.Controls.Window? second = null;
+        try
+        {
+            second = new Microsoft.Maui.Controls.Window(new Microsoft.Maui.Controls.ContentPage { Content = new Microsoft.Maui.Controls.Label { Text = "second" } }) { Title = "guard 2" };
+            Microsoft.Maui.Controls.Application.Current!.OpenWindow(second);
+            await c.WaitFor(() => second.Handler?.PlatformView is Microsoft.UI.Xaml.Window, "the second window", 10_000);
+            var other = WinRT.Interop.WindowNative.GetWindowHandle((Microsoft.UI.Xaml.Window)second.Handler!.PlatformView!);
+            await WinNative.RequireFront(main, "touch input");
+            var held = TouchInjector.Start(Frames(), 16, keep: true, main);
+            await held.Moved();
+            WinNative.SetForegroundWindow(other);
+            await c.WaitFor(() => WinNative.GetForegroundWindow() == other, "the second window in front", 5000);
+            string? error = null;
+            try
+            {
+                await held.Released();
+            }
+            catch (CheckFailedException e)
+            {
+                error = e.Message;
+            }
+            Note($"second window in front during the hold: {error ?? "released"}");
+            Check(error is not null && error.Contains("another window of the app is in front", StringComparison.Ordinal),
+                $"another window of the app in front cancels the held gesture: {error ?? "it was never cancelled"}");
+        }
+        finally
+        {
+            if (second is not null) Microsoft.Maui.Controls.Application.Current!.CloseWindow(second);
+            await c.Settle(500);
+        }
+    }
+
     /// <summary>
     /// The touch injector's process (the flake ledger, round 3): one full collection of 400 ms or more once the pinch is
     /// under way pauses every managed thread in this app, as the collections that landed in the Windows suite's gestures

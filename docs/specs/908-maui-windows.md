@@ -325,8 +325,12 @@ send their frames to this process, which paces and injects them (`InputInjector`
   `moved <id> <maxGapMs> <qpc…>` after the last move, then `released <id> <maxGapMs> <qpc>`.
 - `up <id>` releases a kept gesture. The injector repeats its last frame every 16 ms until then, for at most 10 s.
 - `error <id> <reason>` replaces a gesture's later replies. The injector sends it, releasing (cancelling) any contact,
-  when a command is bad, an injection throws, the window `<hwnd>` is gone or the foreground window isn't the app's, or
-  the hold reaches its 10 s cap.
+  when a command is bad, an injection throws, or the hold reaches its 10 s cap. It also sends it when a window check
+  fails. On every frame, the window in front must belong to the app and have the same root owner
+  (`GetAncestor(GA_ROOTOWNER)`) as `<hwnd>`, so the target's own popups pass and another window of the app doesn't. A
+  missing or invalid `<hwnd>` fails closed. No window in front, as during an activation handoff, counts as unknown
+  until 3 checks in a row (about 50 ms). `Touch_InjectorWindowGuard_Windows` covers both cases: a second app window in
+  front cancels a held gesture, and the main window in front lets it be released.
 
 A shared memory-mapped file, `Local\ReactorTouchInjector-<app pid>`, holds the current gesture's id, press QPC and
 release QPC, written before each event. The app reads whether the contacts are down, the frames injected so far and
@@ -336,7 +340,8 @@ current gesture.
 *Lifetime:*
 - the injector ends, releasing any contact it holds, when its stdin ends or the app's process exits;
 - the app puts it in a kill-on-close job object;
-- the app fails every pending reply if the injector's output ends, and bounds each wait.
+- the app fails the pending replies of an injector process whose output ends (that process's own, never its
+  replacement's), and bounds each wait.
 
 *Location and fallback:* `run.ps1` sets `REACTOR_TOUCH_INJECTOR` to its build. Without that variable, the app looks
 only at `tests\Reactor.Maui.DeviceTests.Injector\bin\<configuration>\net11.0-windows10.0.19041.0\`. When there is
