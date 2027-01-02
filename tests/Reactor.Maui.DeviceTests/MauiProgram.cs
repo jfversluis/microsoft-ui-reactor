@@ -13,9 +13,37 @@ public static class MauiProgram
 #if IOS || MACCATALYST
         // A managed exception that unwinds into Objective-C (a layout callback during Core Animation's commit, say) becomes
         // an NSException; on Mac Catalyst AppKit's handler for it traps, and the runtime's exception handling resumes the
-        // trap, so the app spins instead of crashing (CI: Flow_Walk's hang). It is logged first, for run.sh's hang report.
+        // trap, so the app spins instead of crashing (CI: Flow_Walk's hang, CollectionView_Nested_InnerListsLeaveTheOuterRows's).
+        // It is logged first, for run.sh's report. The test host only: on Mac Catalyst it aborts the process at once
+        // instead, so the supervisor reports a crash with this exception within seconds, not a hang 150 s later, and the
+        // suite goes on at the next fixture. What an app does with such an exception is its own choice.
+        MarshalDiagnostics.RecordLayouts();
+        // The nested-list fixture's mutants (flake ledger, round 3): REACTOR_RELEASED_HOLD=natives or none.
+        Microsoft.UI.Reactor.Maui.Handlers.ReleasedPeersSeams.Mode = Environment.GetEnvironmentVariable("REACTOR_RELEASED_HOLD") switch
+        {
+            "none" => Microsoft.UI.Reactor.Maui.Handlers.ReleasedHold.None,
+            "natives" => Microsoft.UI.Reactor.Maui.Handlers.ReleasedHold.Natives,
+            _ => Microsoft.UI.Reactor.Maui.Handlers.ReleasedHold.Full,
+        };
         ObjCRuntime.Runtime.MarshalManagedException += static (_, args) =>
+        {
             Console.WriteLine("REACTOR-MARSHALED-EXCEPTION " + args.Exception.ToString().ReplaceLineEndings(" | "));
+            try
+            {
+                if (MarshalDiagnostics.Explain(args.Exception) is { } explained) Console.WriteLine("REACTOR-MARSHALED-OBJECT " + explained);
+            }
+            catch (Exception error)
+            {
+                Console.WriteLine("REACTOR-MARSHALED-OBJECT unreadable: " + error.Message);
+            }
+#if MACCATALYST
+            if (Environment.GetEnvironmentVariable("REACTOR_MARSHALED_EXCEPTION_TRAP") != "1")
+            {
+                Console.WriteLine("REACTOR-MARSHALED-EXCEPTION-ABORT");
+                args.ExceptionMode = ObjCRuntime.MarshalManagedExceptionMode.Abort;
+            }
+#endif
+        };
 #endif
         var builder = MauiApp.CreateBuilder()
             .UseMauiApp<App>()
