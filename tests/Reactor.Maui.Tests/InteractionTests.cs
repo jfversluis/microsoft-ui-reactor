@@ -2511,8 +2511,13 @@ public sealed class InteractionTests : IDisposable
         Mount(false);
         // Each arm's least of five: amortized growth of shared tables (the state table holds other tests' views until a
         // collection) lands on whichever mount crosses a boundary, in either arm; a pair's difference kept that noise.
-        var perRow = (Enumerable.Range(0, 5).Min(_ => Mount(true)) - Enumerable.Range(0, 5).Min(_ => Mount(false))) / 50;
-        Assert.InRange(perRow, 0, 340);
+        // Re-measured at integration-4 (the flake ledger, round 4): 320–321 B, Debug and Release, alone and in the suite.
+        // A failure prints both arms' mounts, so a reading over the bound (357 once) can be told from a table's growth.
+        var reactor = Enumerable.Range(0, 5).Select(_ => Mount(true)).ToList();
+        var byHand = Enumerable.Range(0, 5).Select(_ => Mount(false)).ToList();
+        var perRow = (reactor.Min() - byHand.Min()) / 50;
+        Assert.True(perRow is >= 0 and <= 340,
+            $"{perRow} B a row; Reactor's mounts [{string.Join(", ", reactor)}], by hand [{string.Join(", ", byHand)}], gen0 collections {GC.CollectionCount(0)}");
     }
 
     [Fact]
