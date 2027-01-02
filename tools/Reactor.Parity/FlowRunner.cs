@@ -77,9 +77,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                         ThemeControl.Apply(p, th.Theme, DeviceTheme.Ops(p, Foreign.DeviceUdid)!);
                         // relaunched on both platforms (rev 3.5), so the app starts in that theme: the harness never
                         // exercises a runtime switch (named coverage loss loss:runtime-theme-switch)
-                        var key = p == PlatformKind.Android ? "appId" : "bundleId";
-                        d.ExecuteScript("mobile: terminateApp", new Dictionary<string, object> { [key] = appPackage });
-                        d.ExecuteScript("mobile: activateApp", new Dictionary<string, object> { [key] = appPackage });
+                        Sessions.Relaunch(d, p, appPackage, LaunchEnv);
                         Thread.Sleep(1500);
                         break;
                     }
@@ -137,6 +135,9 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
             };
         }
     }
+
+    /// <summary>The launch configuration (variant, mutant) the session started the app with; a relaunch keeps it.</summary>
+    public IReadOnlyDictionary<string, string> LaunchEnv { get; init; } = new Dictionary<string, string>();
 
     readonly Stopwatch _clock = Stopwatch.StartNew();
     TimeSpan Elapsed() => _clock.Elapsed;

@@ -137,5 +137,13 @@
       "step": "WaitFor(fx_push)",
       "cause": "NoSuchElementException"
     }
+  },
+  {
+    "name": "NC-theme-dark",
+    "mutant": "nc-theme-dark",
+    "oracle": "pixels",
+    "flow": "theme",
+    "platforms": ["android", "ios"],
+    "change": "fx_status red, only when the app launched in dark: V-15's theme mutant, and the control that SetTheme's relaunch keeps the launch configuration (rev 3.5)"
   }
 ]

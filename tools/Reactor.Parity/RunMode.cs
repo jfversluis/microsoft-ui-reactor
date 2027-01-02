@@ -91,7 +91,7 @@ public static class RunMode
                 try
                 {
                     d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
-                    return new FlowRunner(d, platform, manifest, matrix, bundle, dir).Run(name, steps);
+                    return new FlowRunner(d, platform, manifest, matrix, bundle, dir) { LaunchEnv = env }.Run(name, steps);
                 }
                 finally { Sessions.Close(d); }
             }

@@ -58,6 +58,33 @@ public static class Sessions
         if (Launched.TryGetValue(d, out var proc)) { try { proc.Kill(entireProcessTree: true); proc.WaitForExit(10000); } catch { } }
     }
 
+    /// <summary>The Android intent extras for a launch configuration (the fixture's variant and mutant).</summary>
+    public static IEnumerable<(string Key, string Value)> AndroidExtras(IReadOnlyDictionary<string, string> env) =>
+        new[] { ("PARITY_VARIANT", "variant"), ("PARITY_MUTANT", "mutant") }.Where(k => env.ContainsKey(k.Item1)).Select(k => (k.Item2, env[k.Item1]));
+
+    /// <summary>PF3 (rev 3.5): SetTheme's relaunch, with the session's launch configuration. A bare activate would start
+    /// the app without its variant and mutant (run 53220181446: the direct and Controls legs' dark checkpoints showed the
+    /// XAML variant, which the stale known-missing fx_tabs gave away).</summary>
+    public static void Relaunch(AppiumDriver d, PlatformKind p, string appId, IReadOnlyDictionary<string, string> env)
+    {
+        if (p == PlatformKind.Android)
+        {
+            var activity = ((OpenQA.Selenium.Appium.Android.AndroidDriver)d).CurrentActivity;
+            d.ExecuteScript("mobile: terminateApp", new Dictionary<string, object> { ["appId"] = appId });
+            d.ExecuteScript("mobile: startActivity", new Dictionary<string, object>
+            {
+                ["intent"] = activity.Contains('/') ? activity : $"{appId}/{(activity.StartsWith('.') ? appId + activity : activity)}",
+                ["extras"] = AndroidExtras(env).Select(e => new object[] { "s", e.Key, e.Value }).ToArray(),
+                ["wait"] = true,
+            });
+        }
+        else
+        {
+            d.ExecuteScript("mobile: terminateApp", new Dictionary<string, object> { ["bundleId"] = appId });
+            d.ExecuteScript("mobile: launchApp", new Dictionary<string, object> { ["bundleId"] = appId, ["environment"] = env.ToDictionary(k => k.Key, k => (object)k.Value) });
+        }
+    }
+
     /// <summary>PR1's reset before every launch (on by default; premises runs that measure a launch itself may turn it off).</summary>
     public static bool ResetBeforeLaunch { get; set; } = true;
 
@@ -96,8 +123,7 @@ public static class Sessions
                 o.AddAdditionalAppiumOption("enforceAppInstall", true); // PA4, as on iOS
                 o.AddAdditionalAppiumOption("systemPort", t.SystemPort);
                 o.AddAdditionalAppiumOption("uiautomator2ServerInstallTimeout", 120000);
-                var extras = string.Join(" ", new[] { ("PARITY_VARIANT", "variant"), ("PARITY_MUTANT", "mutant") }
-                    .Where(k => env.ContainsKey(k.Item1)).Select(k => $"--es {k.Item2} {env[k.Item1]}"));
+                var extras = string.Join(" ", AndroidExtras(env).Select(e => $"--es {e.Key} {e.Value}"));
                 if (extras.Length > 0) o.AddAdditionalAppiumOption("optionalIntentArguments", extras);
                 return new AndroidDriver(t.Server, o, TimeSpan.FromMinutes(6));
             case PlatformKind.MacCatalyst:

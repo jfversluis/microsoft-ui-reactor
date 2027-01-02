@@ -47,7 +47,7 @@ public static class CalibrateMode
                     try
                     {
                         d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
-                        var r = new FlowRunner(d, platform, manifest, matrix, bundle, Path.Combine(capturesRoot, name, $"{i:00}")).Run(name, build(new FlowBuilder(idiom)));
+                        var r = new FlowRunner(d, platform, manifest, matrix, bundle, Path.Combine(capturesRoot, name, $"{i:00}")) { LaunchEnv = env }.Run(name, build(new FlowBuilder(idiom)));
                         if (r.Error is not null) Fail($"{name} #{i}: {r.Error}");
                         foreach (var u in r.Unsettled) Fail($"{name} #{i}: {u} unsettled (PF5)");
                         foreach (var sk in r.Skipped) Fail($"{name} #{i}: step {sk} skipped (PF3)");

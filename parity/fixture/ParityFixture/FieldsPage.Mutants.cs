@@ -10,6 +10,9 @@ public partial class FieldsPage
         switch (Mutant.Current)
         {
             case "nc-checked-switch": Sw.IsToggled = true; break;
+            // V-15's theme mutant (rev 3.5): only in dark, so it is caught only if SetTheme's relaunch kept the launch
+            // configuration (variant and mutant) and the app really launched dark
+            case "nc-theme-dark" when Application.Current?.RequestedTheme == AppTheme.Dark: Status.TextColor = Colors.Red; break;
             case "nc-checked-checkbox": Ck.IsChecked = true; break;
             case "nc-selected-radio": Rb.IsChecked = true; break;
             case "nc-range-slider": Sl.Value = 0.4; break;
