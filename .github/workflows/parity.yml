@@ -340,7 +340,7 @@ jobs:
           if [ -f parity/apps/$APP/mutants/mutants.json ]; then parity/ci/build-mutants.sh parity/apps/$APP "$T/orig/maui-samples" "$PROJ_DIR" net11.0-windows10.0.19041.0 "$T/mutants"; fi
           dotnet build parity/apps/$APP/flows/Flows.csproj -c Release -nologo -v:q
           dotnet build tools/Reactor.Parity/Reactor.Parity.csproj -c Release -nologo -v:q
-          python3 -c "import json; a=json.load(open('parity/apps/$APP/app.json')); print(a['assembly']); print(a.get('clockHour',''))" > "$T/app-info.txt"
+          python3 -c "import json; a=json.load(open('parity/apps/$APP/app.json')); print(a['assembly']); print(a.get('clockHour','')); print(a['applicationId'])" > "$T/app-info.txt"
       - name: Appium and WinCore
         run: |
           New-Item -ItemType Directory -Force $env:RUNNER_TEMP\appium | Out-Null; cd $env:RUNNER_TEMP\appium
@@ -360,6 +360,7 @@ jobs:
           $common = @('--platform','windows','--harness-launch','--flows',$flows,'--manifest',"parity/apps/$env:APP/manifest.json",'--observability','parity/observability.json','--maui-version','11.0.0')
           $px = @($env:PIXEL_ARGS -split ' ' | Where-Object { $_ }); $cpx = @($env:CONTROL_PIXEL_ARGS -split ' ' | Where-Object { $_ })
           if ($clock) { $common += @('--clock-hour', $clock) }
+          $common += @('--bundle', $info[2]) # rev 3.11: the app's own id, never ParityFixture's default
           if ('${{ contains(format('{0} {1}', github.event.head_commit.message, inputs.tags), '[win-input:keyboard]') }}' -eq 'true') { $env:PARITY_WIN_INPUT = 'keyboard' }
           dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll run @common --original $exe --app-name $env:APP @px --out out/pc
           "PC: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt

@@ -27,7 +27,7 @@ public static class CalibrateMode
         {
             var n = int.Parse(a.Get("n", "10"));
             sessionCount = n;
-            var bundle = a.Get("bundle", "com.microsoft.reactor.parityfixture");
+            var bundle = LaunchConfig.Bundle(a.Optional("bundle"), FlowDiscovery.IsParityFixture(Assembly.LoadFrom(Path.GetFullPath(a.Get("flows")))), platform);
             var target = new Sessions.Target(new Uri(a.Get("server", "http://127.0.0.1:4723")), a.Get("original"), bundle, a.Optional("udid"), a.Optional("wdaurl"),
                 a.Optional("wdaport") is { } p ? int.Parse(p) : null, int.Parse(a.Get("systemport", "8221")));
             IReadOnlyDictionary<string, string> baseEnv = a.Optional("original-variant") is { } ov ? new Dictionary<string, string> { ["PARITY_VARIANT"] = ov } : new Dictionary<string, string>();

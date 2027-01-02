@@ -123,7 +123,8 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
                         var capture = ClockBracket.Capture(CheckClock, () =>
                         {
                             var masks = Array.Empty<PixelRect>(); // declared masks come with differences.md (PX5)
-                            var settle = Settle.Wait(new Settle.Probe(ManifestDigest, Screenshot, t => Thread.Sleep(t), Elapsed), masks, SettleBound);
+                            var settle = Settle.Wait(new Settle.Probe(ManifestDigest, Screenshot, t => Thread.Sleep(t), Elapsed), masks, SettleBound,
+                                p == PlatformKind.Windows ? Settle.WindowsQuiet : null);
                             if (!settle.Settled)
                             {
                                 // PF5 (rev 3.1, H5): an unsettled capture fails its checkpoint, with what kept changing

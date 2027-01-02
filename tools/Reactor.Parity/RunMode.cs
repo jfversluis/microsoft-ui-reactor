@@ -15,7 +15,9 @@ public static class RunMode
         Sessions.HarnessLaunch = a.Optional("harness-launch") is not null;
         var outRoot = Directory.CreateDirectory(a.Get("out")).FullName;
         var server = new Uri(a.Get("server", "http://127.0.0.1:4723"));
-        var bundle = a.Get("bundle", "com.microsoft.reactor.parityfixture");
+        var flowsAssembly = Assembly.LoadFrom(Path.GetFullPath(a.Get("flows")));
+        var fixtureFlows = FlowDiscovery.IsParityFixture(flowsAssembly);
+        var bundle = LaunchConfig.Bundle(a.Optional("bundle"), fixtureFlows, platform);
         Sessions.Target T(string app) => new(server, app, bundle, a.Optional("udid"), a.Optional("wdaurl"),
             a.Optional("wdaport") is { } p ? int.Parse(p) : null, int.Parse(a.Get("systemport", "8221")));
         var originalApp = a.Get("original");
@@ -55,10 +57,8 @@ public static class RunMode
         var known = a.Optional("known-missing") is { } kmPath ? KnownMissing.Load(File.ReadAllText(kmPath)) : [];
         var skipsPath = a.Get("skips", "parity/skip-inventory.json");
         var skipInventory = File.Exists(skipsPath) ? GateChecks.LoadSkips(File.ReadAllText(skipsPath)) : [];
-        var flowsAssembly = Assembly.LoadFrom(Path.GetFullPath(a.Get("flows")));
         var flows = FlowDiscovery.Discover(flowsAssembly);
         var sentinels = FlowDiscovery.ThemeSentinels(flowsAssembly);
-        var fixtureFlows = FlowDiscovery.IsParityFixture(flowsAssembly);
         var only = a.Optional("flow");
 
         // PX2, unless --no-status-bar (PC-sb's control: the clock must then make pixels fail across a minute boundary).

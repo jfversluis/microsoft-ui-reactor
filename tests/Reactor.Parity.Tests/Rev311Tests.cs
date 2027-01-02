@@ -128,3 +128,52 @@ public class AndroidDisplayTests
         Assert.NotNull(ChromeMetadata.AndroidDisplay(new Dictionary<string, object> { ["realDisplaySize"] = "0x2400" }).Error);
     }
 }
+
+public class BundleDefaultTests
+{
+    [Fact] // ParityFixture's id is the default only for ParityFixture's flows; another app names its own (Windows may not)
+    public void AnOriginalAppIsNeverTakenForTheFixture()
+    {
+        Assert.Equal(LaunchConfig.FixtureBundle, LaunchConfig.Bundle(null, fixtureFlows: true, PlatformKind.Windows));
+        Assert.False(LaunchConfig.MustVerify(false, LaunchConfig.Bundle(null, fixtureFlows: false, PlatformKind.Windows)));
+        Assert.Equal("com.companyname.calculator", LaunchConfig.Bundle("com.companyname.calculator", fixtureFlows: false, PlatformKind.Windows));
+        Assert.Throws<ArgumentException>(() => LaunchConfig.Bundle(null, fixtureFlows: false, PlatformKind.Ios));
+    }
+}
+
+public class SettleQuietTests
+{
+    // a page whose scroll indicator holds for 1 s, then fades out over the next second (WinUI's, run 53327281615)
+    static Settle.Probe Fading(Func<TimeSpan> now, Action<TimeSpan> advance) => new(() => "s", () =>
+    {
+        var t = now().TotalSeconds;
+        var i = RgbaImage.Solid(8, 8, 244, 244, 244);
+        var shade = t < 1 ? 135 : t < 2 ? (byte)(135 + (t - 1) * 109) : 244;
+        if (shade < 244) i.Set(7, 3, (byte)shade, (byte)shade, (byte)shade);
+        return i;
+    }, advance, now);
+
+    static (Settle.Result R, RgbaImage Final) Run(TimeSpan? quiet)
+    {
+        var now = TimeSpan.Zero;
+        var probe = Fading(() => now, d => now += d);
+        var r = Settle.Wait(probe, [], TimeSpan.FromSeconds(10), quiet);
+        return (r, probe.Screenshot());
+    }
+
+    [Fact] // 250 ms apart, the two frames match while the indicator still holds: "settled" on a transient
+    public void ShortFramesSettleOnTheTransient()
+    {
+        var (r, final) = Run(null);
+        Assert.True(r.Settled);
+        Assert.True(r.Took < TimeSpan.FromSeconds(1));
+    }
+
+    [Fact] // Windows' quiet gap: the indicator must be gone before the page counts as settled
+    public void TheQuietGapOutlastsTheIndicator()
+    {
+        var (r, _) = Run(Settle.WindowsQuiet);
+        Assert.True(r.Settled);
+        Assert.True(r.Took >= TimeSpan.FromSeconds(2), $"settled at {r.Took}");
+    }
+}

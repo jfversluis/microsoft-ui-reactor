@@ -159,7 +159,13 @@ public static class Settle
 
     public static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(250);
 
-    public static Result Wait(Probe p, IReadOnlyList<PixelRect> masks, TimeSpan bound)
+    /// <summary>Rev 3.11: Windows' screenshots are this far apart. WinUI's scroll indicator holds, then fades out seconds
+    /// after a page appears, so two frames 250 ms apart matched mid-transient (run 53327281615: ParityFixture's list
+    /// captured with the indicator shown, half-faded and gone across ten sessions).</summary>
+    public static readonly TimeSpan WindowsQuiet = TimeSpan.FromSeconds(3);
+
+    /// <param name="quiet">The gap between the two screenshots that must match (default <see cref="Interval"/>).</param>
+    public static Result Wait(Probe p, IReadOnlyList<PixelRect> masks, TimeSpan bound, TimeSpan? quiet = null)
     {
         int reads = 0, shots = 0;
         var start = p.Elapsed();
@@ -175,7 +181,7 @@ public static class Settle
             var next = p.Source(); reads++;
             if (next != last) { changed = Changes(last, next); last = next; pixels = null; continue; }
             var a = p.Screenshot(); shots++;
-            p.Sleep(Interval);
+            p.Sleep(quiet ?? Interval);
             var b = p.Screenshot(); shots++;
             var d = PixelDiff.Diff(a, b, tol: 0, masks, out var differing);
             if (!d.SizeMismatch && d.DiffPixels == 0) return new(true, "settled", reads, shots, p.Elapsed() - start);

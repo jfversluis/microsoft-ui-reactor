@@ -187,6 +187,15 @@ public static class LaunchConfig
     /// is, so a <c>--bundle</c> override can't skip it.</summary>
     public static bool MustVerify(bool fixtureFlows, string bundleId) => fixtureFlows || IsFixture(bundleId);
 
+    /// <summary>Rev 3.11: the app's bundle id when <c>--bundle</c> isn't given — ParityFixture's only for ParityFixture's
+    /// flows. Another app must name its own (Windows, whose sessions launch an executable, may leave it empty), else an
+    /// original app would be taken for the fixture and its launch verified (run 53327281615: Windows' Calculator and
+    /// WeatherTwentyOne failed on a missing <c>parity_launch</c>).</summary>
+    public static string Bundle(string? given, bool fixtureFlows, PlatformKind platform) =>
+        given ?? (fixtureFlows ? FixtureBundle
+            : platform == PlatformKind.Windows ? ""
+            : throw new ArgumentException("--bundle is required for an app other than ParityFixture"));
+
     /// <summary>What ParityFixture must report for a launch environment: its variant (default xaml) and mutant (default none).</summary>
     public static string Expected(IReadOnlyDictionary<string, string> env) =>
         Describe(env.GetValueOrDefault("PARITY_VARIANT") ?? "xaml", env.GetValueOrDefault("PARITY_MUTANT"));
