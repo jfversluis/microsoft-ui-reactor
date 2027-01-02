@@ -96,10 +96,12 @@ public static class CalibrateMode
         return result.Failure is null && result.Unstable.Count == 0 && errors.Count == 0 ? 0 : 1;
     }
 
-    /// <summary>captures/&lt;flow&gt;/&lt;NN&gt;/&lt;checkpoint&gt;.png → checkpoint "&lt;prefix&gt;&lt;flow&gt;/&lt;checkpoint&gt;"</summary>
+    /// <summary>captures/&lt;flow&gt;/&lt;NN&gt;/&lt;checkpoint&gt;.png → checkpoint "&lt;prefix&gt;&lt;flow&gt;/&lt;checkpoint&gt;". The settle
+    /// diagnostics' frames (<c>.unsettled-a/-b.png</c>) are not captures; a run that captured nothing has none.</summary>
     internal static Dictionary<string, IReadOnlyList<RgbaImage>> Captures(string capturesRoot, string prefix) =>
-        Directory.EnumerateFiles(capturesRoot, "*.png", SearchOption.AllDirectories)
-            .Where(f => !f.EndsWith(".diff.png", StringComparison.Ordinal) && !f.EndsWith(".raw.png", StringComparison.Ordinal))
+        (Directory.Exists(capturesRoot) ? Directory.EnumerateFiles(capturesRoot, "*.png", SearchOption.AllDirectories) : [])
+            .Where(f => !f.EndsWith(".diff.png", StringComparison.Ordinal) && !f.EndsWith(".raw.png", StringComparison.Ordinal)
+                && !f.EndsWith(".unsettled-a.png", StringComparison.Ordinal) && !f.EndsWith(".unsettled-b.png", StringComparison.Ordinal))
             .GroupBy(f => $"{prefix}{Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(f)))}/{Path.GetFileNameWithoutExtension(f)}")
             .ToDictionary(g => g.Key, g => (IReadOnlyList<RgbaImage>)g.Order(StringComparer.Ordinal).Select(RgbaImage.Load).ToList());
 }

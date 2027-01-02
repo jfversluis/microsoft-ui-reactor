@@ -106,6 +106,10 @@ public class EvaluationTests
         Assert.Null(ThemeControl.Parse(PlatformKind.Windows, "ERROR: The system was unable to find the specified registry key or value."));
         Assert.Equal(Theme.Dark, ThemeControl.Parse(PlatformKind.MacCatalyst, "Dark\n"));
         Assert.Equal(Theme.Light, ThemeControl.Parse(PlatformKind.MacCatalyst, "light"));
+        // an absent AppleInterfaceStyle is light, in both messages defaults uses; any other failure stays one
+        Assert.Equal((0, "light"), ThemeControl.MacDefaultsAbsent((1, "Error: Could not find key 'AppleInterfaceStyle' in domain 'kCFPreferencesAnyApplication'.\nDefaults have not been changed."), "light"));
+        Assert.Equal((0, "light"), ThemeControl.MacDefaultsAbsent((1, "The domain/default pair of (kCFPreferencesAnyApplication, AppleInterfaceStyle) does not exist"), "light"));
+        Assert.Equal((1, "Permission denied"), ThemeControl.MacDefaultsAbsent((1, "Permission denied"), "light"));
     }
 
     [Fact] // rev 3.5: Windows' and Mac's theme is the signed-in user's setting, so the harness touches it only on a CI runner

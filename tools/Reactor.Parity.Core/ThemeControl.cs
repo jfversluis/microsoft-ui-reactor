@@ -47,6 +47,12 @@ public static class ThemeControl
     public static bool Controlled(PlatformKind platform, bool onCiRunner) =>
         platform is PlatformKind.Android or PlatformKind.Ios || (onCiRunner && platform is PlatformKind.Windows or PlatformKind.MacCatalyst);
 
+    /// <summary>`defaults` exits 1 when AppleInterfaceStyle is absent, which is light: "Could not find key …" (delete and
+    /// read on current macOS, run 53244691588) or "… does not exist" (older read). Anything else stays a failure.</summary>
+    public static (int Exit, string Output) MacDefaultsAbsent((int Exit, string Output) r, string asLight) =>
+        r.Exit != 0 && (r.Output.Contains("Could not find key", StringComparison.OrdinalIgnoreCase) || r.Output.Contains("does not exist", StringComparison.OrdinalIgnoreCase))
+            ? (0, asLight) : r;
+
     /// <summary>A CI runner: <c>CI=true</c> or <c>GITHUB_ACTIONS=true</c>.</summary>
     public static bool OnCiRunner =>
         string.Equals(Environment.GetEnvironmentVariable("CI"), "true", StringComparison.OrdinalIgnoreCase)

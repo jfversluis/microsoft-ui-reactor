@@ -26,9 +26,7 @@ public static class DeviceTheme
 
     const string Personalize = @"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 
-    /// <summary>`defaults` exits 1 when the key doesn't exist, which for AppleInterfaceStyle is light.</summary>
-    static (int, string) Absent((int Exit, string Output) r, string asLight) =>
-        r.Exit != 0 && r.Output.Contains("does not exist", StringComparison.OrdinalIgnoreCase) ? (0, asLight) : r;
+    static (int, string) Absent((int Exit, string Output) r, string asLight) => ThemeControl.MacDefaultsAbsent(r, asLight);
 
     static string[] Adb(string? udid) => udid is null ? [] : ["-s", udid];
 
