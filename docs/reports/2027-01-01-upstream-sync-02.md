@@ -214,11 +214,11 @@ lines). The two copies are byte-identical.
 
 | Check | Result |
 | --- | --- |
-| `Reactor.Maui.slnx` Release, clean bin/obj, at `91f3d68ba` | 0 warnings, 0 errors (warnings as errors) |
+| `Reactor.Maui.slnx` Release, clean bin/obj, at `91f3d68ba` and at `71338b4be` (D2) | 0 warnings, 0 errors (warnings as errors) each time |
 | `tests/Reactor.Maui.Tests` | 2721/2721 (integration-3: 2721/2721) |
-| `tests/Reactor.Maui.Engine.Tests` | 94/94 (integration-3: 92; +2 from this sync) |
+| `tests/Reactor.Maui.Engine.Tests` | 95/95 at the D2 head (integration-3: 92; +3 from this sync) |
 | `tests/Reactor.Maui.Wrappers.Tests` (incl. the WinUI corpus, byte-identical to upstream's generator) | 149/149 |
-| Neutral core tests (scratch host on macOS) | 47/47, including `RenderEffectPhaseTests`, the 2 dirty-only tests and the attempt test (each mutation-checked) |
+| Neutral core tests (scratch host on macOS) | 50/50, including `RenderEffectPhaseTests`, the 2 dirty-only tests, the attempt test and the 3 effect-order tests (each mutation-checked) |
 | WinUI type-check, `src/Reactor` and `tests/Reactor.Tests` Release | 0 diagnostics (positive control: without the `NotNull` that `a5342eba3` added, CS8604 is reported, as it was on Windows) |
 | WinUI type-check, `tests/Reactor.AppTests.Host` Release | only the 2 `.xaml.cs` errors the Mac always gives |
 
@@ -228,23 +228,25 @@ joins the `GlobalLookState` collection, and the three WM tests ensure an `Applic
 
 ### 7.2 Device suites (`tests/Reactor.Maui.DeviceTests/run.sh`, `REACTOR_DEVICE_TEST_TIMEOUT=5000`, under `BENCH_EXCLUSIVE`)
 
-The MAUI product code these runs test (`7c3e8b239`) differs from the head only by the two review fixes (§2.3): a
-no-op `BeginAttempt` on MAUI's kernel host and the render-scope restore, which only WinUI's strings read. Apple CI and
-the Windows gate ran at the head (§7.4).
+Two rounds: r1 at `7c3e8b239`, before the review fixes and D2; r2 at `71338b4be`, the head's MAUI code, after D2
+(MAUI's effect order), on clean bin/obj. Passed / skipped / failed:
 
-| Device | Default suite | Interop leg (`ReactorInterop=true`) |
-| --- | --- | --- |
-| Android, emulator-5560 (API 36 Play Store image) | 383 passed / 83 skipped / 1 failed (`Desktop_TabOrder_Android`, below) | the app crashes at launch on this image (below); on an API 35 image: **21 / 2 / 0** (the 2 are the Google Maps fixtures, which skip on Android without a key) |
-| iPhone 18 Pro simulator, iOS 27.2 (host gesture driver) | **384 / 83 / 0** | **23 / 0 / 0** |
-| iPad, iOS 27.2 (host gesture driver) | 395 / 71 / 1 (`Interaction_DragDrop_WindowObserver`, below) | **23 / 0 / 0** |
-| Mac Catalyst | 370 / 96 / 1 (`Desktop_TabOrder_Apple`, below) | **23 / 1 / 0** |
+| Device | r1 default | r2 default | r1 interop | r2 interop (`ReactorInterop=true`) |
+| --- | --- | --- | --- | --- |
+| Android, emulator-5560 (API 36 Play Store image) | 383 / 83 / 1 (`Desktop_TabOrder_Android`) | 383 / 83 / 1 (the same) | on an API 35 image **21 / 2 / 0** | on an API 35 image **21 / 2 / 0** |
+| iPhone 18 Pro, iOS 27.2 (host gesture driver) | **384 / 83 / 0** | **384 / 83 / 0** | **23 / 0 / 0** | **23 / 0 / 0** |
+| iPad, iOS 27.2 (host gesture driver) | 395 / 71 / 1 (`Interaction_DragDrop_WindowObserver`) | **396 / 71 / 0** | **23 / 0 / 0** | **23 / 0 / 0** |
+| Mac Catalyst | 370 / 96 / 1 (`Desktop_TabOrder_Apple`) | 370 / 96 / 1 (the same) | **23 / 1 / 0** | **23 / 1 / 0** |
+
+The interop leg's 2 Android skips are the Google Maps fixtures, which skip on Android without a key. D2 changed no
+count: every suite passed the same fixtures before and after it.
 
 Each failure was rerun alone, at this head and at integration-3, on the same device:
 
 - **`Interaction_DragDrop_WindowObserver`** (iPad): it asserts that the host gesture driver retried no more landings
   with the window observer on than off, and the full run had one retry with it on. Alone: 2/2 passed at the head and
   2/2 at integration-3, with 0 retries each. A driver flake.
-- **`Desktop_TabOrder_Apple`** (Mac): "Tab ×4 from e4: e4 e4 e4 e4 e4", so no Tab reached the app. The Mac's screen
+- **`Desktop_TabOrder_Apple`** (Mac, r1 and r2): "Tab ×4 from e4: e4 e4 e4 e4 e4", so no Tab reached the app. The Mac's screen
   was locked during the run (`CGSSessionScreenIsLocked`), so the app couldn't become active; the menu-bar fixture
   skips for the same reason, but this one has no such guard. Alone, with the screen still locked, it fails identically
   at integration-3. Environment.
@@ -256,10 +258,10 @@ Each failure was rerun alone, at this head and at integration-3, on the same dev
   submission instead of two, or an IME reset after "ab". Alone, over the evening: 5 failures in 31 runs of this head's
   tree, all while other device suites or builds were running on the Mac, and 0 in 39 runs of the same code built
   elsewhere: 24 of the bare merge `b900f6bae`, 8 of the merge plus this head's MAUI change, and 7 of integration-3. In
-  the last, quiet round all three trees passed 8/8, the head's tree included. This head's only MAUI runtime change
-  since the merge is `FlushRenderEffects` in the kernel host, which returns at once for this fixture (none of its
-  components uses a render-effect hook), and the merge-plus-that-change tree passed 8/8. So this is input timing under
-  load, not this sync's code; the fixture's key-injection leg is a candidate for the known-flake list.
+  the last, quiet round all three trees passed 8/8, the head's tree included. The full-suite failure (r1 and r2, both
+  "t1 typed [a, ab, , b, ]; submitted [b]") then reproduced exactly in **integration-3's full Android suite on the same
+  AVD** (383 / 83 / 1). So this is this AVD's input timing in a long run and under load, not this sync's code; the
+  fixture's key-injection leg is a candidate for the known-flake list.
 
 The iPhone simulator `FBB64EA5` no longer exists (its iOS 27.0 runtime is gone). These runs use a new iPhone 18 Pro
 simulator on iOS 27.2, "Reactor iPhone (sync2)" `6B8971B9`, with WDA on 8113. The Android emulator is a new API 36 AVD
@@ -268,7 +270,7 @@ with `ios.log` deleted before it started.
 
 ### 7.3 Shipping gate (`tests/Reactor.Maui.ShippingGate/run.sh`, private `REACTOR_SHIP_WORK`)
 
-At the head (`91f3d68ba`), packages `0.0.0-ship.20270101221738`, private `REACTOR_SHIP_WORK`:
+At `91f3d68ba` (packages `0.0.0-ship.20270101221738`) and again at D2's `71338b4be` (`0.0.0-ship.20270102030030`), private `REACTOR_SHIP_WORK`, the same results both times:
 
 | Leg | Checks | Failures | IL warnings |
 | --- | --: | --: | --: |
@@ -286,8 +288,9 @@ still set, which hid the packed feed (NU1100 on every leg after pack). The rerun
 
 ### 7.4 Windows and Apple CI
 
-**`ci.yml`, all tiers** (dispatched on the branch): green at `ceb3755e3` (run 53183359349) and at `91f3d68ba` (run
-53188532635), the head with the review fixes.
+**`ci.yml`, all tiers** (dispatched on the branch): green at `ceb3755e3` (run 53183359349), at `91f3d68ba` (run
+53188532635, the review fixes) and at `71338b4be` (run 53215712919, D2: WinUI on the core's effect queue, with the
+lifecycle goldens unchanged, so WinUI's order is too).
 
 | Job at `91f3d68ba` | Result |
 | --- | --- |
@@ -303,8 +306,12 @@ The first run, at `7c3e8b239` (run 53178574963), found what §2.2 items 7–8, �
 and §6's pages fixed: a Release-only CS8604 in a new neutral test, 6 unit failures, 6 stale pages, the 23 golden
 steps, and the depth-cap overflow.
 
-**MAUI on Windows, the gate ×3** (`maui-windows.yml`, `gate=true`, at `91f3d68ba`; integration-3's push run had
-426 / 41 / 0 and interop 14 / 5 / 0):
+**MAUI on Windows, the gate ×3** (`maui-windows.yml`, `gate=true`; integration-3's push run had 426 / 41 / 0 and
+interop 14 / 5 / 0). At `71338b4be` (D2): runs 53215718477, 53215724923, 53215731380 passed their build and headless
+tests, with device suites **426 / 41 / 0**, 425 / 41 / 1 and **426 / 41 / 0**, and interop **14 / 5 / 0** ×3. The one
+failure, `CarouselView_OwnCallCommands_Windows [controls]`, saw one sampled frame go back after the app's target. It
+passed alone 3/3 at this head and 3/3 at `91f3d68ba`, before D2 (branch `probe/sync2-pre-d2`, filter runs 53223141358
+to 53223179189), and the carousel fixtures use no component effects: a runner frame-timing flake. At `91f3d68ba`:
 
 | Run | Build + headless (Release) | Device suite | Interop leg |
 | --- | --- | --- | --- |
@@ -316,22 +323,24 @@ The one failure, `CarouselView_Swipe [direct]`, is the touch driver's own premis
 apart (at most 300)"): the runner was slow to inject, so the fixture refused to judge. It passed in the other two
 runs. (The gate's first three runs, at `ceb3755e3`, failed their Release build on REACTOR_STATE_002, §2.2 item 10.)
 
-**Apple CI** (`maui.yml`, at `91f3d68ba`, run 53188535842): build and headless tests passed (2721 / 94 / 149); iOS
-device tests **362 / 105 / 0**; Mac Catalyst: see below.
+**Apple CI** (`maui.yml`) at `71338b4be` (D2), run 53215715655: build and headless tests passed (2721 / 95 / 149); iOS
+**362 / 105 / 0**; Mac Catalyst **372 / 95 / 0**, interop **23 / 1 / 0**. At `91f3d68ba`, run 53188535842: build,
+headless and iOS **362 / 105 / 0** passed; Mac Catalyst: see below.
 
 Mac Catalyst device tests, first attempt: 343 passed, 93 skipped, 1 failed, 1 hang: `Inclusion_Readback [controls]`
 hung (it passed in this branch's local Mac run, in 98 s). The job then spent its last 55 minutes in the interop leg's
 build, which printed nothing more and was cancelled at the job's 150-minute limit. The same interop build at the head
 takes 12.5 minutes on this shared Mac, with the compiler at 12.9 s and Reactor's analyzers at 3.3 s of it
-(`ReportAnalyzer`), so the analyzers upstream added are not what stalled. The Mac job is rerunning (run 53188535842, attempt 2), queued
-behind other macOS jobs on the fork when this was written.
+(`ReportAnalyzer`), so the analyzers upstream added are not what stalled. Its rerun was superseded by D2's push (and
+cancelled); at D2's head the Mac job passed, above.
 
 ## 8. Performance
 
 Paired against the new upstream main, as sync 1 did: a temporary workflow on `perf/attrib-sync2` (upstream main plus
 one file) runs upstream's `Run-PerfBenchmark.ps1` per shard of `perf-shards.json`, base and head interleaved on one
-runner, 12 paired runs. The product code measured (`7c3e8b239`) is the head's: later commits change tests, docs and the
-analyzer only.
+runner, 12 paired runs. Rounds 1 and 2 measured `7c3e8b239`; the review fixes and D2 change WinUI's render path only by
+a per-attempt callback and by the core queue that wraps the same list, and round 3 (run 53238740700: JIT stocks ×2,
+AOT stocks, JIT micro) re-measures the head: within noise, with the same +0.4% AOT memory.
 
 Runs 53179398226 (round 1) and 53183481763 (round 2, replicates). Δ is the sync head against upstream main, mean with
 95% CI; "noise" means the CI includes 0.
@@ -351,6 +360,11 @@ Runs 53179398226 (round 1) and 53183481763 (round 2, replicates). Δ is the sync
 | AOT flex | +0.8% noise | −6.1% better | −6.1% better | −3.5% better | — | −1.8% better |
 | AOT data grid | +1.7% noise | −2.4% noise | −2.4% noise | +0.2% noise | — | 0.0% noise |
 | JIT micro (37 reconciler benches) | every bench within noise by the harness's rule | | | | | |
+| *Round 3, at `71338b4be` (D2):* | | | | | | |
+| JIT stocks e | −1.4% noise | +0.9% noise | +1.1% noise | −0.6% better | +3.5% noise | −0.1% noise |
+| JIT stocks f | −2.0% noise | +0.8% noise | +0.7% noise | −0.2% noise | −9.1% better | 0.0% noise |
+| AOT stocks c | +0.2% noise | +0.5% noise | 0.0% noise | **+0.4% [+0.1, +0.7]** | −0.5% noise | 0.0% noise |
+| JIT micro (37 benches) | every bench within noise | | | | | |
 
 Reading: the two JIT flags in round 1 don't replicate. Stocks a flags the skip floor and not the headline reconcile,
 stocks b the reverse, and the round-2 replicates c and d show neither. JIT flex's allocation is +1.7% while AOT flex's
