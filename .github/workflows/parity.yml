@@ -236,7 +236,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [ios, mac]
+        # `[apple:ios]` or `[apple:mac]` runs one platform's legs only (a profile needs all three apps from one run)
+        platform: ${{ fromJSON(contains(format('{0} {1}', github.event.head_commit.message, inputs.tags), '[apple:ios]') && '["ios"]' || contains(format('{0} {1}', github.event.head_commit.message, inputs.tags), '[apple:mac]') && '["mac"]' || '["ios","mac"]') }}
         app: [fixture, calculator, weathertwentyone]
     env:
       APP: ${{ matrix.app }}
