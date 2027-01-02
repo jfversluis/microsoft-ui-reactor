@@ -452,14 +452,21 @@ jobs:
           $dump = "${{ github.workspace }}\leak.dmp"
           if (-not (Test-Path $dump)) { "no dump"; exit 0 }
           "dump: $((Get-Item $dump).Length / 1MB) MB"
-          $heap = & $tool analyze $dump -c "dumpheap -type Reactor.Maui.DeviceTests.FixtureContext -short" -c "exit"
-          $addrs = @($heap | Where-Object { $_ -match '^\s*[0-9a-f]{8,16}\s*$' } | ForEach-Object { $_.Trim() })
-          "FixtureContext instances: $($addrs.Count)"
-          $cmds = @()
-          foreach ($a in ($addrs | Select-Object -First 12)) { $cmds += "-c"; $cmds += "gcroot $a" }
-          $cmds += "-c"; $cmds += "dumpheap -stat -type CarouselPort"
-          $cmds += "-c"; $cmds += "exit"
-          & $tool analyze $dump @cmds 2>&1 | Tee-Object -FilePath artifacts\device-tests\leak-roots.txt
+          function Roots([string]$class, [int]$take) {
+            $stat = & $tool analyze $dump -c "dumpheap -stat -type $class" -c "exit"
+            $line = @($stat | Where-Object { $_ -match "\s$([regex]::Escape($class))\s*$" })[0]
+            if (-not $line) { "no $class"; return }
+            $mt = ($line.Trim() -split '\s+')[0]
+            $list = & $tool analyze $dump -c "dumpheap -mt $mt -short" -c "exit"
+            $addrs = @($list | Where-Object { $_ -match '^\s*[0-9a-f]{8,16}\s*$' } | ForEach-Object { $_.Trim() })
+            "== $class (MT $mt): $($addrs.Count) instances"
+            $pick = @($addrs | Select-Object -First $take) + @($addrs | Select-Object -Last $take) | Select-Object -Unique
+            $cmds = @()
+            foreach ($a in $pick) { $cmds += "-c"; $cmds += "gcroot $a" }
+            $cmds += "-c"; $cmds += "exit"
+            & $tool analyze $dump @cmds 2>&1
+          }
+          & { Roots "Microsoft.UI.Reactor.Maui.Handlers.WinUICarouselPort" 4; Roots "Reactor.Maui.DeviceTests.FixtureContext" 3 } | Tee-Object -FilePath artifacts\device-tests\leak-roots.txt
 
       - name: Interop leg (spec 907 §4.5, a ReactorInterop=true build)
         # 4f-2's fixtures over CommunityToolkit.Maui, which only an interop build references (as Apple CI's Mac interop leg).
