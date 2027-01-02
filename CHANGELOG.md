@@ -744,14 +744,19 @@ Conventions for contributors:
 ### Fixed
 
 - **MAUI renderer, Windows carousel leak.** Every unmounted `CarouselView` stayed alive on Windows, with its port, its
-  view and its native list (the test suite's census: 62 of 66), held from the native side through a delegate the port
-  left on the view. The port now resets it when it's disposed, and unmounted carousels are collected.
+  view and its native list (62 of 66 in a diagnostic run; at the end of the full device suite, 58 of its 445
+  fixtures' trees were still alive, 45 of them carousel fixtures), held from the native side through a delegate the port left on
+  the view. The view no longer holds any reference to its port, and unmounted carousels are collected (the suite's
+  census: none left).
 - **MAUI renderer, Windows pan velocity.** A pan's first update on Windows took its velocity from when it was handled, not
   from the input's own timestamps, so a UI-thread stall between the press and the update (a garbage collection) made
-  it about a tenth of the finger's speed. The update now waits for the pointer move that caused it, or takes the move
-  XAML raised before it, and uses that move's timestamped velocity; the handling-clock estimate is only a fallback when
-  no move comes. On iOS, Android and Mac Catalyst the velocity already came from the platform's own recognizer or
-  tracker.
+  it about a tenth of the finger's speed. The update now waits for the pointer move that caused it (at most 100 ms), or
+  takes the move XAML raised before it, and uses that move's timestamped velocity. The estimate since the press is a
+  fallback only: when no move comes within the wait, when the next update, the pan's end or a new press comes first,
+  or when the first step is shorter than the press's timestamp offset (below). Windows stamps the press 17–30 ms late
+  relative to the moves, so the first update's velocity can read up to about 2× the finger's speed for a 60 ms first
+  step; later updates read the pointer's speed. On iOS, Android and Mac Catalyst the velocity already came from the
+  platform's own recognizer or tracker.
 - **MAUI renderer, Android direct entries.** Changing a focused direct `Entry`'s keyboard or
   read-only flag on Android could erase the text the user had typed. MAUI's core entry handler maps the text again with
   each of those changes and its core text mapping writes it even when unchanged, putting the caret at the end; under a

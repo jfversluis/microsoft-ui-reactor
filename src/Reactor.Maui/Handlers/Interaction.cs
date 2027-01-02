@@ -206,9 +206,11 @@ internal static class Interaction
         public Point Velocity;
     }
 
-    internal sealed class PendingPan(PanSession session, GesturePhase kind, Point translation, Point delta, TimeSpan? awaitsMoveSince = null)
+    internal sealed class PendingPan(PanSession session, GesturePhase kind, Point translation, Point delta, TimeSpan? awaitsMoveSince = null, TimeSpan pressedAt = default)
     {
         public PanSession Session { get; } = session;
+        /// <summary>WI3: its press's time, for its estimate, whenever it is delivered (a new press flushes it first anyway).</summary>
+        public TimeSpan PressedAt { get; } = pressedAt;
         /// <summary>
         /// WI3: waits for the pointer move that caused it, since it was handled then; delivered without one, it's timed from
         /// the press to that handling, not to its (later) delivery.
@@ -294,6 +296,12 @@ internal static class Interaction
 
     /// <summary>Test seam: pan updates delivered from the end-of-dispatch flush rather than a paired pointer event (§3.3.3 PN3).</summary>
     [ThreadStatic] internal static int t_flushedPans;
+
+    /// <summary>
+    /// Test seam (W48b): Windows pan updates delivered with the handling clock's estimate, no pointer move having timed them
+    /// (the backstop, a flush by the next update, the end or a new press, or a first move the timestamps can't time).
+    /// </summary>
+    [ThreadStatic] internal static int t_estimatedPans;
 
     internal static bool Has(ViewModifiers? m) => m?.HasInteraction == true || m?.OnPan is not null;
 
@@ -858,9 +866,10 @@ internal static class Interaction
             }
             session.Position = position;
             session.Velocity = velocity;
-            session.PointerMoved = true;
-            // An update waiting for this move (WI3) completes with its timestamped velocity.
-            if (state.PendingPan is { } pending && pending.Session == session) Deliver(view, state, pending, flushed: false);
+            if (Timed(velocity)) session.PointerMoved = true;
+            // An update waiting for this move (WI3) completes with its timestamped velocity, or the estimate when the
+            // timestamps can't time it (W48c).
+            if (state.PendingPan is { } pending && pending.Session == session) Deliver(view, state, pending, flushed: !session.PointerMoved);
         });
     }
 
@@ -910,7 +919,8 @@ internal static class Interaction
         }
         else if (port.TracksPanPointer && !session.PointerMoved && kind is GesturePhase.Began or GesturePhase.Changed)
         {
-            if (state.MoveSincePress is { Moved: true } move && state.PressPosition is { } press && Reaches(move.Position, press, t))
+            if (state.MoveSincePress is { Moved: true } move && Timed(move.Velocity) && state.PressPosition is { } press
+                && Reaches(move.Position, press, t))
             {
                 // W48b: the move that caused it came first (after a stall, XAML raises it before the manipulation): it has
                 // reached the update's translation, so it is that move, and its timestamped velocity is the update's.
@@ -920,7 +930,7 @@ internal static class Interaction
                 Deliver(view, state, update, flushed: false);
                 return;
             }
-            update = new PendingPan(session, kind, t, delta, awaitsMoveSince: port.Now);
+            update = new PendingPan(session, kind, t, delta, awaitsMoveSince: port.Now, pressedAt: state.PressTime);
             // WI3 (W48): WinUI raises the manipulation that starts a pan before the pointer move that caused it, so the
             // first updates have only the press sample. They wait for that move, dispatched right after, which the tracker
             // times by the event's own timestamp (OnPanPointer, the follower): the handling clock isn't the finger's, and a
@@ -938,6 +948,13 @@ internal static class Interaction
         }
         Deliver(view, state, update, flushed: false);
     }
+
+    /// <summary>
+    /// W48c: a move's velocity the input's timestamps could give. The press's timestamp runs 17–30 ms late of the moves', so
+    /// a first step shorter than that has no positive span and the tracker reads 0; a move without movement reads 0 too.
+    /// Such a move doesn't time a waiting update.
+    /// </summary>
+    private static bool Timed(Point velocity) => velocity != default;
 
     /// <summary>
     /// A pointer at <paramref name="at"/>, pressed at <paramref name="press"/>, has gone as far as the translation
@@ -958,8 +975,9 @@ internal static class Interaction
         if (session.Retired) return;
         if (update.AwaitsMoveSince is { } handled && !session.PointerMoved)
         {
-            // WI3's backstop: no move of the pan's pointer came to time it.
-            var ms = (handled - state.PressTime).TotalMilliseconds;
+            // WI3's backstop: no move of the pan's pointer came to time it (or none the timestamps could time).
+            t_estimatedPans++;
+            var ms = (handled - update.PressedAt).TotalMilliseconds;
             session.Velocity = ms > 0 ? new Point(update.Translation.X / ms, update.Translation.Y / ms) : default;
         }
         if (flushed && InteractionPort.Current.PairsPanWithPointer) t_flushedPans++;
@@ -996,6 +1014,9 @@ internal static class Interaction
         var port = InteractionPort.Current;
         // Review M6: another pointer's event (a second touch, the mouse) is not the pan's.
         if (port.TrackPointer(view, e, down, released) is not { } velocity) return;
+        // A new press flushes an update still waiting for its move (WI3) first, with its own press's time, position and
+        // velocity (PR #45's review, L1): nothing of the new press is recorded on it.
+        if (down && state.PendingPan is { AwaitsMoveSince: not null } waiting) Deliver(view, state, waiting, flushed: true);
         var position = e.GetPosition(view) ?? state.LastPointerPosition;
         state.LastPointerPosition = position;
         if (down)
@@ -1015,13 +1036,14 @@ internal static class Interaction
         {
             session.Position = position;
             session.Velocity = velocity;
-            if (!down) session.PointerMoved = true;
+            // W48c: a move the timestamps can't time (velocity 0) isn't the move a waiting update needs.
+            if (!down && Timed(velocity)) session.PointerMoved = true;
         }
         if (state.PendingPan is { } pending)
         {
             pending.Session.Position = position;
             pending.Session.Velocity = velocity;
-            Deliver(view, state, pending, flushed: false);
+            Deliver(view, state, pending, flushed: pending.AwaitsMoveSince is not null && !pending.Session.PointerMoved);
         }
     }
 }

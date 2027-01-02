@@ -41,6 +41,7 @@ public static partial class Fixtures
 
         // The block: queued right after the press's own dispatch, so the press is handled (its time recorded) before it.
         var queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        var stallBegan = new ManualResetEventSlim();
         var stallOver = new ManualResetEventSlim();
         long stallStart = -1, stallEnd = -1;
         var stalled = false;
@@ -51,6 +52,7 @@ public static partial class Fixtures
             queue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.High, () =>
             {
                 stallStart = clock.ElapsedMilliseconds;
+                stallBegan.Set();
                 Thread.Sleep(StallMs);
                 stallEnd = clock.ElapsedMilliseconds;
                 stallOver.Set();
@@ -81,8 +83,9 @@ public static partial class Fixtures
                 var down = clock.ElapsedMilliseconds;
                 WinNative.Send(WinNative.Mouse(WinNative.MOUSEEVENTF_LEFTDOWN));
                 sends.Add((0, down));
-                // Move 1 during the block.
-                Until(down + StepMs);
+                // Move 1 during the block: a step after the press, and only once the block has begun (PR #45's review, L3).
+                stallBegan.Wait(2000);
+                Until(Math.Max(down + StepMs, Volatile.Read(ref stallStart) + 5));
                 WinNative.Send(WinNative.MoveTo(points[1].X, points[1].Y));
                 sends.Add((1, clock.ElapsedMilliseconds));
                 // The finger rests until the block ends (so the first update's translation is move 1's alone), then goes on at
@@ -109,7 +112,6 @@ public static partial class Fixtures
         List<(PanGesture G, long Ms)> updates;
         lock (changed) updates = [.. changed];
         var move1 = sends.FirstOrDefault(s => s.Step == 1).Ms;
-        var move2 = sends.FirstOrDefault(s => s.Step == 2).Ms;
         Note($"sends [{string.Join(" ", sends.Select(s => $"{s.Step}@{s.Ms}"))}]; stall {stallStart}–{stallEnd} ms; Changed [{string.Join(" ", updates.Select(u => $"{u.G.Translation.X:0.#}:{u.G.Velocity.X:0.###}@{u.Ms}"))}]; speed {Speed:0.###} DIP/ms; events (x@timestamp, h handled) [{string.Join(" ", raw.Take(14).Select(r => $"{(r.Pressed ? "" : "~")}{r.X:0.#}@{r.Stamp:0.#}h{r.Handled}"))}]");
         Check(stallStart >= 0 && move1 > stallStart && move1 < stallEnd, $"move 1 was sent during the UI thread's block (positive control: {move1} in {stallStart}–{stallEnd})");
         Check(updates.Count >= 3, $"the pan reported its updates ({updates.Count})");
@@ -124,8 +126,9 @@ public static partial class Fixtures
         Check(stamped >= Speed * 0.5 && stamped <= Speed * 3, $"the input's timestamps give the first step a speed near the finger's (positive control: {stamped:0.###} for {Speed:0.###})");
         var first = updates[0];
         Check(Math.Abs(first.G.Velocity.X - stamped) <= stamped * 0.1, $"the first update's velocity is the input's timestamped speed within 10% ({first.G.Velocity.X:0.###} for {stamped:0.###}; the finger's {Speed:0.###}, translation {first.G.Translation.X:0.#})");
-        // The steady stretch after the finger resumed: updates from move 3 on (move 2's velocity spans the finger's rest).
-        var steady = updates.Where(u => u.Ms > move2 + StepMs / 2).ToList();
+        // The steady stretch after the finger resumed: updates from move 3 on (move 2's velocity spans the finger's rest),
+        // chosen by translation, not by when they were handled (PR #45's review, L4).
+        var steady = updates.Where(u => u.G.Translation.X >= first.G.Translation.X + 2 * StepDip - 1).ToList();
         Check(steady.Count >= 3, $"updates of the steady stretch ({steady.Count})");
         var off = steady.Where(u => !Near(u.G.Velocity.X)).Select(u => $"{u.G.Velocity.X:0.###}").ToList();
         Check(off.Count == 0, $"every steady update's velocity is the finger's speed within 25% (off: [{string.Join(", ", off)}])");

@@ -1593,7 +1593,13 @@ runs the device suite on it in gate mode (`.github/workflows/maui-windows.yml`).
   the pan's own pointer from its press to its release (another touch or the mouse doesn't move it or take it over),
   and a pointer held still longer than 100 ms
   before its release ends at velocity 0 (the velocity is the pointer's own over its last 100 ms, or over a pause, the
-  move over the pause). Reactor refuses input to a view MAUI reads
+  move over the pause). The velocity is timed by the input's own timestamps, so a busy UI thread doesn't slow it. Two
+  things differ from the other platforms for the pan's **first** update (`onBegan` and its `onChanged`): WinUI starts
+  the pan before the pointer move that caused it, so Reactor holds that update until the move arrives (at most 100 ms;
+  without a move it's timed since the press, when it was handled); and Windows stamps the press 17–30 ms late relative
+  to the moves, so its velocity can read up to about 2× the finger's speed for a 60 ms first step (less for longer
+  steps). A first step shorter than that offset can't be timed at all and gets the since-the-press estimate. Later
+  updates read the pointer's speed. Reactor refuses input to a view MAUI reads
   disabled (WinUI's text blocks and panels have no enabled state). With MAUI 11.0.0, `InputTransparent` on a view with
   a background doesn't let a click through to the view beneath (fixed in MAUI 11.0.10), as in plain MAUI.
 - **Carousels** have their position port, through Reactor's Windows handler (see Carousels).

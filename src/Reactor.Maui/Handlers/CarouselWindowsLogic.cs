@@ -49,12 +49,6 @@ internal sealed class MauiWriteOwners
     /// <summary>Changes are tracked only while Reactor's handler is connected (each change then has a mapping).</summary>
     public bool Active { get; set; }
 
-    /// <summary>Nothing is neutralized: the default, and what a retired port leaves.</summary>
-    internal static readonly Func<bool> Never = static () => false;
-
-    /// <summary>A Reactor projection is under way: MAUI's <c>Scrolled</c> answer is neutralized (WCP2.5).</summary>
-    public Func<bool> Neutralizing { get; set; } = Never;
-
     // Seams for the suite's ownership premise (spec 908 §5.7 gate premise 4).
     internal int MauiSkipped { get; private set; }
     internal int ReactorSkipped { get; private set; }
