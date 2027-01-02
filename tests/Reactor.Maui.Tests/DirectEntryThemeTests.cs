@@ -10,9 +10,17 @@ namespace Microsoft.UI.Reactor.Maui.Tests;
 public sealed class DirectEntryThemeTests : IDisposable
 {
     private readonly Func<Application?> _previous = DirectEntry.CurrentApplication;
-    private readonly Application _app = new();
+    private readonly Application _app;
 
-    public DirectEntryThemeTests() => DirectEntry.CurrentApplication = () => _app;
+    public DirectEntryThemeTests()
+    {
+        // An Application's constructor makes it Application.Current, which other suites' navigators read (DialogTests'
+        // one Application): the suite's current application is put back at once; the entry reads this one through its seam.
+        var current = Application.Current;
+        _app = new Application();
+        Application.Current = current;
+        DirectEntry.CurrentApplication = () => _app;
+    }
 
     public void Dispose() => DirectEntry.CurrentApplication = _previous;
 

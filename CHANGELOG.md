@@ -743,6 +743,11 @@ Conventions for contributors:
 
 ### Fixed
 
+- **MAUI renderer, Android direct entries (spec 905 §2.9, spec 909 V-15).** After a system or app theme change, a
+  direct `Entry` with no text or placeholder color kept its previous theme's colors (black text in night mode), where
+  MAUI's own `Entry` and a Controls `Entry` read them from the new theme: MAUI maps an input view's text and placeholder
+  colors again when the theme changes, and the direct entry now does the same while it has a handler.
+
 - **MAUI renderer, Android direct entries.** Changing a focused direct `Entry`'s keyboard or
   read-only flag on Android could erase the text the user had typed. MAUI's core entry handler maps the text again with
   each of those changes and its core text mapping writes it even when unchanged, putting the caret at the end; under a
