@@ -48,7 +48,8 @@ public class CalibrationTests
             [0] = Stats(("a", noisyAt0), ("b", noisyAt0)),
             [3] = Stats(("a", cleanAt3), ("b", cleanAt3)),
         });
-        Assert.Equal(3, r.Thresholds!.Tol);
+        Assert.Equal(3, r.Tolerances["a"]);
+        Assert.Equal(0, r.Thresholds!.Tol); // the base, for a checkpoint the book doesn't know (rev 3.11)
         Assert.Equal(Calibration.FloorMean, r.Thresholds.MaxMean);
     }
 
@@ -109,9 +110,9 @@ public class NoiseTableTests
         Assert.All(t[2]["b"], p => Assert.Equal(0, p.Pct));
         var r = Calibration.Derive(t);
         Assert.Null(r.Failure);
-        Assert.Equal(2, r.Thresholds!.Tol);
-        Assert.Equal(Calibration.FloorPct, r.Thresholds.MaxPct);
-        Assert.Equal([new Calibration.Absorbed("b", 1, 2)], r.Absorbed);
+        Assert.Equal((0, 2), (r.Tolerances["a"], r.Tolerances["b"]));
+        Assert.Equal(Calibration.FloorPct, r.Thresholds!.MaxPct);
+        Assert.Equal([new Calibration.Absorbed("b", 1, 2) { Tol = 2 }], r.Absorbed);
     }
 
     [Fact] // rev 3.6 (§4.2): a large blob under the tolerance the platform needs (iOS 27's tab bar, 262 px at Δ2) is stable,
@@ -124,13 +125,14 @@ public class NoiseTableTests
         Assert.Null(soft.Failure);
         Assert.Empty(soft.Unstable);
         Assert.Equal(2, soft.StabilityTol);
-        Assert.Equal(2, soft.Thresholds!.Tol);
-        Assert.Equal([new Calibration.Absorbed("tabbar", 262, 2)], soft.Absorbed);
+        Assert.Equal(2, soft.Tolerances["tabbar"]);
+        Assert.Equal([new Calibration.Absorbed("tabbar", 262, 2) { Tol = 2 }], soft.Absorbed);
 
         var hard = Calibration.Derive(NoiseTable.Build(new Dictionary<string, IReadOnlyList<RgbaImage>>
             { ["a"] = steady, ["c"] = steady, ["d"] = steady, ["tabbar"] = Flicker(8, 262) }));
         Assert.Equal(["tabbar"], hard.Unstable);
-        Assert.Equal(Thresholds.TolCap, hard.StabilityTol);
+        Assert.Equal(new Calibration.UnstableCheckpoint("tabbar", 262, 8, $"no tolerance up to 3 leaves 99 % of its pairs identical"), Assert.Single(hard.UnstableDetail));
+        Assert.Equal(0, hard.StabilityTol);
         Assert.Equal(0, hard.Thresholds!.Tol);
         Assert.Empty(hard.Absorbed);
         Assert.Equal(3, Thresholds.TolCap);

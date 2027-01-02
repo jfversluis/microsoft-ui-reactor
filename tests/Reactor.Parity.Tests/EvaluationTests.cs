@@ -37,9 +37,9 @@ public class EvaluationTests
         var pair = new CapturePair(Obs("15"), Obs("15"), () => white, () => dark);
         var th = new Thresholds(0, 0.01, 4, 0.05);
         var all = Enum.GetValues<Oracle>().ToHashSet();
-        Assert.True(FlowEvaluation.AnyOracleFails([pair], M, all, th, "Android", []));
-        Assert.False(FlowEvaluation.AnyOracleFails([pair], M, all.Where(o => o != Oracle.Pixels).ToHashSet(), th, "Android", []));
-        Assert.True(FlowEvaluation.AnyOracleFails([new CapturePair(Obs("15"), Obs("16"))], M, all, null, "Android", []));
+        Assert.True(FlowEvaluation.AnyOracleFails([pair], M, all, _ => th, "Android", []));
+        Assert.False(FlowEvaluation.AnyOracleFails([pair], M, all.Where(o => o != Oracle.Pixels).ToHashSet(), _ => th, "Android", []));
+        Assert.True(FlowEvaluation.AnyOracleFails([new CapturePair(Obs("15"), Obs("16"))], M, all, _ => null, "Android", []));
         var sighting = "ForeignWindowException: cp: foreign window before the observation: dialog in UserNotificationCenter: “hosted-compute-agent” would like to find and connect to devices on your local network. ; ";
         var c = Taxonomy.Classify(new ErrorEvent(sighting, Phase.Observe, "UserNotificationCenter"), new AppState(true, false));
         var attempt = Clean with { Error = sighting };
@@ -255,15 +255,15 @@ public class EvaluationTests
         var pixels = new RunPixels(PixelMode.Uncalibrated, null, book, Of);
         var pair = new CapturePair(Obs("15"), Obs("15"), () => RgbaImage.Solid(8, 8, 255, 255, 255), () => RgbaImage.Solid(8, 8, 0, 0, 0));
         var all = Enum.GetValues<Oracle>().ToHashSet();
-        Assert.False(FlowEvaluation.AnyOracleFails([pair], M, all, pixels.Thresholds, "Android", [])); // the control
+        Assert.False(FlowEvaluation.AnyOracleFails([pair], M, all, _ => pixels.Thresholds, "Android", [])); // the control
 
         pixels.Resolve(8, 8);
         Assert.Equal(PixelMode.Judged, pixels.Mode);
         Assert.Equal("42", pixels.Entry!.CalibrationRun);
-        Assert.True(FlowEvaluation.AnyOracleFails([pair], M, all, pixels.Thresholds, "Android", []));
+        Assert.True(FlowEvaluation.AnyOracleFails([pair], M, all, _ => pixels.Thresholds, "Android", []));
         var sighting = "ForeignWindowException: cp: foreign window before the observation: dialog in UserNotificationCenter: “hosted-compute-agent” would like to find and connect to devices on your local network. ; ";
         var c = Taxonomy.Classify(new ErrorEvent(sighting, Phase.Observe, "UserNotificationCenter"), new AppState(true, false));
-        Assert.False(FlowEvaluation.MayRetry(c, 0, Clean with { Error = sighting }, FlowEvaluation.AnyOracleFails([pair], M, all, pixels.Thresholds, "Android", [])));
+        Assert.False(FlowEvaluation.MayRetry(c, 0, Clean with { Error = sighting }, FlowEvaluation.AnyOracleFails([pair], M, all, _ => pixels.Thresholds, "Android", [])));
 
         // another profile stays uncalibrated, and the first capture fixes the profile for the run
         var other = new RunPixels(PixelMode.Uncalibrated, null, book, Of);

@@ -174,7 +174,7 @@ public static class RunMode
                 r.Captures.Select(pc => (pc, oc: original.Captures.FirstOrDefault(oc => oc.Observation.Checkpoint == pc.Observation.Checkpoint)))
                     .Where(x => x.oc is not null)
                     .Select(x => new CapturePair(x.oc!.Observation, x.pc.Observation, () => RgbaImage.Load(x.oc.Screenshot), () => RgbaImage.Load(x.pc.Screenshot))),
-                manifest, enabled, pixels.Thresholds, platform.ToString(), known);
+                manifest, enabled, cp => pixels.For(sentinelApp, $"{name}/{cp}").At, platform.ToString(), known);
             var port = Retried("port", portApp, portEnv, OraclesFail);
             if (port.Error is not null) notes.Add($"{name}: port: {port.Error}");
             // J1: every port failure is structured — an intermediate failed expectation fails the flow even when every
@@ -197,7 +197,10 @@ public static class RunMode
                 var oracles = Enum.GetValues<Oracle>().Where(x => x != Oracle.Pixels && enabled.Contains(x))
                     .Select(x => new OracleRow(x, !km.Remaining.Any(d => d.Oracle == x), km.Remaining.Where(d => d.Oracle == x).ToList())).ToList();
                 coverage.AddRange(cmp.Coverage.Select(g => new CoverageEntry(platform.ToString(), $"{g.Subject}.{g.Field}", CoverageKind.NotObserved, $"{name}/{oc.Observation.Checkpoint}")));
-                var judge = pixels.Thresholds;
+                // rev 3.11: the checkpoint's own tolerance; an unstable checkpoint's pixels are its named loss, not compared
+                var (judge, pixelLoss) = pixels.For(sentinelApp, $"{name}/{oc.Observation.Checkpoint}");
+                if (pixelLoss is not null)
+                    coverage.Add(new(platform.ToString(), pixelLoss, CoverageKind.Uncovered, "pixels: an unstable checkpoint on this profile (§4.2); its other oracles compared"));
                 PixelEvidence? px = null;
                 if (judge is not null)
                 {
@@ -236,7 +239,9 @@ public static class RunMode
                 pixels.Profile?.HardHash ?? "unknown", pixels.Entry?.CalibrationRun, new Dictionary<string, string> { ["original"] = $"{originalApp} {string.Join(",", originalEnv.Values)}", ["port"] = $"{portApp} {string.Join(",", portEnv.Values)}" },
                 new Dictionary<string, string> { ["platform"] = platform.ToString(), ["configuration"] = GateChecks.ConfigurationOf(originalApp), ["portConfiguration"] = GateChecks.ConfigurationOf(portApp), ["theme"] = DeviceTheme.Fingerprint(platform), ["pixels"] = pixels.Mode, ["thresholdsProfile"] = pixels.Entry?.Profile ?? "",
                     // rev 3.6: what the calibrated tolerance absorbs, and the pixel controls' margins at it
-                    ["tolAbsorbs"] = pixels.Entry is { } te ? (te.Absorbed.Count == 0 ? "nothing" : string.Join("; ", te.Absorbed.Select(x => $"{x.Checkpoint} {x.Pixels} px at Δ{x.MaxDelta}"))) : "",
+                    ["tolAbsorbs"] = pixels.Entry is { } te ? (te.Absorbed.Count == 0 ? "nothing" : string.Join("; ", te.Absorbed.Select(x => $"{x.Checkpoint} {x.Pixels} px at Δ{x.MaxDelta} (tol {x.Tol})"))) : "",
+                    // rev 3.11: the profile's unstable checkpoints, each a named pixel loss (the gate needs each approved)
+                    ["pixelLosses"] = pixels.Entry is { } tu ? string.Join("; ", tu.Unstable.Select(u => $"{ThresholdsEntry.LossId(tu.Profile, u.Checkpoint)} ({u.Pixels} px, Δ{u.MaxDelta})")) : "",
                     ["controlMargins"] = pixels.Entry is { } tm ? string.Join("; ", tm.Controls.Select(c => $"{c.App}/{c.Name} {(c.Caught ? "" : "NOT ")}caught {c.Detail}")) : "",
                     ["thresholdsSource"] = a.Optional("thresholds-book") ?? a.Optional("thresholds") ?? (pixels.Mode == PixelMode.Measure ? "measure" : ""),
                     ["profileFields"] = pixels.Profile is null ? "" : string.Join("; ", pixels.Profile.Hard.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => $"{k.Key}={k.Value}")), ["portMutant"] = a.Optional("port-mutant") ?? "", ["portApp"] = portApp, ["winInput"] = platform == PlatformKind.Windows ? Environment.GetEnvironmentVariable("PARITY_WIN_INPUT") ?? "mouse" : "n/a", ["notes"] = string.Join(" | ", notes), ["evidence"] = string.Join(" | ", evidence), ["statusBar"] = statusBar ? string.Join(" | ", notesPrefix) : "not normalized (--no-status-bar)" }),

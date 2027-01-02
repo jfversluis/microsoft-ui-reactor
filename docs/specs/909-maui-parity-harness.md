@@ -358,6 +358,8 @@ no fail path; each requested one narrow change. The orchestrator's decisions:
 | 3 | Android's content area was the source's root: 2400 at a launch, 2201 after a relaunch (the app's window) — safe, but wrong (Claude) | The display, from `mobile: deviceInfo`'s `realDisplaySize`, at a launch and a relaunch alike; missing or malformed is a miss (tested) | PF3 |
 | 4 | Calibration (run 53327281615): Windows' Calculator and WeatherTwentyOne legs passed no `--bundle`, so the harness defaulted to ParityFixture's id and verified a launch they don't report (every flow: missing `parity_launch`) — rev 3.9's bundle rule, first exercised on Windows apps here | ParityFixture's id is the default **only for ParityFixture's flows**; another app must name its own (`--bundle`, required off Windows); Windows' app legs pass their `applicationId` (tested) | PF3 |
 | 6 | Calibration (run 53334991257): the thresholds job (Linux) read every Windows control's evidence as missing — a report written on Windows names it `theme\original\dark.png` — so §4.3a left the Windows profile out | evidence paths are written with `/` and read with either separator (tested) | §4.3a |
+| 9 | The Android profile was left out (run 53327281615): Calculator's `nine-times-four` differed in one session of ten (2,520 px at Δ3 or less); 99.4 % of the profile's pairs were identical at tolerance 0, so rev 3.6's single tolerance judged stability there and flagged it unstable (**orchestrator's decision 2**) | **A tolerance per checkpoint** (§4.2–§4.4): the smallest ≤ 3 at which 99 % of its pairs are identical; the others keep theirs; what each absorbs is recorded; §4.3a re-judges each pixel control at the tolerance of the checkpoint it fires on; a checkpoint whose noise needs more than the cap is unstable. Tests: a Δ3 checkpoint doesn't raise its neighbours (tol 3 vs 0, 0); a Δ2 control on a tol-3 checkpoint isn't caught (calibration fails), a Δ40 one is, with its margin (mutation-checked: one tolerance for all) | §4.2–§4.4 |
+| 10 | Mac Catalyst calibration failed the cap (run 53322688861): ParityFixture `nav/level2` (24 of 45 pairs, 494 px, up to Δ11) and four Calculator checkpoints (9–24 of 45 pairs, 64 px, up to Δ7) switch between two renderings across sessions — single-pixel rows at content y 7, 238, 392, 469 (9.1 pt + k × 100 pt at Catalyst's 77 %) in both apps, plus the keypad's edge and the tab bar's top (**orchestrator's decision 1**) | The cap stays 3. **An unstable checkpoint is a named per-checkpoint pixel loss** (`loss:pixels-unstable:<profile>:<app>/<checkpoint>`, with its pixels and Δ), its other oracles compared, listed in every report, and the gate requires each approved in `parity/coverage-losses.json` (`approvedBy`; tested, with the authority check over tolerances and unstable checkpoints). One bounded attempt at the cause first: the Mac window sized so Catalyst's scaled dimensions are integral (1001 × 647: 13 × 77 wide, an 8 × 77 content area) | §4.2, PX1 |
 | 8 | Calibration (run 53322688861): WeatherTwentyOne's iOS home was still unsettled with the idle wait off — each XCUITest source took 40–53 s (1 read per 10-s settle). A local probe (the iPhone 18 Pro simulator, the same build): 21.7 s for the full source, **0.7 s** without the `visible` attribute (XCUITest computes it per element, slowly where it can't natively) | PF5's settle reads the iOS source without `visible`; the checkpoint's observation (which uses `visible` for the navigation bar, list slots and duplicate ids) still reads the full source once. The settle's screenshots still see any visibility change | PF5 |
 | 7 | Calibration (run 53322688861): WeatherTwentyOne's iOS calibration ran two hours, so two sessions' clocks left the bucket and counted as flow errors, which left the iOS profile out | a calibration session that only lost its clock bucket runs again (at most twice), its captures discarded — never when the attempt already showed a failed expectation, an unsettled checkpoint or a skipped step (tested); the retries are listed in `calibration.json` | §4.1, V-12 |
 | 5 | Calibration (run 53327281615): ParityFixture's Windows `list/list` was unstable — WinUI's scroll indicator holds, then fades out seconds after the page appears, and two frames 250 ms apart matched mid-transient (three sessions shown or half-faded, seven gone; Δ109 in a 3-px column) | PF5 on Windows: the two screenshots that must match are **3 s** apart (`Settle.WindowsQuiet`), so a page counts as settled only after the indicator is gone (tested on a simulated hold-and-fade) | PF5 |
@@ -1010,23 +1012,29 @@ a field whose cell says **read**.
    **original against original** `N = 10` times (fresh sessions, reset launches), and diff **every pair** of the N captures of
    each checkpoint (45 pairs), recording per pair the differing-pixel count, the largest 8-connected cluster and the
    mean delta at each tolerance from 0 to the cap (**3**, rev 3.6; was 16).
-2. **Per-checkpoint first** (T8; rev 3.6). Stability is judged at the **stability tolerance**: the smallest tolerance
-   (≤ the cap of **3**) at which at least 99 % of **all** pairs show 0 differing pixels, else the cap — so noise under
-   the tolerance the platform needs isn't instability (iOS 27's floating tab bar redraws its glass ±1–2 per channel
-   between sessions: 262 px at Δ2, run 53244691588), and noise that needs more than the cap still is. Each checkpoint's
-   own maxima at that tolerance are computed. A checkpoint is **unstable** (PX8) when any
-   of its maxima exceeds **max(10 × the platform's median checkpoint, 4 × that metric's floor)** — 0.04 % of pixels,
-   16 px of cluster, 0.2 of mean delta — so a platform whose median is 0 (the usual case, §2.4) still has a finite,
-   floor-derived limit and a single noisy checkpoint can't hide behind a zero median. It is excluded from the
-   platform's thresholds, reported, and fails the positive control until fixed (a missing fixture or mask, never a
-   larger threshold).
-3. **`tol`**: the smallest tolerance (≤ the cap, **3**) at which at least 99 % of the remaining pairs show 0 differing
-   pixels outside the masks; none ≤ 3 fails calibration. **What it absorbs is recorded** (rev 3.6): per checkpoint, the
-   tolerance-0 noise — differing pixels and the largest channel delta — goes into the profile's record and every report
-   judged with it (`tolAbsorbs` in the header), e.g. *iOS tab bar 262 px at Δ2*.
+2. **A tolerance per checkpoint** (T8; rev 3.6, **rev 3.11**). Each checkpoint gets **its own tolerance**: the smallest
+   (≤ the cap of **3**) at which at least 99 % of **its** pairs show 0 differing pixels — so noise under what a checkpoint
+   needs isn't instability (iOS 27's floating tab bar redraws its glass ±1–2 per channel between sessions: 262 px at Δ2,
+   run 53244691588; Android's Calculator `nine-times-four`, one session in ten: 2,520 px at Δ3, run 53327281615), and **one
+   noisy checkpoint never loosens another** (rev 3.6's single profile-wide tolerance judged stability at tolerance 0
+   when 99 % of all pairs were identical and left the Android profile out). A checkpoint **no tolerance up to the cap**
+   settles is **unstable** (PX8), and so is one whose maxima at its own tolerance exceed **max(10 × the platform's
+   median checkpoint, 4 × that metric's floor)** — 0.04 % of pixels, 16 px of cluster, 0.2 of mean delta — so a platform
+   whose median is 0 (the usual case, §2.4) still has a finite, floor-derived limit. **An unstable checkpoint is a named
+   per-checkpoint pixel coverage loss** on its profile (rev 3.11), `loss:pixels-unstable:<profile>:<app>/<flow>/<checkpoint>`
+   (the profile's first 12 hex digits) with its tolerance-0 noise (pixels, largest delta): its pixels are not compared
+   (every report judged with the profile lists it, `pixelLosses`, and its runs record it under coverage), its other
+   oracles are, and **the gate requires each to be approved** in `parity/coverage-losses.json` (an `approvedBy`) — an
+   unapproved one fails the gate. The profile is recorded with it.
+3. **`tol`** (rev 3.11): per checkpoint, as above, recorded with the profile (`tolerances`); a checkpoint the calibration
+   never saw is judged at tolerance **0**. **What it absorbs is recorded** (rev 3.6): per checkpoint whose tolerance is
+   above 0, the tolerance-0 noise — differing pixels and the largest channel delta — and the tolerance, in the profile's
+   record and every report judged with it (`tolAbsorbs`), e.g. *iOS tab bar 262 px at Δ2 (tol 2)*. The tolerances and the
+   unstable checkpoints are part of the §4.6 authority check.
 3a. **The positive control at the calibrated tolerance** (rev 3.6). In the same calibration run, every **pixel-only**
    negative control required *Caught* on the profile (NC-theme-dark, NC-input-style, NC-range-stepper where pixels carry
-   it, NC-offset-win, NC-chrome-win, …) is re-diffed from its images at the derived thresholds and must still be caught;
+   it, NC-offset-win, NC-chrome-win, …) is re-diffed from its images at the derived thresholds — **at the tolerance of
+   the checkpoint it fires on** (rev 3.11), an unstable checkpoint being no evidence — and must still be caught;
    its **margin** (the largest ratio of a branch's value to its threshold) is recorded with the profile and shown in every
    report judged with it (`controlMargins`). A control that drops to not caught because of `tol` — or a profile with no
    pixel-only control in the run — **fails calibration for the profile**; a size mismatch is never a control's evidence.
@@ -1047,8 +1055,8 @@ a field whose cell says **read**.
    minima and validated checkpoints exactly (rev 3.9).
 3c. **The original runs clean** (rev 3.7): a calibration session with an error, **any failed expectation**, an unsettled
    capture or a skipped step is a flow error, and a profile with a flow error isn't recorded.
-4. **`maxPct`, `maxBlob`, `maxMean`**: 2 × the maximum over the remaining pairs at that `tol`, with floors of
-   0.01 %, 4 px and 0.05.
+4. **`maxPct`, `maxBlob`, `maxMean`**: 2 × the maximum over the stable checkpoints' pairs, each at its checkpoint's
+   `tol`, with floors of 0.01 %, 4 px and 0.05.
 5. **The mutant ladder must clear them** on every platform and both control apps where it applies, each with the other
    oracles ablated (§5.3): L1 one glyph (a label's single character replaced by one of the same advance width, the
    text oracle ablated); L2 a 1-px border's colour (Δ 32 in one channel); L3 a 1-px shift of one element; L4 a

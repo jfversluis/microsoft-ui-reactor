@@ -97,8 +97,12 @@ public static class Sessions
     /// <summary>PX1 on Mac Catalyst: the window's frame varied between sessions (run 53224664399: one session's window
     /// captured 1024 × 674, every other 1024 × 677), so both apps' windows get the same position and size at launch. Rev 3.6:
     /// 677 didn't hold — a window that launched at 674 could only be set to 676 (run 53247985791) — so the frame fits the
-    /// runner's visible area (menu bar and Dock) with room to spare, and is verified after it's set.</summary>
-    public const int MacWindowWidth = 1024, MacWindowHeight = 640;
+    /// runner's visible area (menu bar and Dock) with room to spare, and is verified after it's set.
+    /// Rev 3.11 (the seam experiment): Catalyst draws the iPad idiom at 77 %, and on the hosted runner's 1× display
+    /// single-pixel rows at content y 7, 238, 392, 469 (9.1 pt + k × 100 pt at 77 %) flipped between two states across
+    /// sessions (run 53322688861). The window is sized so the scaled dimensions are integral: 1001 = 13 × 77 wide and a
+    /// 616 = 8 × 77 content area under the 31-pt title bar (1300 × 800 iPad points).</summary>
+    public const int MacWindowWidth = 1001, MacWindowHeight = 647;
 
     static void NormalizeMacWindow(string bundleId)
     {

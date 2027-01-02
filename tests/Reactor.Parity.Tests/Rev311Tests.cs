@@ -212,3 +212,113 @@ public class CalibrationClockRetryTests
         Assert.False(FlowEvaluation.MayRetryCalibrationClock(Clock with { Skipped = ["3:SetTheme"] }, 0));
     }
 }
+
+public class PerCheckpointToleranceTests
+{
+    static readonly List<RgbaImage> Steady = Enumerable.Range(0, 10).Select(_ => RgbaImage.Solid(32, 32, 50, 50, 50)).ToList();
+
+    // one session in ten differs (Android's Calculator nine-times-four, run 53327281615: 2,520 px at Δ3 or less)
+    static List<RgbaImage> OneOff(int delta, int pixels) => Enumerable.Range(0, 10).Select(i =>
+    {
+        var m = RgbaImage.Solid(32, 32, 50, 50, 50);
+        if (i == 3) for (var k = 0; k < pixels; k++) m.Set(k % 32, k / 32, (byte)(50 + delta), 50, 50);
+        return m;
+    }).ToList();
+
+    [Fact] // a noisy checkpoint at Δ3 gets tolerance 3 and is recorded as absorbed; its neighbours stay at 0. Mutant: one
+           // tolerance for the profile (rev 3.6's rule left the profile out: the Δ3 checkpoint read unstable at tol 0).
+    public void ANoisyCheckpointDoesntRaiseItsNeighbours()
+    {
+        var r = Calibration.Derive(NoiseTable.Build(new Dictionary<string, IReadOnlyList<RgbaImage>>
+            { ["calculator:operators/nine-times-four"] = OneOff(3, 60), ["calculator:arithmetic/start"] = Steady, ["fixture:fields/initial"] = Steady }));
+        Assert.Null(r.Failure);
+        Assert.Empty(r.Unstable);
+        Assert.Equal(3, r.Tolerances["calculator:operators/nine-times-four"]);
+        Assert.Equal(0, r.Tolerances["calculator:arithmetic/start"]);
+        Assert.Equal(0, r.Tolerances["fixture:fields/initial"]);
+        Assert.Equal([new Calibration.Absorbed("calculator:operators/nine-times-four", 60, 3) { Tol = 3 }], r.Absorbed);
+        var entry = new ThresholdsEntry("p", "Android", "1", new Dictionary<string, string>(), r.Thresholds!) { Tolerances = r.Tolerances };
+        Assert.Equal(3, entry.For("calculator", "operators/nine-times-four").At!.Tol);
+        Assert.Equal(0, entry.For("calculator", "arithmetic/start").At!.Tol);
+        Assert.Equal(0, entry.For("weathertwentyone", "home/new").At!.Tol); // never calibrated: the strictest
+    }
+
+    [Fact] // a checkpoint whose noise needs more than the cap is unstable: a named loss with its noise, never compared
+    public void NoiseAboveTheCapIsANamedLoss()
+    {
+        var r = Calibration.Derive(NoiseTable.Build(new Dictionary<string, IReadOnlyList<RgbaImage>>
+            { ["fixture:nav/level2"] = OneOff(11, 494), ["fixture:fields/initial"] = Steady }));
+        Assert.Null(r.Failure);
+        var u = Assert.Single(r.UnstableDetail);
+        Assert.Equal(("fixture:nav/level2", 494, 11), (u.Checkpoint, u.Pixels, u.MaxDelta));
+        var entry = new ThresholdsEntry("afc3774ec50c4c52a96", "MacCatalyst", "1", new Dictionary<string, string>(), r.Thresholds!) { Tolerances = r.Tolerances, Unstable = r.UnstableDetail };
+        var (at, loss) = entry.For("fixture", "nav/level2");
+        Assert.Null(at);
+        Assert.Equal("loss:pixels-unstable:afc3774ec50c:fixture/nav/level2", loss);
+        Assert.Null(entry.For("fixture", "fields/initial").Loss);
+    }
+
+    static PixelControls.Found Control(string checkpoint, int delta)
+    {
+        var page = RgbaImage.Solid(20, 20, 200, 200, 200);
+        var port = page.Clone();
+        for (var x = 0; x < 10; x++) port.Set(x, 3, (byte)(200 + delta), 200, 200);
+        var t = new Thresholds(0, 0.01, 4, 0.05);
+        var parts = checkpoint.Split('/');
+        var report = new Report(new ReportHeader("c", null, DateTimeOffset.UnixEpoch, "P", null, new Dictionary<string, string>(), new Dictionary<string, string>()),
+            [new MatrixCell("calculator", "Android", CellStatus.Failed)], [],
+            [new CheckpointReport("calculator", "Android", parts[0], parts[1], [], new PixelEvidence("o.png", "p.png", "d.png", new DiffResult(false, 0, 1, 0, 0, 0), t, new PixelVerdict(false, false, false, false, false)))],
+            [], []);
+        return new("calculator", "NC-x", report, rel => rel == "o.png" ? page : rel == "p.png" ? port : null);
+    }
+
+    [Fact] // §4.3a at the tolerance of the checkpoint a control fires on: on a tol-3 checkpoint a Δ2 change isn't caught
+           // (calibration fails the profile), a Δ40 change is, with its margin; on an unstable checkpoint nothing is evidence.
+           // Mutant: the controls judged at tolerance 0 (the Δ2 change read as caught).
+    public void AControlOnATol3CheckpointMustStillBeCaught()
+    {
+        var entry = new ThresholdsEntry("P", "Android", "1", new Dictionary<string, string>(), new Thresholds(0, 0.01, 4, 0.05))
+        {
+            Tolerances = new Dictionary<string, int> { ["calculator:operators/nine-times-four"] = 3 },
+            Unstable = [new("calculator:operators/percent", 64, 7, "above the cap")],
+        };
+        (string, string)[] expected = [("calculator", "NC-x")];
+        var faint = PixelControls.Judge(expected, [Control("operators/nine-times-four", 2)], "P", entry.For);
+        Assert.Contains(faint.Problems, p => p.StartsWith("calculator/NC-x: not caught"));
+        var strong = PixelControls.Judge(expected, [Control("operators/nine-times-four", 40)], "P", entry.For);
+        Assert.Empty(strong.Problems);
+        Assert.Contains("at tol 3", Assert.Single(strong.Margins).Detail);
+        var onUnstable = PixelControls.Judge(expected, [Control("operators/percent", 40)], "P", entry.For);
+        Assert.Contains(onUnstable.Problems, p => p.StartsWith("calculator/NC-x: not caught"));
+    }
+}
+
+public class UnstableLossApprovalTests
+{
+    static readonly ThresholdsEntry Mac = new("afc3774ec50c4c52", "MacCatalyst", "1", new Dictionary<string, string>(), new Thresholds(0, 0.01, 4, 0.05))
+    {
+        Unstable = [new("fixture:nav/level2", 494, 11, "above the cap")],
+        Tolerances = new Dictionary<string, int> { ["fixture:fields/initial"] = 0 },
+    };
+
+    static CoverageLoss Loss(string? approvedBy) => new("loss:pixels-unstable:afc3774ec50c:fixture/nav/level2", ["macCatalyst"], "pixels", "Δ11 across sessions", "run 1", null) { ApprovedBy = approvedBy };
+
+    [Fact] // the gate needs each unstable checkpoint of a used profile approved as a named loss
+    public void AnUnstableCheckpointNeedsAnApprovedLoss()
+    {
+        var book = new Dictionary<string, ThresholdsEntry> { [Mac.Profile] = Mac };
+        Assert.Contains(GateChecks.UnstableLossesApproved(book, [Mac.Profile], []), p => p.StartsWith("loss:pixels-unstable:afc3774ec50c:fixture/nav/level2 (494 px, Δ11)"));
+        Assert.NotEmpty(GateChecks.UnstableLossesApproved(book, [Mac.Profile], [Loss(null)]));
+        Assert.Empty(GateChecks.UnstableLossesApproved(book, [Mac.Profile], [Loss("orchestrator, 2027-01-02")]));
+        Assert.Empty(GateChecks.UnstableLossesApproved(book, ["another"], []));
+    }
+
+    [Fact] // the tolerances and the unstable checkpoints are authoritative: a book that differs from the branch fails
+    public void TolerancesAndUnstableCheckpointsMatchTheBranch()
+    {
+        var book = new Dictionary<string, ThresholdsEntry> { [Mac.Profile] = Mac };
+        Assert.Empty(GateChecks.BookMatchesBranch(book, _ => Mac, [Mac.Profile]));
+        Assert.Contains(GateChecks.BookMatchesBranch(book, _ => Mac with { Tolerances = new Dictionary<string, int> { ["fixture:fields/initial"] = 3 } }, [Mac.Profile]), p => p.Contains("tolerance differs"));
+        Assert.Contains(GateChecks.BookMatchesBranch(book, _ => Mac with { Unstable = [] }, [Mac.Profile]), p => p.Contains("unstable checkpoints differ"));
+    }
+}

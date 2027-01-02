@@ -47,18 +47,26 @@ public static class ThresholdsMode
                     corpus[k] = v;
             var result = Calibration.Derive(NoiseTable.Build(corpus));
             var apps = string.Join(", ", docs.Select(c => c.Doc.RootElement.GetProperty("app").GetString()).Distinct());
-            if (result.Failure is not null || result.Unstable.Count > 0 || result.Thresholds is null)
+            if (result.Failure is not null || result.Thresholds is null)
             {
-                Console.Error.WriteLine($"profile {group.Key} ({platforms[0]}; {apps}): {result.Failure ?? "unstable: " + string.Join(", ", result.Unstable)}: left out");
+                Console.Error.WriteLine($"profile {group.Key} ({platforms[0]}; {apps}): {result.Failure}: left out");
                 failed = true;
                 continue;
             }
             var hard = docs[0].Doc.RootElement.GetProperty("hard").Deserialize<Dictionary<string, string>>()!;
             var run = docs[0].Doc.RootElement.TryGetProperty("calibrationRun", out var cr) ? cr.GetString() ?? "local" : "local";
+            // rev 3.11 (§4.2): tolerances per checkpoint; an unstable checkpoint is recorded as a named pixel coverage loss
+            // (the gate requires the owner's approval of each), never a reason to leave the profile out
+            var entry = new ThresholdsEntry(group.Key, platforms[0]!, run, hard, result.Thresholds)
+            {
+                StabilityTol = result.StabilityTol, Absorbed = result.Absorbed, Tolerances = result.Tolerances, Unstable = result.UnstableDetail,
+            };
+            foreach (var u in result.UnstableDetail)
+                Console.WriteLine($"  unstable {u.Checkpoint} ({u.Pixels} px, Δ{u.MaxDelta}: {u.Reason}) — named loss {ThresholdsEntry.LossId(group.Key, u.Checkpoint)}");
             // §4.3a (rev 3.6, 3.7): the positive control at the calibrated tolerance — exactly the pixel-only controls the
             // registries declare for this platform, each present once, of this profile, reached, settled and still caught
             var expected = PixelControls.Expected(registries, platforms[0]!);
-            var (margins, controlProblems) = PixelControls.Judge(expected, found, group.Key, result.Thresholds);
+            var (margins, controlProblems) = PixelControls.Judge(expected, found, group.Key, entry.For);
             foreach (var m in margins) Console.WriteLine($"  control {m.App}/{m.Name}: {(m.Caught ? "caught" : "NOT caught")} ({m.Detail}){(m.BelowLadder ? " — below the ladder's 4×" : "")}");
             // rev 3.7: every declared theme sentinel validated on the original's light and dark launches
             var sentinelRecords = new Dictionary<string, SentinelRecord>(StringComparer.Ordinal);
@@ -80,9 +88,10 @@ public static class ThresholdsMode
                 failed = true;
                 continue;
             }
-            entries.Add(new(group.Key, platforms[0]!, run, hard, result.Thresholds) { StabilityTol = result.StabilityTol, Absorbed = result.Absorbed, Controls = margins, ThemeSentinels = sentinelRecords });
-            Console.WriteLine($"profile {group.Key} ({platforms[0]}; {apps}; {corpus.Count} checkpoints): {result.Thresholds}; stability judged at tol {result.StabilityTol}"
-                + (result.Absorbed.Count > 0 ? $"; tol absorbs {string.Join(", ", result.Absorbed.Select(x => $"{x.Checkpoint} {x.Pixels} px at Δ{x.MaxDelta}"))}" : ""));
+            entries.Add(entry with { Controls = margins, ThemeSentinels = sentinelRecords });
+            Console.WriteLine($"profile {group.Key} ({platforms[0]}; {apps}; {corpus.Count} checkpoints): {result.Thresholds}; per-checkpoint tolerances up to {result.StabilityTol}"
+                + (result.Absorbed.Count > 0 ? $"; absorbed {string.Join(", ", result.Absorbed.Select(x => $"{x.Checkpoint} {x.Pixels} px at Δ{x.MaxDelta} (tol {x.Tol})"))}" : "")
+                + (result.UnstableDetail.Count > 0 ? $"; {result.UnstableDetail.Count} unstable checkpoint(s), each a named loss" : ""));
         }
         File.WriteAllText(a.Get("out"), ThresholdsBook.Save(entries));
         return failed || entries.Count == 0 ? 1 : 0;

@@ -34,7 +34,12 @@ public sealed record ControlRow(string App, string Platform, string Name, string
 
 /// <summary>A named coverage loss (rev 3.0, S4): something the harness knowingly doesn't compare on a platform, with the
 /// evidence and the control that keeps it honest. Listed in every consolidated report (§11), never silent.</summary>
-public sealed record CoverageLoss(string Id, IReadOnlyList<string> Platforms, string What, string Why, string Evidence, string? Control);
+public sealed record CoverageLoss(string Id, IReadOnlyList<string> Platforms, string What, string Why, string Evidence, string? Control)
+{
+    /// <summary>Rev 3.11: who approved it (the owner or the owner's delegate, with a date) — required for an unstable
+    /// checkpoint's pixel loss (§4.2).</summary>
+    public string? ApprovedBy { get; init; }
+}
 
 public sealed record ReportHeader(string Commit, string? WorkflowRun, DateTimeOffset Date, string ProfileHash, string? CalibrationRun,
     IReadOnlyDictionary<string, string> Apps, IReadOnlyDictionary<string, string> Environment);

@@ -69,14 +69,16 @@ public static class FlowEvaluation
 
     /// <summary>J2: does any enabled oracle fail on the checkpoints both sides completed — the exact oracles after the
     /// known-missing excuse, and pixels judged with the run's thresholds when pixels are enabled?</summary>
-    public static bool AnyOracleFails(IEnumerable<CapturePair> pairs, ManifestFile manifest, IReadOnlySet<Oracle> enabled, Thresholds? thresholds,
+    /// <param name="thresholdsAt">A checkpoint's pixel thresholds (rev 3.11: its own tolerance), or null when its pixels
+    /// aren't judged (no thresholds, or an unstable checkpoint's named loss).</param>
+    public static bool AnyOracleFails(IEnumerable<CapturePair> pairs, ManifestFile manifest, IReadOnlySet<Oracle> enabled, Func<string, Thresholds?> thresholdsAt,
         string platform, IReadOnlyList<KnownMissingId> known)
     {
         foreach (var pair in pairs)
         {
             var cmp = ObservationComparer.Compare(pair.Original, pair.Port, manifest.Comparable(pair.Original, pair.Port), enabled.ToHashSet());
             if (KnownMissing.Apply(cmp.Differences, platform, known, []).Remaining.Count > 0) return true;
-            if (enabled.Contains(Oracle.Pixels) && thresholds is not null && pair.OriginalImage is { } oi && pair.PortImage is { } pi
+            if (enabled.Contains(Oracle.Pixels) && thresholdsAt(pair.Original.Checkpoint) is { } thresholds && pair.OriginalImage is { } oi && pair.PortImage is { } pi
                 && !PixelDiff.Judge(PixelDiff.Diff(oi(), pi(), thresholds.Tol), thresholds).Passed) return true;
         }
         return false;

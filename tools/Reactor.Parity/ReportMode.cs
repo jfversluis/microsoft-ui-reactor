@@ -109,6 +109,7 @@ public static class ReportMode
                 var f = Path.Combine(calDir, $"{p}.json");
                 return File.Exists(f) ? JsonSerializer.Deserialize<ThresholdsEntry>(File.ReadAllText(f), ReportWriter.Json) : null;
             }, used));
+            extra.AddRange(GateChecks.UnstableLossesApproved(book, used, losses));
         }
         extra.AddRange(GateChecks.Configurations(legs.Where(l => l.Report.Matrix.Any(m => apps.Contains(m.App))).Select(l => (l.Dir, l.Report.Header.Environment))));
         extra.AddRange(legs.Where(l => l.Report.Header.Environment.GetValueOrDefault("winInput") == "keyboard").Select(l => $"leg {l.Dir}: PARITY_WIN_INPUT=keyboard is measurement-only (PR4a)"));

@@ -126,19 +126,19 @@ public class PixelControlsTests
     {
         (string, string)[] expected = [("fixture", "NC-a"), ("fixture", "NC-b"), ("fixture", "NC-c"), ("fixture", "NC-d"), ("fixture", "NC-e")];
         var (margins, problems) = PixelControls.Judge(expected,
-            [F("fixture", "NC-a", "P1"), F("fixture", "NC-c", "P2"), F("fixture", "NC-d", "P1", unsettled: true), F("fixture", "NC-e", "P1", mutated: false)], "P1", T);
+            [F("fixture", "NC-a", "P1"), F("fixture", "NC-c", "P2"), F("fixture", "NC-d", "P1", unsettled: true), F("fixture", "NC-e", "P1", mutated: false)], "P1", (_, _) => (T, null));
         Assert.Contains(problems, p => p.StartsWith("fixture/NC-b: missing"));
         Assert.Contains(problems, p => p.StartsWith("fixture/NC-c: missing in this profile (only in P2)"));
         Assert.Contains(problems, p => p.StartsWith("fixture/NC-d: unreached or unsettled"));
         Assert.Contains(problems, p => p.StartsWith("fixture/NC-e: not caught"));
         Assert.DoesNotContain(problems, p => p.StartsWith("fixture/NC-a"));
         Assert.True(margins.Single(m => m.Name == "NC-a").Caught);
-        var twice = PixelControls.Judge([("fixture", "NC-a")], [F("fixture", "NC-a", "P1"), F("fixture", "NC-a", "P1")], "P1", T);
+        var twice = PixelControls.Judge([("fixture", "NC-a")], [F("fixture", "NC-a", "P1"), F("fixture", "NC-a", "P1")], "P1", (_, _) => (T, null));
         Assert.Contains(twice.Problems, p => p.Contains("present 2 times in this profile"));
         // rev 3.8 (N2): the same control on two profiles (a calibration run's legs) is one per profile, accepted
-        var twoProfiles = PixelControls.Judge([("fixture", "NC-a")], [F("fixture", "NC-a", "P1"), F("fixture", "NC-a", "P2")], "P1", T);
+        var twoProfiles = PixelControls.Judge([("fixture", "NC-a")], [F("fixture", "NC-a", "P1"), F("fixture", "NC-a", "P2")], "P1", (_, _) => (T, null));
         Assert.Empty(twoProfiles.Problems);
-        var unreached = PixelControls.Judge([("fixture", "NC-a")], [F("fixture", "NC-a", "P1", reached: false)], "P1", T);
+        var unreached = PixelControls.Judge([("fixture", "NC-a")], [F("fixture", "NC-a", "P1", reached: false)], "P1", (_, _) => (T, null));
         Assert.NotEmpty(unreached.Problems);
     }
 

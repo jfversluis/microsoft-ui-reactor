@@ -21,6 +21,28 @@ public sealed record ThresholdsEntry(string Profile, string Platform, string Cal
     /// checkpoints (<c>flow/checkpoint</c>) it is obligated at.</summary>
     public IReadOnlyDictionary<string, SentinelRecord> ThemeSentinels { get; init; } = new Dictionary<string, SentinelRecord>();
 
+    /// <summary>Rev 3.11 (§4.2): each calibrated checkpoint's own tolerance (<c>app:flow/checkpoint</c>).</summary>
+    public IReadOnlyDictionary<string, int> Tolerances { get; init; } = new Dictionary<string, int>();
+
+    /// <summary>Rev 3.11: the profile's unstable checkpoints — each a named pixel coverage loss (<see cref="LossId"/>)
+    /// that needs the owner's approval in <c>parity/coverage-losses.json</c> before a gate can pass.</summary>
+    public IReadOnlyList<Calibration.UnstableCheckpoint> Unstable { get; init; } = [];
+
+    /// <summary>The named loss of an unstable checkpoint: <c>loss:pixels-unstable:&lt;profile&gt;:&lt;app&gt;/&lt;flow&gt;/&lt;checkpoint&gt;</c>
+    /// (the profile's first 12 hex digits).</summary>
+    public static string LossId(string profile, string appCheckpoint) =>
+        $"loss:pixels-unstable:{profile[..Math.Min(12, profile.Length)]}:{appCheckpoint.Replace(':', '/')}";
+
+    /// <summary>How a checkpoint's pixels are judged on this profile: its own tolerance with the shared thresholds, or —
+    /// for an unstable checkpoint — not at all, with the named loss. A checkpoint the calibration never saw is judged at
+    /// tolerance 0, the strictest.</summary>
+    public (Thresholds? At, string? Loss) For(string app, string flowCheckpoint)
+    {
+        var key = $"{app}:{flowCheckpoint}";
+        if (Unstable.Any(u => u.Checkpoint == key)) return (null, LossId(Profile, key));
+        return (Thresholds with { Tol = Tolerances.GetValueOrDefault(key, 0) }, null);
+    }
+
     /// <summary>The sentinels obligated at a checkpoint for an app, with their minimum.</summary>
     public IReadOnlyDictionary<string, double> Obligations(string app, string checkpoint) =>
         ThemeSentinels.Where(kv => kv.Key.StartsWith(app + ":", StringComparison.Ordinal) && kv.Value.Checkpoints.Contains(checkpoint))
@@ -62,41 +84,45 @@ public static class PixelControls
 
     /// <summary>Each expected control must be present exactly once in this profile, with every checkpoint reached and
     /// settled and pixel evidence whose images load, and caught at the thresholds. Anything else is a problem.</summary>
+    /// <param name="at">How a checkpoint (<c>app</c>, <c>flow/checkpoint</c>) is judged on the profile (rev 3.11): its own
+    /// tolerance, or an unstable checkpoint's loss — which is no evidence, so a control that fires only there isn't caught.</param>
     public static (IReadOnlyList<ControlMargin> Margins, IReadOnlyList<string> Problems) Judge(
-        IReadOnlyList<(string App, string Name)> expected, IReadOnlyList<Found> found, string profile, Thresholds t)
+        IReadOnlyList<(string App, string Name)> expected, IReadOnlyList<Found> found, string profile, Func<string, string, (Thresholds? At, string? Loss)> at)
     {
         var margins = new List<ControlMargin>();
         var problems = new List<string>();
         foreach (var (app, name) in expected)
         {
-            var at = $"{app}/{name}";
+            var name0 = $"{app}/{name}";
             // rev 3.8 (N2): a calibration run holds every platform's legs, so the same control appears once per profile —
             // filtered by this profile first, then exactly one
             var all = found.Where(f => f.App == app && f.Name == name).ToList();
             var runs = all.Where(f => f.Report.Header.ProfileHash == profile).ToList();
             if (runs.Count != 1)
             {
-                problems.Add($"{at}: {(runs.Count > 1 ? $"present {runs.Count} times in this profile" : all.Count > 0 ? $"missing in this profile (only in {string.Join(", ", all.Select(f => f.Report.Header.ProfileHash).Distinct())})" : "missing")}");
+                problems.Add($"{name0}: {(runs.Count > 1 ? $"present {runs.Count} times in this profile" : all.Count > 0 ? $"missing in this profile (only in {string.Join(", ", all.Select(f => f.Report.Header.ProfileHash).Distinct())})" : "missing")}");
                 continue;
             }
             var r = runs[0].Report;
             var unclean = r.Checkpoints.Where(c => !c.Reached || c.Unsettled).Select(c => $"{c.Flow}/{c.Checkpoint}").ToList();
-            if (unclean.Count > 0) { problems.Add($"{at}: unreached or unsettled evidence at {string.Join(", ", unclean)}"); continue; }
+            if (unclean.Count > 0) { problems.Add($"{name0}: unreached or unsettled evidence at {string.Join(", ", unclean)}"); continue; }
             var withPixels = r.Checkpoints.Where(c => c.Pixels is not null).ToList();
-            if (withPixels.Count == 0) { problems.Add($"{at}: no pixel evidence"); continue; }
+            if (withPixels.Count == 0) { problems.Add($"{name0}: no pixel evidence"); continue; }
             var cps = new List<(string, double?)>();
             var missingImage = false;
             foreach (var c in withPixels)
             {
+                // rev 3.11: at the tolerance of the checkpoint the control fires on; an unstable checkpoint is no evidence
+                if (at(app, $"{c.Flow}/{c.Checkpoint}") is not { At: { } t }) continue;
                 var o = runs[0].Image(c.Pixels!.Original);
                 var p = runs[0].Image(c.Pixels.Port);
                 if (o is null || p is null) { missingImage = true; break; }
-                cps.Add(($"{c.Flow}/{c.Checkpoint}", ControlMargins.Margin(o, p, t)));
+                cps.Add(($"{c.Flow}/{c.Checkpoint} at tol {t.Tol}", ControlMargins.Margin(o, p, t)));
             }
-            if (missingImage) { problems.Add($"{at}: its evidence's images are missing"); continue; }
+            if (missingImage) { problems.Add($"{name0}: its evidence's images are missing"); continue; }
             var m = ControlMargins.Judge(app, name, cps);
             margins.Add(m);
-            if (!m.Caught) problems.Add($"{at}: not caught at tol {t.Tol} ({m.Detail})");
+            if (!m.Caught) problems.Add($"{name0}: not caught at its checkpoints' tolerances ({m.Detail})");
         }
         return (margins, problems);
     }
@@ -174,4 +200,9 @@ public sealed class RunPixels(string mode, Thresholds? thresholds, IReadOnlyDict
         Profile = profileOf(width, height);
         if (book is not null && book.TryGetValue(Profile.HardHash, out var e)) { Entry = e; Thresholds = e.Thresholds; Mode = PixelMode.Judged; }
     }
+
+    /// <summary>Rev 3.11: how one checkpoint is judged — the book's per-checkpoint tolerance and unstable losses when the
+    /// profile is calibrated, else the run's thresholds as given (measure mode, an explicit file).</summary>
+    public (Thresholds? At, string? Loss) For(string app, string flowCheckpoint) =>
+        Entry is { } e ? e.For(app, flowCheckpoint) : (Thresholds, null);
 }

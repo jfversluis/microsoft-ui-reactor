@@ -175,9 +175,26 @@ public static class GateChecks
                 else if (mine.Minimum != theirs.Minimum || !mine.Checkpoints.SequenceEqual(theirs.Checkpoints, StringComparer.Ordinal))
                     problems.Add($"profile {p}: sentinel {key} differs (minimum {mine.Minimum} at {string.Join(",", mine.Checkpoints)} here, {theirs.Minimum} at {string.Join(",", theirs.Checkpoints)} on the branch) (§4.6)");
             }
+            // rev 3.11: the per-checkpoint tolerances and the unstable checkpoints are authoritative too
+            foreach (var key in r.Tolerances.Keys.Union(b.Tolerances.Keys).Order(StringComparer.Ordinal))
+                if (r.Tolerances.GetValueOrDefault(key, -1) != b.Tolerances.GetValueOrDefault(key, -1))
+                    problems.Add($"profile {p}: {key}'s tolerance differs ({Show(r.Tolerances, key)} here, {Show(b.Tolerances, key)} on the branch) (§4.6)");
+            if (!r.Unstable.Select(u => u.Checkpoint).Order(StringComparer.Ordinal).SequenceEqual(b.Unstable.Select(u => u.Checkpoint).Order(StringComparer.Ordinal), StringComparer.Ordinal))
+                problems.Add($"profile {p}: the unstable checkpoints differ ({string.Join(",", r.Unstable.Select(u => u.Checkpoint))} here, {string.Join(",", b.Unstable.Select(u => u.Checkpoint))} on the branch) (§4.6)");
         }
         return problems;
+        static string Show(IReadOnlyDictionary<string, int> t, string k) => t.TryGetValue(k, out var v) ? v.ToString(System.Globalization.CultureInfo.InvariantCulture) : "none";
     }
+
+    /// <summary>Rev 3.11 (§4.2): every unstable checkpoint of a profile the gated legs used is a named pixel coverage loss
+    /// that the owner approved in <c>parity/coverage-losses.json</c> (its id, an approver). An unapproved one fails the gate.</summary>
+    public static IReadOnlyList<string> UnstableLossesApproved(IReadOnlyDictionary<string, ThresholdsEntry> book, IEnumerable<string> usedProfiles, IReadOnlyList<CoverageLoss> losses) =>
+        usedProfiles.Where(p => p.Length > 0).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+            .Where(book.ContainsKey)
+            .SelectMany(p => book[p].Unstable.Select(u => (u, Id: ThresholdsEntry.LossId(p, u.Checkpoint))))
+            .Where(x => losses.FirstOrDefault(l => l.Id == x.Id) is not { ApprovedBy: { Length: > 0 } })
+            .Select(x => $"{x.Id} ({x.u.Pixels} px, Δ{x.u.MaxDelta}): an unstable checkpoint's pixels, not approved in parity/coverage-losses.json (§4.2)")
+            .ToList();
 
     /// <summary>H6: the build configuration an app came from, by its output path (…/bin/Release/… or …/bin/Debug/…).</summary>
     public static string ConfigurationOf(string appPath)
