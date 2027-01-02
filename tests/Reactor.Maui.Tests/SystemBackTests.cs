@@ -473,9 +473,13 @@ public class SystemBackTests : IDisposable
         host.Render(MauiContexts.Window.Provide(window, Component<ReadmeEditor, Action>(() => discarded++)));
         host.Scheduler.Drain();
         window.Page = host.View<ContentPage>();
-        Assert.True(SystemBack.HandleBackKey(window, () => false));
+        // The back key on a UI thread's context, as an app's: the handler's continuation is posted to it, not to the thread pool.
+        var ui = new QueueSynchronizationContext();
+        using (ui.Install()) Assert.True(SystemBack.HandleBackKey(window, () => false));
         Assert.Equal("Discard changes?", Assert.IsType<AlertContent>(Assert.Single(platform.Presented).Content).Title);
         platform.Answer(true);
-        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref discarded) == 1, 2000));
+        Assert.Equal(0, discarded);
+        Assert.True(ui.Drain() > 0, "the handler's continuation was posted to the back key's context");
+        Assert.Equal(1, discarded);
     }
 }
