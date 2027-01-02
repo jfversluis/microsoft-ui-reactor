@@ -25,14 +25,9 @@ public static class RunMode
         var portApp = a.Get("port", originalApp);
         IReadOnlyDictionary<string, string> originalEnv = a.Optional("original-variant") is { } ov ? new Dictionary<string, string> { ["PARITY_VARIANT"] = ov } : new Dictionary<string, string>();
         IReadOnlyDictionary<string, string> portEnv = a.Optional("port-variant") is { } pv ? new Dictionary<string, string> { ["PARITY_VARIANT"] = pv } : new Dictionary<string, string>();
-        // V-12 (1): the clock fixture, identical for both apps (PF8). iOS and Mac Catalyst take the zone per launch through
-        // the environment; Android and Windows set it on the device before the run and restore it after.
-        var (restoreClock, clockNote, launchTz) = DeviceClock.Fixture(platform, a.Optional("clock-hour"), a.Optional("udid"));
-        if (launchTz is not null)
-        {
-            originalEnv = new Dictionary<string, string>(originalEnv) { ["TZ"] = launchTz };
-            portEnv = new Dictionary<string, string>(portEnv) { ["TZ"] = launchTz };
-        }
+        // V-12 (1): the clock fixture, identical for both apps (PF8), recomputed per launch (rev 3.6): iOS and Mac Catalyst
+        // take the zone through the launch environment, Android and Windows on the device, restored after the run.
+        var clock = new DeviceClock.PerLaunch(platform, a.Optional("clock-hour"), a.Optional("udid"));
         // ParityFixture's negative controls are selected at launch (rev 2.7): the port is the original with one mutant.
         if (a.Optional("port-mutant") is { } pm) portEnv = new Dictionary<string, string>(portEnv) { ["PARITY_MUTANT"] = pm };
         var manifest = LoadManifest(a.Get("manifest"));
@@ -79,8 +74,9 @@ public static class RunMode
         foreach (var (name, build) in FlowDiscovery.Select(flows, only, platform.ToString()))
         {
             var steps = build(new FlowBuilder(idiom));
-            FlowRunner.Result Side(string side, string app, IReadOnlyDictionary<string, string> env)
+            FlowRunner.Result Side(string side, string app, IReadOnlyDictionary<string, string> launchEnv)
             {
+                var env = clock.Before(launchEnv);
                 var dir = Path.Combine(outRoot, name, side);
                 // PR1 (rev 3.2, J4): light before every launch, applied and read back, so no theme carries over
                 try { DeviceTheme.EnsureLaunchTheme(platform, a.Optional("udid")); }
@@ -180,8 +176,8 @@ public static class RunMode
         var failed = failures.Any(f => GateChecks.Inventoried(f, skipInventory) is null) || checkpoints.Any(c => !c.Passed);
 
         if (statusBar) StatusBar.Release(platform, a.Optional("udid"));
-        restoreClock();
-        if (clockNote.Length > 0) notesPrefix.Add(clockNote);
+        clock.Restore();
+        notesPrefix.AddRange(clock.Notes);
         var report = new Report(
             new(Environment.GetEnvironmentVariable("GITHUB_SHA") ?? "local", Environment.GetEnvironmentVariable("GITHUB_RUN_ID"), DateTimeOffset.UtcNow,
                 pixels.Profile?.HardHash ?? "unknown", pixels.Entry?.CalibrationRun, new Dictionary<string, string> { ["original"] = $"{originalApp} {string.Join(",", originalEnv.Values)}", ["port"] = $"{portApp} {string.Join(",", portEnv.Values)}" },

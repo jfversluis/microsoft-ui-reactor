@@ -7,19 +7,34 @@ namespace Microsoft.UI.Reactor.Parity;
 /// <c>TZ</c>, takes a fixed-offset system zone with <c>tzutil</c> and gets its own back after. Returns the undo.</summary>
 public static class DeviceClock
 {
-    /// <summary>The clock fixture for a run (PF8, identical for both apps): the zone that puts the local hour on
-    /// <paramref name="clockHour"/>. On iOS and Mac Catalyst it travels with each launch as <c>TZ</c> (returned for the
-    /// caller's launch environment); on Android and Windows it is set on the device now and undone by the returned action.</summary>
-    public static (Action Restore, string Note, string? LaunchTz) Fixture(PlatformKind platform, string? clockHour, string? udid)
+    /// <summary>V-12's fixture **per launch** (rev 3.6): the offset is recomputed before every session, so a run or a
+    /// calibration that crosses an hour still launches every session at the target hour (run 53244691588: WeatherTwentyOne's
+    /// iOS calibration spanned two hours with one zone, and "Next 24 Hours" moved on in 6 of 10 sessions, 3,609 px).
+    /// iOS and Mac Catalyst get it as the launch's <c>TZ</c>; Android and Windows on the device, set again only when the
+    /// offset changes, and restored once at the end to the zone found at the first set.</summary>
+    public sealed class PerLaunch(PlatformKind platform, string? clockHour, string? udid)
     {
-        if (clockHour is null) return (() => { }, "", null);
-        var target = int.Parse(clockHour);
-        var offset = ClockFixture.OffsetHours(DateTime.UtcNow, target);
-        var zone = ClockFixture.IanaZone(offset);
-        var note = $"clock: local hour {target} via {zone} (offset {offset:+0;-0;0} h)";
-        if (platform is PlatformKind.Ios or PlatformKind.MacCatalyst) return (() => { }, note, zone);
-        var restore = Set(platform, udid, zone, offset, target, ref note);
-        return (restore, note, null);
+        Action? _restore;
+        int? _offset;
+        public List<string> Notes { get; } = [];
+
+        public IReadOnlyDictionary<string, string> Before(IReadOnlyDictionary<string, string> env)
+        {
+            if (clockHour is null) return env;
+            var target = int.Parse(clockHour);
+            var offset = ClockFixture.OffsetHours(DateTime.UtcNow, target);
+            var zone = ClockFixture.IanaZone(offset);
+            if (offset != _offset)
+            {
+                var note = $"clock: local hour {target} via {zone} (offset {offset:+0;-0;0} h) from {DateTime.UtcNow:HH:mm} UTC";
+                if (platform is not (PlatformKind.Ios or PlatformKind.MacCatalyst)) _restore ??= Set(platform, udid, zone, offset, target, ref note);
+                Notes.Add(note);
+                _offset = offset;
+            }
+            return platform is PlatformKind.Ios or PlatformKind.MacCatalyst ? new Dictionary<string, string>(env) { ["TZ"] = zone } : env;
+        }
+
+        public void Restore() => _restore?.Invoke();
     }
 
     public static Action Set(PlatformKind p, string? udid, string zone, int offsetHours, int targetHour, ref string note)

@@ -25,11 +25,9 @@ public static class CalibrateMode
             var bundle = a.Get("bundle", "com.microsoft.reactor.parityfixture");
             var target = new Sessions.Target(new Uri(a.Get("server", "http://127.0.0.1:4723")), a.Get("original"), bundle, a.Optional("udid"), a.Optional("wdaurl"),
                 a.Optional("wdaport") is { } p ? int.Parse(p) : null, int.Parse(a.Get("systemport", "8221")));
-            var env = a.Optional("original-variant") is { } ov ? new Dictionary<string, string> { ["PARITY_VARIANT"] = ov } : [];
-            // the same clock fixture as `run` (V-12): calibration measures the captures the runs will compare
-            var (restoreClock, clockNote, launchTz) = DeviceClock.Fixture(platform, a.Optional("clock-hour"), a.Optional("udid"));
-            if (launchTz is not null) env["TZ"] = launchTz;
-            if (clockNote.Length > 0) Console.WriteLine(clockNote);
+            IReadOnlyDictionary<string, string> baseEnv = a.Optional("original-variant") is { } ov ? new Dictionary<string, string> { ["PARITY_VARIANT"] = ov } : new Dictionary<string, string>();
+            // the same clock fixture as `run` (V-12), per launch: calibration measures the captures the runs will compare
+            var clock = new DeviceClock.PerLaunch(platform, a.Optional("clock-hour"), a.Optional("udid"));
             var manifest = RunMode.LoadManifest(a.Get("manifest"));
             var matrix = a.Optional("observability") is { } o ? ObservabilityMatrix.Load(File.ReadAllText(o)) : ObservabilityMatrix.Empty;
             var idiom = Enum.Parse<Idiom>(a.Get("idiom", platform is PlatformKind.Windows or PlatformKind.MacCatalyst ? "Desktop" : "Phone"), ignoreCase: true);
@@ -42,6 +40,7 @@ public static class CalibrateMode
                     // PR1 (J4): light before every launch, verified
                     try { DeviceTheme.EnsureLaunchTheme(platform, a.Optional("udid")); }
                     catch (ThemeException ex) { Fail($"{name} #{i}: theme: {ex.Message}"); continue; }
+                    var env = clock.Before(baseEnv);
                     try { d = Sessions.Create(platform, target, env, maximize: true); }
                     catch (Exception ex) { Fail($"{name} #{i}: session: {ex.Message.Split('\n')[0]}"); continue; }
                     var runner = new FlowRunner(d, platform, manifest, matrix, bundle, Path.Combine(capturesRoot, name, $"{i:00}"))
@@ -58,7 +57,8 @@ public static class CalibrateMode
                     }
                     finally { Sessions.Close(runner.Driver); }
                 }
-            restoreClock();
+            clock.Restore();
+            foreach (var note in clock.Notes) Console.WriteLine(note);
             try { DeviceTheme.EnsureLaunchTheme(platform, a.Optional("udid")); }
             catch (ThemeException ex) { Fail($"teardown: theme: {ex.Message}"); }
         }
