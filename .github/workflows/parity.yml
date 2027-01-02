@@ -279,7 +279,14 @@ jobs:
           mkdir -p $RUNNER_TEMP/appium && cd $RUNNER_TEMP/appium
           npm init -y >/dev/null && npm install --no-audit --no-fund appium@4.0.2
           export APPIUM_HOME=$RUNNER_TEMP/appium/home
-          if [ $APPLE_TARGET = ios ]; then npx appium driver install xcuitest@13.8.6; else
+          if [ $APPLE_TARGET = ios ]; then
+            npx appium driver install xcuitest@13.8.6
+            # V-13: WDA built here, not in the first session (~570 s); the sessions use it prebuilt (PARITY_WDA_DERIVED)
+            wda=$(find home/node_modules -name WebDriverAgent.xcodeproj -path '*appium-webdriveragent*' | head -1)
+            xcodebuild build-for-testing -project "$wda" -scheme WebDriverAgentRunner -destination 'generic/platform=iOS Simulator' \
+              -derivedDataPath $RUNNER_TEMP/wda-ios CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO -quiet > $GITHUB_WORKSPACE/out/wda-ios-build.log 2>&1 \
+              && echo "PARITY_WDA_DERIVED=$RUNNER_TEMP/wda-ios" >> $GITHUB_ENV || echo "::warning::WDA prebuild failed; the first session builds it"
+          else
             npx appium driver install mac2@5.3.0
             xcodebuild build-for-testing -project home/node_modules/appium-mac2-driver/WebDriverAgentMac/WebDriverAgentMac.xcodeproj -scheme WebDriverAgentRunner COMPILER_INDEX_STORE_ENABLE=NO -quiet > $GITHUB_WORKSPACE/out/wda-mac-build.log 2>&1 || true
           fi

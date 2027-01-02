@@ -142,6 +142,15 @@ public static class Sessions
 
     public static AppiumDriver Create(PlatformKind platform, Target t, IReadOnlyDictionary<string, string> env, bool maximize = false)
     {
+        // V-13: every session's start time in the log (the first one per job is the budgeted one)
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var d = CreateCore(platform, t, env, maximize);
+        Console.Error.WriteLine($"V-13: {platform} session started in {sw.Elapsed.TotalSeconds:0.0} s");
+        return d;
+    }
+
+    static AppiumDriver CreateCore(PlatformKind platform, Target t, IReadOnlyDictionary<string, string> env, bool maximize)
+    {
         // A missing value after --app parses as "true"; never hand a driver a path that isn't there.
         if (t.App is { } app && !File.Exists(app) && !Directory.Exists(app))
             throw new FileNotFoundException($"--app '{app}' does not exist");
@@ -157,6 +166,12 @@ public static class Sessions
                 if (t.WdaUrl is { } url) o.AddAdditionalAppiumOption("webDriverAgentUrl", url);
                 else o.AddAdditionalAppiumOption("wdaLocalPort", t.WdaPort ?? 8120);
                 o.AddAdditionalAppiumOption("wdaLaunchTimeout", 900000);
+                // V-13: a WDA built before the sessions (CI's Appium step) is used as is
+                if (Environment.GetEnvironmentVariable("PARITY_WDA_DERIVED") is { Length: > 0 } derived && t.WdaUrl is null)
+                {
+                    o.AddAdditionalAppiumOption("usePrebuiltWDA", true);
+                    o.AddAdditionalAppiumOption("derivedDataPath", derived);
+                }
                 o.AddAdditionalAppiumOption("wdaConnectionTimeout", 900000);
                 o.AddAdditionalAppiumOption("noReset", true);
                 o.AddAdditionalAppiumOption("forceAppLaunch", true);
