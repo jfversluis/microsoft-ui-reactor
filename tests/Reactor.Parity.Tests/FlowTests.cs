@@ -48,6 +48,12 @@ public class FlowTests
         Assert.Equal("pixels", r.Phase);
         Assert.Matches(@"^2 px differ within \d x 1 at \d,2$", r.Changed); // where it kept changing: row 2
         Assert.NotNull(r.Frames);
+        // the same when the bound runs out at the loop's top, after a stable source (run 53244691588 reported nothing)
+        var late = new Fake { Shot = f.Shot };
+        late.Source = _ => { late.Now += TimeSpan.FromSeconds(1); return "s"; }; // a slow source read, as on iOS
+        var r2 = Settle.Wait(late.Probe, [], TimeSpan.FromSeconds(3));
+        Assert.Equal("pixels", r2.Phase);
+        Assert.NotNull(r2.Frames);
         // the same animation under a mask settles
         var masked = new Fake { Shot = f.Shot };
         Assert.True(Settle.Wait(masked.Probe, [new PixelRect(0, 2, 8, 1)], TimeSpan.FromSeconds(10)).Settled);

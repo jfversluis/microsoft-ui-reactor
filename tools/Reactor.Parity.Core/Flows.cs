@@ -165,19 +165,23 @@ public static class Settle
         var start = p.Elapsed();
         var last = p.Source(); reads++;
         string? changed = null;
+        Result? pixels = null; // the last pixel comparison that differed, for the report when the bound runs out
         while (true)
         {
-            if (p.Elapsed() - start > bound) return new(false, "source", reads, shots, p.Elapsed() - start, changed);
+            // whichever kept changing last is reported: the source (its differing lines) or the pixels (where, and the frames)
+            if (p.Elapsed() - start > bound) return changed is null && pixels is not null ? pixels with { Took = p.Elapsed() - start, SourceReads = reads, Screenshots = shots }
+                : new(false, "source", reads, shots, p.Elapsed() - start, changed);
             p.Sleep(Interval);
             var next = p.Source(); reads++;
-            if (next != last) { changed = Changes(last, next); last = next; continue; }
+            if (next != last) { changed = Changes(last, next); last = next; pixels = null; continue; }
             var a = p.Screenshot(); shots++;
             p.Sleep(Interval);
             var b = p.Screenshot(); shots++;
             var d = PixelDiff.Diff(a, b, tol: 0, masks, out var differing);
             if (!d.SizeMismatch && d.DiffPixels == 0) return new(true, "settled", reads, shots, p.Elapsed() - start);
-            if (p.Elapsed() - start > bound)
-                return new(false, "pixels", reads, shots, p.Elapsed() - start, d.SizeMismatch ? "frame size changed" : Region(differing, a.Width, d.DiffPixels)) { Frames = (a, b) };
+            changed = null;
+            pixels = new(false, "pixels", reads, shots, p.Elapsed() - start, d.SizeMismatch ? "frame size changed" : Region(differing, a.Width, d.DiffPixels)) { Frames = (a, b) };
+            if (p.Elapsed() - start > bound) return pixels;
             last = p.Source(); reads++;
         }
     }
