@@ -419,7 +419,7 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
     {
         var ids = manifest.Elements.Concat(manifest.Pages).ToHashSet(StringComparer.Ordinal);
         var sb = new StringBuilder();
-        foreach (var n in SourceParser.Parse(p, d.PageSource, appPackage).Where(n => n.Id is not null && ids.Contains(n.Id)))
+        foreach (var n in SourceParser.Parse(p, SettleSource(), appPackage).Where(n => n.Id is not null && ids.Contains(n.Id)))
         {
             sb.Append(n.Id).Append('|').Append(n.NativeRole);
             foreach (var (k, v) in n.Attributes.OrderBy(a => a.Key, StringComparer.Ordinal)) sb.Append('|').Append(k).Append('=').Append(v);
@@ -427,6 +427,16 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, ManifestFile mani
         }
         return sb.ToString();
     }
+
+    /// <summary>Rev 3.11: the source PF5's settle reads. On iOS without XCUITest's <c>visible</c>, which it computes per
+    /// element and, where it can't natively, slowly: WeatherTwentyOne's home took 40–53 s per source on CI (run 53322688861)
+    /// and 21 s locally, against 0.7 s without it (the local probe) — so the 10-s settle never saw two reads. The settle
+    /// then ignores visibility changes; the screenshots it also compares don't, and the checkpoint's observation still
+    /// reads the full source.</summary>
+    string SettleSource() => p == PlatformKind.Ios
+        ? d.ExecuteScript("mobile: source", new Dictionary<string, object> { ["format"] = "xml", ["excludedAttributes"] = "visible" }) as string
+            ?? throw new WebDriverException("mobile: source returned no XML")
+        : d.PageSource;
 
     RgbaImage Screenshot() => RgbaImage.FromPng(
         (p == PlatformKind.MacCatalyst && Observer.MacWindow(d) is ITakesScreenshot w ? w.GetScreenshot() : d.GetScreenshot()).AsByteArray);
