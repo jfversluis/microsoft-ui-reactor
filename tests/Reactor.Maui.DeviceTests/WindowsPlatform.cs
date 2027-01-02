@@ -1220,6 +1220,50 @@ internal static class TouchInjector
         }
     }
 
+    /// <summary>Sets a mouse script's signal <paramref name="slot"/> (0 or 1) to the QPC now, for its "f" op.</summary>
+    public static void Signal(int slot) => s_state?.Write(24 + 8 * slot, System.Diagnostics.Stopwatch.GetTimestamp());
+
+    /// <summary>Clears both signals, before a script that waits on them.</summary>
+    public static void ClearSignals()
+    {
+        s_state?.Write(24, 0L);
+        s_state?.Write(32, 0L);
+    }
+
+    /// <summary>
+    /// Runs a mouse script in the injector's process (the flake ledger, round 4: a collection here paused the in-process
+    /// driver's thread mid-drag): its ops (the injector's "mouse" command) are sent at their own times whatever this app's
+    /// collector does. Returns the most any input went after its time, and each input's QPC time.
+    /// </summary>
+    public static async Task<(double LatestMs, long[] Times)> Mouse(string script, nint window, TimeSpan bound)
+    {
+        var id = Interlocked.Increment(ref s_ids);
+        var done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (s_gate)
+        {
+            var pending = s_pending;
+            pending.Replies[id * 2 + 1] = done;
+            if (pending.Ended is { } ended)
+            {
+                done.TrySetException(ended);
+                pending.Replies.TryRemove(id * 2 + 1, out _);
+            }
+        }
+        Send(FormattableString.Invariant($"mouse {id} {(long)window} {script}"));
+        string line;
+        try
+        {
+            line = await done.Task.WaitAsync(bound);
+        }
+        catch (TimeoutException)
+        {
+            throw new CheckFailedException($"the touch injector didn't answer mouse script {id} within {bound.TotalSeconds:0} s");
+        }
+        var parts = line.Split(' ');
+        return (double.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture),
+            [.. parts.Skip(3).Select(part => long.Parse(part, System.Globalization.CultureInfo.InvariantCulture))]);
+    }
+
     /// <summary>
     /// Starts a gesture: <paramref name="frames"/> (each, the contacts' screen points), <paramref name="stepMs"/> apart, into
     /// <paramref name="window"/> (the injector cancels the gesture if that window goes away or leaves the front).
