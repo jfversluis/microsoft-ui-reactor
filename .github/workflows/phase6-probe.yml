@@ -36,18 +36,21 @@ jobs:
         run: |
           T="$(cygpath -u "$RUNNER_TEMP")"
           dotnet build "$T/orig/maui-samples/11.0/Apps/DeveloperBalance/DeveloperBalance.csproj" -f net11.0-windows10.0.19041.0 -c Release -p:TargetFrameworks=net11.0-windows10.0.19041.0 -p:MauiVersion=11.0.0 -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -p:GenerateAppxPackageOnBuild=false -nologo -v:q
-      - name: Fresh starts x10, the seeded rows counted
+      - name: Fresh starts x20, the seeded rows counted at 12 s and 30 s, stdout captured (O3's mechanism)
         shell: powershell
         run: |
           $exe = (Get-ChildItem "$env:RUNNER_TEMP/orig/maui-samples" -Recurse -Filter "DeveloperBalance.exe" | Where-Object FullName -like '*bin*Release*' | Select-Object -First 1).FullName
-          New-Item -ItemType Directory -Force out | Out-Null; $root = $null
-          for ($r = 1; $r -le 11; $r++) {
-            if ($root) { Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue }
-            $p = Start-Process $exe -PassThru; Start-Sleep 12
+          New-Item -ItemType Directory -Force out | Out-Null; $root = Join-Path $env:LOCALAPPDATA 'User Name'
+          for ($r = 1; $r -le 20; $r++) {
+            Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
+            $p = Start-Process $exe -PassThru -RedirectStandardOutput "out/stdout-$r.txt" -RedirectStandardError "out/stderr-$r.txt"
+            Start-Sleep 12
             $db = Get-ChildItem $env:LOCALAPPDATA -Recurse -Filter AppSQLite.db3 -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($db -and -not $root) { $rel = $db.FullName.Substring($env:LOCALAPPDATA.Length + 1); $root = Join-Path $env:LOCALAPPDATA ($rel.Split('\')[0]); "db $($db.FullName) root $root" | Tee-Object -Append out/summary.txt; Get-ChildItem -Recurse $root | Select-Object -ExpandProperty FullName | Out-File out/appdata.txt }
-            $c = if ($db) { python parity/ci/dbcount.py $db.FullName } else { 'no db' }
-            "run $r alive $(-not $p.HasExited): $c" | Tee-Object -Append out/summary.txt
+            $c12 = if ($db) { python parity/ci/dbcount.py $db.FullName } else { 'no db' }
+            Start-Sleep 18
+            $c30 = if ($db) { python parity/ci/dbcount.py $db.FullName } else { 'no db' }
+            $o = (Get-Content "out/stdout-$r.txt" -Raw -ErrorAction SilentlyContinue); $o = if ($o) { ($o -replace "`r?`n", ' | ').Substring(0, [Math]::Min(300, $o.Length)) } else { '' }
+            "run $r alive $(-not $p.HasExited): 12s [$c12] 30s [$c30] stdout [$o]" | Tee-Object -Append out/summary.txt
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }; Start-Sleep 2
           }
       - uses: actions/upload-artifact@v4
