@@ -89,8 +89,8 @@ internal static class Interaction
         public Point LastPointerPosition;
         public Point? PressPosition;
         /// <summary>
-        /// When the pan's pointer went down (<see cref="InteractionPort.Now"/>): WI3's first-update velocity, only where an update
-        /// can't wait for the pointer move that caused it (its backstop, below).
+        /// When the pan's pointer went down (<see cref="InteractionPort.Now"/>): WI3's first-update velocity, only where no pointer
+        /// move came to time an update that waited for it (its backstop: <see cref="Deliver"/>).
         /// </summary>
         public TimeSpan PressTime;
 
@@ -191,9 +191,14 @@ internal static class Interaction
         public IDisposable? Follow;
     }
 
-    internal sealed class PendingPan(PanSession session, GesturePhase kind, Point translation, Point delta)
+    internal sealed class PendingPan(PanSession session, GesturePhase kind, Point translation, Point delta, TimeSpan? awaitsMoveSince = null)
     {
         public PanSession Session { get; } = session;
+        /// <summary>
+        /// WI3: waits for the pointer move that caused it, since it was handled then; delivered without one, it's timed from
+        /// the press to that handling, not to its (later) delivery.
+        /// </summary>
+        public TimeSpan? AwaitsMoveSince { get; } = awaitsMoveSince;
         public GesturePhase Kind { get; } = kind;
         public Point Translation { get; } = translation;
         public Point Delta { get; } = delta;
@@ -865,6 +870,9 @@ internal static class Interaction
         _ => t,
     };
 
+    /// <summary>WI3: how long an update made before the pan's pointer moved waits for that move.</summary>
+    internal static readonly TimeSpan PanMoveWait = TimeSpan.FromMilliseconds(100);
+
     private static void Emit(View view, State state, PanSession session, GesturePhase kind, Point t, Point delta, InteractionPort port)
     {
         if (state.PendingPan is { } earlier) Deliver(view, state, earlier, flushed: true);
@@ -887,20 +895,19 @@ internal static class Interaction
         }
         else if (port.TracksPanPointer && !session.PointerMoved && kind is GesturePhase.Began or GesturePhase.Changed)
         {
+            update = new PendingPan(session, kind, t, delta, awaitsMoveSince: port.Now);
             // WI3 (W48): WinUI raises the manipulation that starts a pan before the pointer move that caused it, so the
             // first updates have only the press sample. They wait for that move, dispatched right after, which the tracker
             // times by the event's own timestamp (OnPanPointer, the follower): the handling clock isn't the finger's, and a
             // UI-thread stall between the press and the update (a collection) made it far too low (the flake ledger's
-            // Interaction_Pan_Values, round 3). Only if no move completes it before the dispatch unwinds is it timed by the
-            // handling clock since the press, as before.
+            // Interaction_Pan_Values, round 3). The wait is timed, not posted: XAML raises a coalesced mouse move in a later
+            // input pass, so after a stall a posted flush runs before the move it waits for (W48b). Only if no move comes
+            // within PanMoveWait (or the next update or the end flushes it first) is it timed by the handling clock since the
+            // press, as before (Deliver).
             state.PendingPan = update;
-            state.Node.Root.Post(() =>
+            port.Delay(PanMoveWait, () =>
             {
-                // Still waiting: no move of the pan's pointer was tracked (one would have delivered it).
-                if (state.PendingPan != update) return;
-                var ms = (port.Now - state.PressTime).TotalMilliseconds;
-                session.Velocity = ms > 0 ? new Point(t.X / ms, t.Y / ms) : default;
-                Deliver(view, state, update, flushed: true);
+                if (state.PendingPan == update) Deliver(view, state, update, flushed: true);
             });
             return;
         }
@@ -912,6 +919,12 @@ internal static class Interaction
         var session = update.Session;
         if (state.PendingPan == update) state.PendingPan = null;
         if (session.Retired) return;
+        if (update.AwaitsMoveSince is { } handled && !session.PointerMoved)
+        {
+            // WI3's backstop: no move of the pan's pointer came to time it.
+            var ms = (handled - state.PressTime).TotalMilliseconds;
+            session.Velocity = ms > 0 ? new Point(update.Translation.X / ms, update.Translation.Y / ms) : default;
+        }
         if (flushed && InteractionPort.Current.PairsPanWithPointer) t_flushedPans++;
         if (session.Owner != InteractionOwner.Of(state.Node, view))
         {
