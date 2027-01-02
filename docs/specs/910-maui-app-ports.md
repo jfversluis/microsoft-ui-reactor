@@ -9,8 +9,9 @@ without crossing the UI boundary, how a port is written, how startup, memory and
 gap, each app's determinism and interaction inventories, the spec 909 amendments the wave needs, and the order and
 branches of the wave. It stacks on `maui/phase-05-parity` (`0e6492f17`) and rebases as it moves.
 
-**Status: revision 1.1** — the design review of revision 0 (`761e96773`) answered in revision 1 (`03b61126d`, §0.2),
-and the diff check of revision 1 answered here (§0.3). No port exists; nothing here is built until the design is approved.
+**Status: revision 1.2 — approved for the Calculator pilot.** The design review of revision 0 (`761e96773`) was
+answered in revision 1 (`03b61126d`, §0.2), its diff check in revision 1.1 (`241c8d239`, §0.3), and the approval's
+conditions here (§0.4). A909-6 (§12) is re-checked before the WeatherTwentyOne port is built. No port exists; nothing here is built until the design is approved.
 §2 is the characterization: each original built (Release, the fork's MAUI) and run on this Mac's Mac Catalyst and on
 `emulator-5560` under the device lock, three on the iPhone simulator, three on a hosted Windows runner, and
 DeveloperBalance again on its Syncfusion 1.0.13 baseline with its seeding race measured, so the inventories (§7) and
@@ -72,6 +73,19 @@ Both families asked for a narrow revision 1.1 (their text: the review log's rev 
 | 7 | The usage check against reimplementation; near-copies checked against non-UI files too | §3 PL13, PL14 |
 | 8 | Similarity a review signal: normalized identifiers, ≥ 80 tokens per member, fail ≥ 85 %, justify 40–85 %, calibrated on `10.0/` vs `11.0/` and the pilot | §3 PL13 |
 | 9 | The whole evaluated property set diffed (paths ignored); only packages absent from the original's graph excused; P6-8's pass control at 0.25 × M; `// original:` tags must point at the mirrored construct; Windows toasts by an escape-hatch tag and a coverage record; the id form covers `this` | §3 PL11; §9 P6-8; §4 PC9, PC12; §7 |
+
+### 0.4 Revision 1.2: the approval's conditions
+
+Claude approved revision 1.1 with conditions C1–C3; gpt accepted it except A909-6; both verified ⟨C21⟩. The design
+is approved for the Calculator pilot, with these folded in:
+
+| # | Change | Where |
+|---|---|---|
+| C3 | P6-17's guard pins the Sqlite package version to the baseline root's graph, checks `ClearTables`' whole call tree with Roslyn against the members the probe proved synchronous, and its positive control is a blocked `TaskCompletionSource` released only after the assertion; DeveloperBalance's Windows launch and settle timeout ≥ 30 s (before the pilot's shared machinery) | §9 P6-17, §7.4 |
+| C1 + gpt | A909-6: a verified **state catalogue** of the original's needle frames (≥ 50 samples, all four `GetDirection` angles or it fails), port frames matched against the catalogue, **sustained motion** (a change in every window of N consecutive samples, N from the 300 ms cadence), a post-tap single-burst / slow-motion mutant (before WeatherTwentyOne) | §12 A909-6, §9 P6-16 |
+| C2 | A909-3's start anchor bracketed between the last disabled and the first enabled read, the early end in the upper bound and the late end in the lower; mutants counted only where the bracket is under 1.5 s; the regex from the observed output, `^\d{2}:\d{2}:\d{2}$` (before WordPuzzle) | §12 A909-3 |
+| gpt | Similarity never fails automatically: every flagged band needs a reviewed justification the cross-model port review accepts; automatic rejection stays only for semantic UI-boundary violations | §3 PL13 |
+| minor | "Last visible" is at least 50 % visible; PL11.1 hashes the content of the files behind path-valued properties | §5 PP6, §3 PL11 |
 
 ## 1. The phase
 
@@ -235,7 +249,9 @@ the scratch branch `scratch/phase6-perf-probe` (`parity/characterization/phase6/
   1. **Evaluated properties per TFM**, read with `dotnet msbuild -getProperty:… -getItem:… -p:TargetFramework=<tfm>` on
      the original (in its 909 PA5 closure) and the port: **the whole evaluated property set is diffed**, ignoring only
      path-valued properties (names ending in `Path`, `Dir`, `Directory`, `File` or `Root`, or values that are absolute
-     paths, each ignored name listed in the report); every difference fails unless `expectedDifferences` lists it.
+     paths, each listed in the report) **as paths**: where such a property names a file that exists, the two files'
+     **contents are hashed and compared** instead (a manifest, a `.snk`, a linker descriptor); every difference fails
+     unless `expectedDifferences` lists it.
      These must exist and be equal (a missing one fails): `TargetFramework(s)`,
      `SupportedOSPlatformVersion`, `TargetPlatformMinVersion`, `RuntimeIdentifier(s)`, `Optimize`, `Nullable`,
      `LangVersion`, `ImplicitUsings`, `InvariantGlobalization`, `PublishTrimmed`, `TrimMode`, `IsTrimmable`,
@@ -260,13 +276,15 @@ the scratch branch `scratch/phase6-perf-probe` (`parity/characterization/phase6/
 - **PL12. The original's baseline.** A named baseline change (§12 A909-4) is part of the baseline root (PL2a), so it
   reaches the original's closure and every linked item alike (a package version through PL10, a source fix through
   the linked file); it is listed with its hash in every report's header.
-- **PL13. Near-copies: a review signal.** `port-check` reports port members similar to original members (UI **and**
-  non-UI files, so a reimplemented repository shows too): identifiers and literals are first normalized (renamed
-  consistently), members shorter than about **80 tokens** are skipped, and each port member is compared with each
-  original member (the longest common token subsequence over the shorter). **≥ 85 % fails** (a transcription);
-  **40–85 % is listed with a one-line justification** the review reads; below 40 % is silent. The thresholds are
-  calibrated on maui-samples' `10.0/` against `11.0/` copies of the same apps (transcriptions by construction) and on
-  the pilot's own port (independent), and tested on fixture pairs.
+- **PL13. Near-copies: a review signal, never an automatic failure.** `port-check` reports port members similar to
+  original members (UI **and** non-UI files, so a reimplemented repository shows too): identifiers and literals are
+  first normalized (renamed consistently), members shorter than about **80 tokens** are skipped, and each port member is
+  compared with each original member (the longest common token subsequence over the shorter). Members at **≥ 85 %**
+  (likely a transcription) and at **40–85 %** are **flagged**, each needing a **reviewed justification** in `port.json`'s
+  `similar` that the cross-model port review must accept; an unjustified flag blocks the gate through the review, not
+  through `port-check`. Below 40 % is silent. **Automatic rejection stays only for the semantic UI-boundary violations**
+  of PL5. The bands are calibrated on maui-samples' `10.0/` against `11.0/` copies of the same apps (transcriptions by
+  construction) and on the pilot's own port (independent), and tested on fixture pairs.
 - **PL14. The usage check (no reimplementation).** The linked types and members the original's UI uses (from its UI
   files' semantic model: `ProjectRepository.ListAsync`, `SeedDataService.LoadSeedDataAsync`, `Calculator.Calculate`, …)
   must be used by the port too, minus `port.json`'s `unusedLinked` entries, each with a reason (a member only the
@@ -400,7 +418,8 @@ session, decides only whether that judgement can be made.**
 - **PP6. Scrolling does the same, proven work.** `app.json`'s `perf.scroll` names the container, the gesture script
   (N flings down, then N up, at a fixed speed, driven identically) and the **identity read** at each point: a bound key
   (909 PI4.1) where the list has one, else **the last visible viewport slot's text** (PI4.2; WeatherTwentyOne's
-  next-24-hours list: the last visible `w21_hour` slot's hour text). A scroll measurement is valid only when, in both
+  next-24-hours list: the last visible `w21_hour` slot's hour text). **"Visible" means at least 50 % of the element's
+  rectangle inside the container's viewport**, for both apps alike. A scroll measurement is valid only when, in both
   apps and every measured run:
   1. the identity read **after the downward flings differs from the one before them** (the list moved), and the
      identity after **each leg** (the downward flings, the upward flings) equals between the apps;
@@ -589,7 +608,7 @@ playing.
 | Clock: `DateTime.Now.ToString("dddd, MMM d")` in `MainPageModel` | the dashboard's title (weekday, month, day; no time) | 909 V-12 (1), the time-zone offset fixing the date | `MainPageModel.cs:36`; ⟨C2a⟩ (`Saturday, Jan 2`, iOS) |
 | SQLite (`AppSQLite.db3`) seeded from the packaged `SeedData.json` (4 projects, 12 tasks, 4 categories, 5 tags) when the `is_seeded` preference is absent | every project, task, category and tag | **909 PR1's reset** makes every flow start from the same seed through the app's own path; the port links the same repositories, `SeedDataService` and `SeedData.json` | `MainPageModel.cs:86–98`, `SeedDataService.cs`; ⟨C2a, C18–C20⟩ |
 | `SeedDataService.ClearTables` is `async void` and not awaited | **nothing**: every call on its path completes synchronously with the pinned Microsoft.Data.Sqlite, so the `DROP`s finish before the inserts ⟨C21⟩; full seed 10/10 fresh on Android, Mac, iOS, 20/20 on Windows (at 30 s), 10/10 reset-after-write on Android ⟨C18, C19, C21⟩ | **a guard test** (headless, the original's pinned package versions): each call on the drop path completes synchronously — it fails if a package upgrade (909 PA8) makes the unawaited call able to interleave | `SeedDataService.cs`; ⟨C21⟩ |
-| Seeding time | the dashboard fills once seeding ends — **over 12 s** on the hosted Windows runner in 2 of 20 starts ⟨C21⟩ | checkpoints settle (909 PF5) on the seeded rows' ids (the first project card's bound key) before observing | ⟨C21⟩ |
+| Seeding time | the dashboard fills once seeding ends — **over 12 s** on the hosted Windows runner in 2 of 20 starts ⟨C21⟩ | checkpoints settle (909 PF5) on the seeded rows' ids (the first project card's bound key) before observing; on Windows the launch and settle timeout is **at least 30 s** | ⟨C21⟩ |
 | Writes during a flow (add, complete, delete, reset) | later screens | deterministic given the same steps | the repositories |
 | Syncfusion `SfShimmer` while loading, the chart, `SfPullToRefresh`'s spinner | the chart card while loading; the refresh indicator | settle (909 PF5) | `CategoryChart.xaml`, `MainPage.xaml` |
 | Toasts (CommunityToolkit, 5 s; none on Windows by the original's own early return) after saves, deletes, adds and resets | a toast | **observed** (above); omission mutants | `AppShell.xaml.cs:36–46` |
@@ -671,8 +690,8 @@ Syncfusion 1.0.12's Android crash, resolved by A909-4's package change (not repr
 | P6-13 | Toasts are observed: Android's toast capture, Apple's in-app view (Windows: the tagged early return and a coverage record, §7) | each DeveloperBalance toast read with its text 10/10 on Android and Apple; the omission mutant caught there | a coverage record per platform where it fails | DeveloperBalance |
 | P6-14 | DeveloperBalance's seeding is deterministic on each platform | fresh starts and reset-after-write each give the full seed 10/10 on all four platforms once settled (today: Android fresh and reset-after-write, Mac and iOS fresh, Windows fresh 20/20 ⟨C18, C19, C21⟩; Apple's and Windows' reset-after-write through the harness) | the owner's decision (PC13 class 3) | DeveloperBalance (harness legs) |
 | P6-15 | A909-1's seed seam | patched launches give identical boards 10/10; unpatched launches differ; the offline tap sequence, **replayed at runtime**, solves the board in both apps | WordPuzzle waits for the owner | WordPuzzle |
-| P6-16 | A909-6 holds on the original: WeatherTwentyOne's wind needle is *still* before the tap and *moving* after it, and the stop mechanics hold on ParityFixture's page | 10/10 per platform where the widget shows (tablet and desktop idioms), the flicker and noise mutants caught | no mask is approved; the needle's checkpoints wait for the owner | WeatherTwentyOne |
-| P6-17 | The `ClearTables` guard test (⟨C21⟩) fails when it should | the test passes on the pinned packages and fails against a build of it with the drop path made genuinely asynchronous (a `Task.Yield` in a test double of the connection), a positive control of the guard | — | the shared machinery |
+| P6-16 | A909-6 holds on the original: WeatherTwentyOne's wind needle is *still* before the tap and *moving, sustained* after it; its state catalogue (≥ 50 samples) is complete with all four angles; the stop mechanics hold on ParityFixture's page | 10/10 per platform where the widget shows (tablet and desktop idioms); every mutant of A909-6 caught | no mask is approved; the needle's checkpoints wait for the owner | WeatherTwentyOne |
+| P6-17 | The `ClearTables` guard (⟨C21⟩) holds and can fail | the headless guard (1) fails if the `Microsoft.Data.Sqlite`/`.Core` version it loads differs from the baseline root's `project.assets.json`; (2) proves with Roslyn over the linked files that every awaited call in `ClearTables`' call tree targets a member the probe proved synchronous (`OpenAsync`, `ExecuteNonQueryAsync`, `ExecuteScalarAsync`, `ExecuteReaderAsync`, `DisposeAsync`, the repositories' own `Init`/`DropTableAsync`); (3) passes on the pinned packages; its **positive control** runs the same completion check on a task from a deliberately blocked `TaskCompletionSource`, released only after the assertion, which must fail | — | the shared machinery, before the pilot |
 
 ## 10. Order, branches and PRs
 
@@ -738,16 +757,19 @@ the shared machinery and reviewed with the pilot; their text joins spec 909 when
   **unique after moves** (909 PI3, checked at every checkpoint).
 - **A909-3, the anchored elapsed-timer oracle.** For an element that shows an elapsed time (`app.json`'s `timers`: the
   id, the original's format string, its start step and its stop step), the flow records wall-clock instants on the
-  harness's monotonic clock: the **start anchor** `start` (the step that completes the shuffle: *Randomize* enabled
-  again) and the **stop anchor** `stop` (the win's last tap). **Every read is bracketed**: `t_before` just before the
-  driver read and `t_after` just after it. The text must match the regex derived from the original's format string
-  (`h:mm:ss` with leading zeros, `00:00:00` before the start), and parse to an elapsed time `e` with
-  `min(t_before, stop) − start − 1.5 s ≤ e ≤ min(t_after, stop) − start + 0.5 s` — the window covers the one-second
+  harness's monotonic clock: the **start anchor**, a bracket `[start_early, start_late]` between the **last read that
+  saw *Randomize* disabled** and the **first read that saw it enabled again** (the shuffle's end lies between), and the
+  **stop anchor** `stop` (the win's last tap). **Every read is bracketed**: `t_before` just before the
+  driver read and `t_after` just after it. The text must match **`^\d{2}:\d{2}:\d{2}$`** (taken from the original's
+  observed output, ⟨C6⟩; `00:00:00` before the start), and parse to an elapsed time `e` with
+  `min(t_before, stop) − start_late − 1.5 s ≤ e ≤ min(t_after, stop) − start_early + 0.5 s` (the late end of the start
+  bracket in the lower bound, the early end in the upper) — the window covers the one-second
   tick, the original's +0.5 s rounding (`(DateTime.Now − startTime) + 0.5 s`, truncated) and a slow read (Mac2's 0.5–1.4 s
   lookups, 909 K7). **After the stop anchor** the value must be **frozen**: three reads at least 3 s apart, equal to each
-  other **and** within the window of `stop − start`. Each app is checked against **its own** elapsed oracle, never the two
+  other **and** within the window of `stop − start` (with the start bracket as above). Each app is checked against **its own** elapsed oracle, never the two
   runs' texts against each other; while the timer runs, the element's pixels and text are masked at checkpoints by an
-  approved record (`textToo`). **Mutants**, each caught where stated: the wrong rate (2 s per second) — all platforms;
+  approved record (`textToo`). **Mutants** count only in runs where the start bracket is **under 1.5 s** wide (a wider
+  one is recorded and the run repeated), each caught where stated: the wrong rate (2 s per second) — all platforms;
   a wrong offset (+5 s) — all; the wrong format (no leading zeros) — all; the timer started early (at the *Randomize*
   press, before the shuffle: on Android the shuffle is instant with animations off, so this mutant is caught on iOS, Mac
   Catalyst and Windows only, stated in the coverage section); ticking after the win — all; **a wrong frozen value**
@@ -784,15 +806,25 @@ the shared machinery and reviewed with the pilot; their text joins spec 909 when
   - An **unexpected** app dialog is an assertion (909 PK4).
   - **Controls** (ParityFixture's dialog page): no dialog raised; a wrong message; a wrong button set; the buttons in
     another order; the wrong button pressed (the fixture shows which was pressed); an unexpected dialog — each must fail.
-- **A909-6, the region activity oracle.** `ExpectMoving(id)` and `ExpectStill(id)` take **k ≥ 5 element screenshots**
-  of the element's rectangle in a bounded window (at least 1.5 s, at a fixed interval recorded in the report), on each app
-  separately; adjacent samples are compared with **one calibrated comparison** (the capture profile's PX thresholds,
-  909 PX6–PX7). **Moving**: at least one adjacent pair differs. **Still**: all samples are equal. Beyond each app's own
-  verdict, **every sample of the port must match some sample of the original** under PX (the port's needle takes the
-  original's angles, not others). The checkpoint's pixel comparison masks the element with an approved record (909
-  PX5), allowed only after the **original is proven to satisfy the oracle reliably** (P6-16: still before and moving
-  after the tap, 10/10 per platform). **Stop mechanics** (a moving element that stops) are exercised in a separate
-  ParityFixture page, not on WeatherTwentyOne, whose widget never stops. **Mutants**: an element that never moves; one
-  that moves before the tap; a **flicker** (one frame different, then back — caught as moving where the original is
-  still); **noise** (sub-threshold jitter, which must stay still); and a port whose samples take angles the original
-  never shows (caught by the sample matching).
+- **A909-6, the region activity oracle.** `ExpectMoving(id, over)` and `ExpectStill(id, over)` sample the element's
+  rectangle at a fixed interval (recorded; WeatherTwentyOne's needle: every 100 ms, a third of its 300 ms cadence) over
+  `over` (≥ 3 s), k ≥ 30 samples, on each app separately, adjacent samples compared with **one calibrated comparison**
+  (the capture profile's PX thresholds, 909 PX6–PX7).
+  - **Still:** all samples equal.
+  - **Moving, sustained:** **every window of N consecutive samples contains at least one change**, with N derived from
+    the element's cadence (the needle: N = 6, two 300 ms periods at 100 ms sampling), across the whole observation —
+    one transition is not enough.
+  - **A state catalogue of the original.** During P6-16 the original's element is sampled at least 50 times across its
+    runs and the distinct frames form a catalogue (frames equal under PX merged); the catalogue is **verified
+    complete**: WeatherTwentyOne's needle must show all **four** angles `GetDirection` can pick (98°, 84°, 140°, 92°;
+    its `Next(0, Length − 1)` never picks the fifth) as settled frames, or the catalogue fails. **Every port sample must
+    match some catalogue frame** under PX (settled or mid-spring frames alike), never merely the paired run's samples.
+  - **Masking:** the checkpoint's pixel comparison masks the element with an approved record (909 PX5), allowed only
+    after P6-16 proves the original satisfies the oracle (still before the tap, moving and sustained after, 10/10 per
+    platform where the widget shows) and its catalogue is complete.
+  - **Stop mechanics** (a moving element that stops) are exercised on a separate ParityFixture page, not on
+    WeatherTwentyOne, whose widget never stops.
+  - **Mutants:** an element that never moves; one that moves before the tap; a **post-tap single burst** (a few moves,
+    then still — caught by sustained motion); a **slow motion** (a move every 1.2 s — caught by sustained motion); a
+    **flicker** (one frame different, then back — caught as moving where the original is still); **noise** (sub-threshold
+    jitter, which must stay still); and a port whose frames aren't in the catalogue (another angle).
