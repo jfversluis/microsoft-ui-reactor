@@ -743,6 +743,24 @@ Conventions for contributors:
 
 ### Fixed
 
+- **MAUI renderer, Android direct entries (spec 905 §2.9).** After a system or app theme change, a
+  direct `Entry` with no text or placeholder color kept its previous theme's colors (black text in night mode), where
+  MAUI's own `Entry` and a Controls `Entry` read them from the new theme: MAUI maps an input view's text and placeholder
+  colors again when the theme changes, and the direct entry now does the same while it has a handler.
+
+- **MAUI renderer, Android pages after a runtime night-mode switch (spec 905 §2.9 rule 8).** A page with no
+  background showed the window's background, which Android inflates once with the activity and MAUI doesn't
+  recreate on a theme change. After a switch to dark without a relaunch, the labels and entries Reactor had
+  re-themed turned white on that stale white page. Pages Reactor creates now take the theme's window color after a
+  runtime switch, in both registries, while nothing sets their background, nothing between them and the window has
+  one, and the window still shows its theme's color: app page, navigation and window backgrounds are never painted
+  over, including a color the app sets after Reactor painted the page. A modal Reactor page open across a switch
+  follows too. Until a switch, a page has no background of its own, as plain MAUI's.
+  `ReactorTheme.ResolveAndroidDefaults = false` turns it off with the rest; a single page opts out with any
+  background, `Colors.Transparent` included.
+  Not covered: Reactor views in a page Reactor didn't create (a `ReactorView` in your page); give that page a
+  theme-aware background. `UseReactor()` lets Reactor record each activity's window from its creation.
+
 - **MAUI renderer, Android direct entries.** Changing a focused direct `Entry`'s keyboard or
   read-only flag on Android could erase the text the user had typed. MAUI's core entry handler maps the text again with
   each of those changes and its core text mapping writes it even when unchanged, putting the caret at the end; under a

@@ -141,6 +141,30 @@ public sealed class DirectEntry : DirectControl, IEntry
 
     public Action? OnCompleted { get; internal set; }
 
+    // Spec 909 V-15: as MAUI's InputView, while a handler is attached the text and placeholder colors are mapped again
+    // when the app's theme changes, so an unset one is re-resolved from the current theme (Android's EditText default:
+    // MAUI's mapping reads textColorPrimary each time; dotnet/maui#30603).
+    private Application? _themeSource;
+
+    public DirectEntry() => HandlerChanged += FollowTheme;
+
+    private void FollowTheme()
+    {
+        var app = Handler is null ? null : CurrentApplication();
+        if (_themeSource is not null) _themeSource.RequestedThemeChanged -= OnRequestedThemeChanged;
+        _themeSource = app;
+        if (app is not null) app.RequestedThemeChanged += OnRequestedThemeChanged;
+    }
+
+    private void OnRequestedThemeChanged(object? sender, AppThemeChangedEventArgs e)
+    {
+        Remap(nameof(IPlaceholder.PlaceholderColor));
+        Remap(nameof(ITextStyle.TextColor));
+    }
+
+    /// <summary>The application whose theme changes the entry follows; a seam for headless tests.</summary>
+    internal static Func<Application?> CurrentApplication { get; set; } = static () => Application.Current;
+
     // The handler writes here when the user types; Reactor writes through SetText.
     public string Text
     {

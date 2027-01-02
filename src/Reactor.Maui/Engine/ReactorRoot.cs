@@ -232,7 +232,25 @@ public sealed partial class ReactorRoot
 
     internal void ReportHandlerError(Node node, Exception error) => _scheduler.Post(() => HandleChildError(node, error));
 
-    private bool Rethrown(Exception error) => _rethrown is { } rethrown && ReferenceEquals(rethrown, error);
+    internal bool Rethrown(Exception error) => _rethrown is { } rethrown && ReferenceEquals(rethrown, error);
+
+    /// <summary>
+    /// Reports a failure of cosmetic host work (spec 905 §2.9 rule 8): logged as a warning, and raised through
+    /// <see cref="UnhandledException"/> when it has a handler. Never rethrown, and the tree stays mounted.
+    /// </summary>
+    internal void ReportCosmetic(string operation, Exception error)
+    {
+        Core.Diagnostics.DiagnosticLog.Warning(Core.Diagnostics.LogCategory.Reactor, operation, error.ToString());
+        try
+        {
+            UnhandledException?.Invoke(error);
+        }
+        catch (Exception subscriber)
+        {
+            // A throwing subscriber doesn't stop the work that reported (the rest of a sweep): logged as well.
+            Core.Diagnostics.DiagnosticLog.Warning(Core.Diagnostics.LogCategory.Reactor, operation, $"An UnhandledException subscriber threw: {subscriber}");
+        }
+    }
 
     /// <summary>
     /// Routes an error from <paramref name="origin"/> to the nearest boundary above it. Ignored once
@@ -2744,6 +2762,7 @@ public sealed partial class ReactorRoot
         if (AndroidDefaults.Current is { } defaults)
         {
             var start = global::System.Diagnostics.Stopwatch.GetTimestamp();
+            defaults.RepairPages(target.Generation);
             var hosts = _defaultHosts;
             _defaultHosts = new List<Node>(hosts.Count);
             _releasedDefaultHosts = 0;
